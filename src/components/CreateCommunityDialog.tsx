@@ -1,0 +1,324 @@
+import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useToast } from '@/components/ui/use-toast';
+import { useUser } from '@clerk/clerk-react';
+import { supabase } from '@/integrations/supabase/client';
+import { communitySchema } from '@/lib/validations';
+import { Plus } from 'lucide-react';
+
+interface InterestCategory {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  color: string;
+}
+
+interface CreateCommunityDialogProps {
+  children?: React.ReactNode;
+  onCommunityCreated?: () => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}
+
+const CreateCommunityDialog = ({ children, onCommunityCreated, open: controlledOpen, onOpenChange }: CreateCommunityDialogProps) => {
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
+  const handleOpenChange = (newOpen: boolean) => {
+    if (onOpenChange) {
+      onOpenChange(newOpen);
+    } else {
+      setInternalOpen(newOpen);
+    }
+  };
+  const [loading, setLoading] = useState(false);
+  const [interests, setInterests] = useState<InterestCategory[]>([]);
+  const [formData, setFormData] = useState({
+    name: '',
+    description: '',
+    interestCategoryId: '',
+    purpose: '',
+    join_cost_coins: 25,
+  });
+  const [userBackground, setUserBackground] = useState<string | null>(null);
+  
+  const { user } = useUser();
+  const { toast } = useToast();
+
+  useEffect(() => {
+    fetchInterests();
+    if (user) {
+      fetchUserProfile();
+    }
+  }, [user]);
+
+  const fetchUserProfile = async () => {
+    if (!user) return;
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('background, expertise')
+        .eq('user_id', user.id)
+        .single();
+      
+      if (!error && data) {
+        setUserBackground(data.background);
+      }
+    } catch {
+      console.error('Error fetching profile');
+    }
+  };
+
+  const fetchInterests = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('interest_categories')
+        .select('*')
+        .order('name');
+      
+      if (error) throw error;
+      setInterests(data || []);
+    } catch {
+      console.error('Error fetching interests');
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) {
+      toast({
+        title: "Authentication Required",
+        description: "Please sign in to create a community.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    // Check if user has background/expertise
+    if (!userBackground || userBackground.trim().length < 10) {
+      toast({
+        title: "Background Required",
+        description: "Please add your background and expertise in your profile before creating a community. This helps verify your eligibility.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    // Validate input
+    const validation = communitySchema.safeParse({
+      name: formData.name,
+      description: formData.description,
+      category: formData.interestCategoryId,
+      purpose: formData.purpose,
+      join_cost_coins: formData.join_cost_coins,
+    });
+
+    if (!validation.success) {
+      toast({
+        title: "Validation Error",
+        description: validation.error.issues[0].message,
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setLoading(true);
+    try {
+      // First, ensure user profile exists
+      const { data: profile, error: profileError } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('user_id', user.id)
+        .single();
+
+      if (profileError && profileError.code === 'PGRST116') {
+        // Profile doesn't exist, create it
+        const { error: createProfileError } = await supabase
+          .from('profiles')
+          .insert({
+            user_id: user.id,
+            display_name: user.fullName || user.firstName || 'User',
+            email: user.primaryEmailAddress?.emailAddress,
+            avatar_url: user.imageUrl,
+          });
+
+        if (createProfileError) throw createProfileError;
+      }
+
+      // Create the community
+      const { data: community, error: communityError } = await supabase
+        .from('communities')
+        .insert({
+          name: formData.name,
+          description: formData.description,
+          purpose: formData.purpose,
+          interest_category_id: formData.interestCategoryId,
+          admin_user_id: user.id,
+          join_cost_coins: formData.join_cost_coins,
+        })
+        .select()
+        .single();
+
+      if (communityError) throw communityError;
+
+      // Add creator as admin member
+      const { error: memberError } = await supabase
+        .from('community_members')
+        .insert({
+          community_id: community.id,
+          user_id: user.id,
+          role: 'admin',
+        });
+
+      if (memberError) throw memberError;
+
+      toast({
+        title: "Community Created!",
+        description: `${formData.name} has been created successfully. You are now the admin.`,
+      });
+
+      setFormData({ name: '', description: '', interestCategoryId: '', purpose: '', join_cost_coins: 25 });
+      handleOpenChange(false);
+      onCommunityCreated?.();
+    } catch {
+      console.error('Error creating community');
+      toast({
+        title: "Error",
+        description: "Failed to create community. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogTrigger asChild>
+        {children || (
+          <Button className="w-full">
+            <Plus className="w-4 h-4 mr-2" />
+            Create Community
+          </Button>
+        )}
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-[500px]">
+        <DialogHeader>
+          <DialogTitle>Create New Community</DialogTitle>
+          <DialogDescription>
+            Start your own learning community and become the admin. Share knowledge and connect with like-minded learners.
+          </DialogDescription>
+        </DialogHeader>
+        
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <Label htmlFor="name">Community Name *</Label>
+            <Input
+              id="name"
+              value={formData.name}
+              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+              placeholder="Enter community name (max 100 characters)"
+              maxLength={100}
+              required
+            />
+            <span className="text-xs text-muted-foreground">{formData.name.length}/100</span>
+          </div>
+
+          <div>
+            <Label htmlFor="interest">Interest Category *</Label>
+            <Select
+              value={formData.interestCategoryId}
+              onValueChange={(value) => setFormData({ ...formData, interestCategoryId: value })}
+              required
+            >
+              <SelectTrigger>
+                <SelectValue placeholder="Select an interest category" />
+              </SelectTrigger>
+              <SelectContent>
+                {interests.map((interest) => (
+                  <SelectItem key={interest.id} value={interest.id}>
+                    {interest.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div>
+            <Label htmlFor="description">Description *</Label>
+            <Textarea
+              id="description"
+              value={formData.description}
+              onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+              placeholder="Describe your community (max 500 characters)"
+              maxLength={500}
+              required
+            />
+            <span className="text-xs text-muted-foreground">{formData.description.length}/500</span>
+          </div>
+
+          <div>
+            <Label htmlFor="purpose">Purpose & Goals *</Label>
+            <Textarea
+              id="purpose"
+              value={formData.purpose}
+              onChange={(e) => setFormData({ ...formData, purpose: e.target.value })}
+              placeholder="What's the main purpose of this community? What goals do you want to achieve together? (min 10 characters)"
+              minLength={10}
+              maxLength={500}
+              required
+            />
+            <span className="text-xs text-muted-foreground">{formData.purpose.length}/500</span>
+          </div>
+
+          <div>
+            <Label htmlFor="join_cost">Join Cost (Coins) *</Label>
+            <Input
+              id="join_cost"
+              type="number"
+              min={25}
+              max={1000}
+              value={formData.join_cost_coins}
+              onChange={(e) => setFormData({ ...formData, join_cost_coins: parseInt(e.target.value) || 25 })}
+              placeholder="Set coin cost to join (25-1000)"
+              required
+            />
+            <span className="text-xs text-muted-foreground">Members will need to spend this many coins to join your community</span>
+          </div>
+
+          {!userBackground && (
+            <div className="p-4 bg-warning/10 border border-warning rounded-lg">
+              <p className="text-sm text-warning">
+                ⚠️ Please add your background and expertise in your <Link to="/profile" className="underline font-semibold">profile</Link> to verify eligibility for creating communities.
+              </p>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-4">
+            <Button type="button" variant="outline" onClick={() => handleOpenChange(false)} className="hover:scale-105 transition-transform">
+              Cancel
+            </Button>
+            <Button type="submit" disabled={loading} className="hover:scale-105 transition-transform">
+              {loading ? 'Creating...' : 'Create Community'}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+};
+
+export default CreateCommunityDialog;

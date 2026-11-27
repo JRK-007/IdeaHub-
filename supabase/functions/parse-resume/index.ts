@@ -1,0 +1,305 @@
+// Parse a resume PDF or DOCX and return structured JSON.
+// For PDFs we pass the file directly to the multimodal model (transparent OCR
+// for image-based PDFs). For DOCX we extract the text first.
+import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
+import { verifyClerkToken } from '../_shared/auth.ts';
+import JSZip from 'https://esm.sh/jszip@3.10.1';
+
+const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
+const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+
+const SYSTEM_PROMPT = `You are a resume parser. Extract structured data from the resume. Be thorough but only include information actually present. Classify each skill into one of these categories when possible: Programming Language, Framework, Library, Software Tool, Embedded Systems, Artificial Intelligence, Web Development, Mobile Development, Data Science, Cybersecurity, Cloud, DevOps, Design, Hardware, VLSI, Robotics, Finance, Business, Marketing, Product Management, Soft Skill, Other. Infer a single primary_domain (e.g. Embedded Systems, AI, Web Development, Finance). Suggest recommended_tools (list of tool names for the domain) and recommended_communities (list of community topic names). Return ONLY JSON matching the schema.`;
+
+const SCHEMA = {
+  type: 'object',
+  properties: {
+    full_name: { type: 'string' },
+    email: { type: 'string' },
+    phone: { type: 'string' },
+    location: { type: 'string' },
+    about_me: { type: 'string' },
+    career_objective: { type: 'string' },
+    primary_domain: { type: 'string' },
+    skills: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { name: { type: 'string' }, category: { type: 'string' } },
+        required: ['name'],
+        additionalProperties: false,
+      },
+    },
+    projects: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          description: { type: 'string' },
+          link: { type: 'string' },
+          technologies: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['title'],
+        additionalProperties: false,
+      },
+    },
+    experience: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          company: { type: 'string' },
+          start_date: { type: 'string' },
+          end_date: { type: 'string' },
+          description: { type: 'string' },
+        },
+        required: ['title'],
+        additionalProperties: false,
+      },
+    },
+    education: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          institution: { type: 'string' },
+          degree: { type: 'string' },
+          field: { type: 'string' },
+          start_date: { type: 'string' },
+          end_date: { type: 'string' },
+        },
+        required: ['institution'],
+        additionalProperties: false,
+      },
+    },
+    certifications: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          issuer: { type: 'string' },
+          issue_date: { type: 'string' },
+          credential_url: { type: 'string' },
+        },
+        required: ['name'],
+        additionalProperties: false,
+      },
+    },
+    languages: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          proficiency: { type: 'string' },
+        },
+        required: ['name'],
+        additionalProperties: false,
+      },
+    },
+    links: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          label: { type: 'string' },
+          url: { type: 'string' },
+          type: { type: 'string' },
+        },
+        required: ['url'],
+        additionalProperties: false,
+      },
+    },
+    interests: { type: 'array', items: { type: 'string' } },
+    recommended_tools: { type: 'array', items: { type: 'string' } },
+    recommended_communities: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['skills', 'projects', 'experience', 'education'],
+  additionalProperties: false,
+};
+
+async function extractDocxText(buf: Uint8Array): Promise<string> {
+  const zip = await JSZip.loadAsync(buf);
+  const doc = zip.file('word/document.xml');
+  if (!doc) throw new Error('DOCX missing word/document.xml');
+  const xml = await doc.async('string');
+  // Strip XML tags, keep paragraph breaks
+  const withBreaks = xml
+    .replace(/<w:p[ >][^]*?<\/w:p>/g, (m) => m.replace(/<[^>]+>/g, '') + '\n')
+    .replace(/<[^>]+>/g, '');
+  const decoded = withBreaks
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'");
+  return decoded.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+async function callModel(messages: any[]): Promise<any> {
+  const res = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Lovable-API-Key': LOVABLE_API_KEY!,
+    },
+    body: JSON.stringify({
+      model: 'openai/gpt-5.5',
+      messages,
+      response_format: {
+        type: 'json_schema',
+        json_schema: { name: 'resume', strict: true, schema: SCHEMA },
+      },
+    }),
+  });
+  if (!res.ok) {
+    const t = await res.text();
+    throw new Error(`AI gateway ${res.status}: ${t.slice(0, 500)}`);
+  }
+  const j = await res.json();
+  const content = j?.choices?.[0]?.message?.content;
+  if (!content) throw new Error('Empty AI response');
+  return JSON.parse(content);
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+
+  const respond = (status: number, body: Record<string, unknown>) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+
+  try {
+    if (!LOVABLE_API_KEY) return respond(500, { success: false, error: 'AI not configured' });
+
+    let userId: string;
+    try {
+      userId = await verifyClerkToken(req.headers.get('Authorization'));
+    } catch (e) {
+      return respond(401, { success: false, error: (e as Error).message });
+    }
+
+    const body = await req.json();
+    const { fileBase64, fileName, mimeType, resumePath } = body ?? {};
+    if (!fileBase64 || !fileName) {
+      return respond(400, { success: false, error: 'fileBase64 and fileName required' });
+    }
+
+    const lowerName = String(fileName).toLowerCase();
+    const isPdf = lowerName.endsWith('.pdf') || mimeType === 'application/pdf';
+    const isDocx =
+      lowerName.endsWith('.docx') ||
+      mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    const isDoc = lowerName.endsWith('.doc');
+
+    if (!isPdf && !isDocx && !isDoc) {
+      return respond(400, { success: false, error: 'Only PDF, DOC, and DOCX are supported' });
+    }
+    if (isDoc && !isDocx) {
+      return respond(400, {
+        success: false,
+        error: 'Legacy .doc format is not supported. Please upload a .docx or PDF.',
+      });
+    }
+
+    // Log start
+    const logRes = await fetch(`${SUPABASE_URL}/rest/v1/resume_parsing_logs`, {
+      method: 'POST',
+      headers: {
+        apikey: SERVICE_ROLE,
+        Authorization: `Bearer ${SERVICE_ROLE}`,
+        'Content-Type': 'application/json',
+        Prefer: 'return=representation',
+      },
+      body: JSON.stringify({
+        user_id: userId,
+        resume_url: resumePath ?? null,
+        status: 'processing',
+        model: 'openai/gpt-5.5',
+      }),
+    });
+    const logRow = (await logRes.json())?.[0];
+    const logId = logRow?.id;
+
+    const updateLog = async (patch: Record<string, unknown>) => {
+      if (!logId) return;
+      await fetch(`${SUPABASE_URL}/rest/v1/resume_parsing_logs?id=eq.${logId}`, {
+        method: 'PATCH',
+        headers: {
+          apikey: SERVICE_ROLE,
+          Authorization: `Bearer ${SERVICE_ROLE}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(patch),
+      });
+    };
+
+    let parsed: any;
+    let usedOcr = false;
+
+    try {
+      if (isDocx) {
+        const bin = Uint8Array.from(atob(fileBase64), (c) => c.charCodeAt(0));
+        const text = await extractDocxText(bin);
+        if (!text || text.length < 40) throw new Error('Document is empty or unreadable');
+        parsed = await callModel([
+          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'user', content: `Resume text:\n\n${text}` },
+        ]);
+      } else {
+        // PDF: pass the file directly; the multimodal model handles both text and scanned PDFs.
+        const dataUrl = `data:application/pdf;base64,${fileBase64}`;
+        parsed = await callModel([
+          { role: 'system', content: SYSTEM_PROMPT },
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'Parse this resume into JSON.' },
+              { type: 'file', file: { filename: fileName, file_data: dataUrl } },
+            ],
+          },
+        ]);
+        // Rough heuristic: if the extraction yielded almost nothing, retry once
+        // explicitly asking the model to OCR the images.
+        const totalItems =
+          (parsed?.skills?.length || 0) +
+          (parsed?.experience?.length || 0) +
+          (parsed?.education?.length || 0) +
+          (parsed?.projects?.length || 0);
+        if (totalItems === 0) {
+          usedOcr = true;
+          parsed = await callModel([
+            { role: 'system', content: SYSTEM_PROMPT },
+            {
+              role: 'user',
+              content: [
+                {
+                  type: 'text',
+                  text:
+                    'This PDF appears to be scanned. Perform OCR on each page image and extract the resume information into JSON.',
+                },
+                { type: 'file', file: { filename: fileName, file_data: dataUrl } },
+              ],
+            },
+          ]);
+        }
+      }
+    } catch (e) {
+      const msg = (e as Error).message || String(e);
+      await updateLog({ status: 'failed', error: msg, used_ocr: usedOcr });
+      return respond(422, { success: false, error: msg });
+    }
+
+    await updateLog({ status: 'success', extracted: parsed, used_ocr: usedOcr });
+
+    return respond(200, { success: true, data: parsed, log_id: logId, used_ocr: usedOcr });
+  } catch (err) {
+    console.error('parse-resume error', err);
+    return respond(500, { success: false, error: (err as Error).message ?? 'Server error' });
+  }
+});

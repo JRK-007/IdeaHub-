@@ -1,0 +1,658 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Elegant hover effects and 3D animations */
+.hover-lift {
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  transform-style: preserve-3d;
+}
+
+.hover-lift:hover {
+  transform: translateY(-8px) scale(1.02);
+  box-shadow: 0 20px 40px hsl(var(--primary) / 0.15), 
+              0 0 0 1px hsl(var(--primary) / 0.1);
+}
+
+.glass-card {
+  background: rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
+}
+
+.floating-3d {
+  animation: float 6s ease-in-out infinite;
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0px) rotateX(0deg); }
+  50% { transform: translateY(-20px) rotateX(5deg); }
+}
+
+.card-3d {
+  transform-style: preserve-3d;
+  perspective: 1000px;
+  transition: all 0.3s ease;
+}
+
+.card-3d:hover {
+  transform: rotateY(5deg) rotateX(5deg) translateZ(20px);
+  box-shadow: 
+    0 25px 50px -12px rgba(0, 0, 0, 0.25),
+    0 0 0 1px hsl(var(--primary) / 0.1);
+}
+
+/* Definition of the design system. All colors, gradients, fonts, etc should be defined here. 
+All colors MUST be HSL.
+*/
+
+@layer base {
+  :root {
+    /* Light Mode - Clean white background with dark text */
+    --background: 0 0% 98%;
+    --foreground: 222 47% 11%;
+    
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+    
+    /* Primary - vibrant orange */
+    --primary: 28 100% 55%;
+    --primary-foreground: 0 0% 100%;
+    --primary-glow: 28 100% 65%;
+    
+    /* Secondary - green accent */
+    --secondary: 140 50% 88%;
+    --secondary-foreground: 222 47% 11%;
+    
+    /* Muted - subtle beige */
+    --muted: 36 30% 92%;
+    --muted-foreground: 215 16% 25%;
+    
+    /* Accent - blue highlight */
+    --accent: 210 100% 92%;
+    --accent-foreground: 222 47% 11%;
+    
+    /* Success colors */
+    --success: 140 50% 45%;
+    --success-foreground: 0 0% 100%;
+    --success-glow: 140 50% 55%;
+    
+    /* Info colors */
+    --info: 210 100% 50%;
+    --info-foreground: 0 0% 100%;
+    --info-glow: 210 100% 65%;
+    
+    /* Warning colors */
+    --warning: 45 93% 58%;
+    --warning-foreground: 222 47% 11%;
+    
+    /* Destructive colors */
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+    
+    /* Border and input */
+    --border: 214 32% 85%;
+    --input: 214 32% 88%;
+    --ring: 28 100% 55%;
+    
+    /* Radius */
+    --radius: 0.5rem;
+    
+    /* Gradients and effects */
+    --hero-overlay: linear-gradient(135deg, rgba(255, 153, 51, 0.92) 0%, rgba(255, 102, 51, 0.88) 50%, rgba(102, 187, 106, 0.90) 100%);
+    --gradient-primary: linear-gradient(135deg, hsl(28 100% 55%) 0%, hsl(28 100% 65%) 100%);
+    --gradient-success: linear-gradient(135deg, hsl(140 50% 45%) 0%, hsl(140 50% 55%) 100%);
+    --gradient-info: linear-gradient(135deg, hsl(210 100% 50%) 0%, hsl(210 100% 65%) 100%);
+    --gradient-hero: linear-gradient(135deg, hsl(28 100% 96%) 0%, hsl(0 0% 100%) 50%, hsl(140 50% 96%) 100%);
+    --gradient-subtle: linear-gradient(180deg, hsl(36 39% 96%) 0%, hsl(36 30% 94%) 100%);
+    --shadow-glow: 0 10px 40px -10px hsl(28 100% 55% / 0.3);
+    --shadow-card: 0 4px 6px -1px hsl(220 15% 20% / 0.15), 0 2px 4px -1px hsl(220 15% 20% / 0.1);
+    --shadow-elegant: 0 10px 25px -3px hsl(220 15% 20% / 0.12), 0 4px 6px -2px hsl(220 15% 20% / 0.08);
+    --transition-smooth: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    --transition-bounce: all 0.3s cubic-bezier(0.68, -0.55, 0.265, 1.55);
+    
+    /* Sidebar */
+    --sidebar-background: 36 39% 96%;
+    --sidebar-foreground: 222 47% 11%;
+    --sidebar-primary: 28 100% 55%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 36 30% 92%;
+    --sidebar-accent-foreground: 222 47% 11%;
+    --sidebar-border: 214 32% 85%;
+    --sidebar-ring: 28 100% 55%;
+  }
+
+  .dark {
+    /* Dark Mode - Deep blackish-blue night mode */
+    --background: 222 47% 4%;
+    --foreground: 0 0% 100%;
+    
+    --card: 222 43% 10%;
+    --card-foreground: 210 40% 98%;
+    
+    --popover: 222 43% 10%;
+    --popover-foreground: 210 40% 98%;
+    
+    /* Primary - bright orange for dark mode */
+    --primary: 28 100% 60%;
+    --primary-foreground: 222 47% 6%;
+    --primary-glow: 28 100% 70%;
+    
+    /* Secondary - green accent */
+    --secondary: 140 50% 45%;
+    --secondary-foreground: 210 40% 98%;
+    
+    /* Muted */
+    --muted: 217 33% 15%;
+    --muted-foreground: 215 20% 75%;
+    
+    /* Accent */
+    --accent: 210 100% 50%;
+    --accent-foreground: 210 40% 98%;
+    
+    /* Success colors */
+    --success: 140 50% 50%;
+    --success-foreground: 222 47% 6%;
+    --success-glow: 140 50% 60%;
+    
+    /* Info colors */
+    --info: 210 100% 60%;
+    --info-foreground: 222 47% 6%;
+    --info-glow: 210 100% 75%;
+    
+    /* Warning colors */
+    --warning: 45 95% 60%;
+    --warning-foreground: 222 47% 6%;
+    
+    /* Destructive colors */
+    --destructive: 0 85% 65%;
+    --destructive-foreground: 222 47% 6%;
+    
+    /* Border and input */
+    --border: 217 33% 18%;
+    --input: 217 33% 18%;
+    --ring: 28 100% 60%;
+    
+    /* Gradients and effects */
+    --hero-overlay: linear-gradient(135deg, rgba(13, 21, 35, 0.85) 0%, rgba(255, 102, 51, 0.25) 50%, rgba(67, 160, 71, 0.30) 100%);
+    --gradient-primary: linear-gradient(135deg, hsl(28 100% 60%) 0%, hsl(28 100% 70%) 100%);
+    --gradient-success: linear-gradient(135deg, hsl(140 50% 50%) 0%, hsl(140 50% 60%) 100%);
+    --gradient-info: linear-gradient(135deg, hsl(210 100% 60%) 0%, hsl(210 100% 75%) 100%);
+    --gradient-hero: linear-gradient(135deg, hsl(222 43% 10%) 0%, hsl(28 100% 15%) 50%, hsl(140 50% 15%) 100%);
+    --gradient-subtle: linear-gradient(180deg, hsl(222 47% 6%) 0%, hsl(222 43% 8%) 100%);
+    --shadow-glow: 0 10px 40px -10px hsl(28 100% 60% / 0.5);
+    --shadow-card: 0 8px 16px -2px hsl(0 0% 0% / 0.5), 0 4px 8px -1px hsl(28 100% 60% / 0.2);
+    --shadow-elegant: 0 20px 40px -5px hsl(0 0% 0% / 0.6), 0 8px 16px -3px hsl(28 100% 60% / 0.3);
+    
+    /* Sidebar */
+    --sidebar-background: 222 47% 6%;
+    --sidebar-foreground: 210 40% 98%;
+    --sidebar-primary: 28 100% 60%;
+    --sidebar-primary-foreground: 222 47% 6%;
+    --sidebar-accent: 217 33% 15%;
+    --sidebar-accent-foreground: 210 40% 98%;
+    --sidebar-border: 217 33% 18%;
+    --sidebar-ring: 28 100% 60%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-family: 'Inter', 'Segoe UI', 'Roboto', 'Helvetica Neue', sans-serif;
+    font-weight: 400;
+    line-height: 1.5;
+  }
+
+  h1 {
+    @apply text-4xl font-bold;
+  }
+
+  h2 {
+    @apply text-3xl font-semibold;
+  }
+
+  h3 {
+    @apply text-2xl font-semibold;
+  }
+
+  p, label, input, button {
+    @apply text-base;
+  }
+
+  button:hover,
+  a:hover,
+  [role="button"]:hover {
+    @apply transition-all duration-300;
+  }
+}
+
+/* Scroll animations */
+@layer utilities {
+  .scroll-fade-in {
+    opacity: 0;
+    transform: translateY(30px);
+    animation: scrollFadeIn 0.8s ease-out forwards;
+  }
+
+  @keyframes scrollFadeIn {
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  /* Enhanced sparkle effect for social buttons */
+  .sparkle-hover {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .sparkle-hover::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 0;
+    height: 0;
+    border-radius: 50%;
+    background: radial-gradient(circle, hsl(var(--primary) / 0.6) 0%, hsl(var(--accent) / 0.4) 50%, transparent 70%);
+    transform: translate(-50%, -50%);
+    transition: width 0.6s cubic-bezier(0.68, -0.55, 0.265, 1.55), height 0.6s cubic-bezier(0.68, -0.55, 0.265, 1.55);
+    z-index: -1;
+  }
+
+  .sparkle-hover:hover::before {
+    width: 400px;
+    height: 400px;
+    animation: sparkle-pulse 1.5s ease-in-out infinite;
+  }
+
+  @keyframes sparkle-pulse {
+    0%, 100% {
+      opacity: 0.6;
+      transform: translate(-50%, -50%) scale(1);
+    }
+    50% {
+      opacity: 0.8;
+      transform: translate(-50%, -50%) scale(1.1);
+    }
+  }
+
+  .sparkle-hover::after {
+    content: '';
+    position: absolute;
+    top: -50%;
+    left: -50%;
+    width: 200%;
+    height: 200%;
+    background: linear-gradient(45deg, transparent 40%, hsl(var(--primary) / 0.3) 50%, transparent 60%);
+    transform: translateX(-100%);
+    transition: transform 0.6s ease;
+  }
+
+  .sparkle-hover:hover::after {
+    transform: translateX(100%);
+  }
+
+  /* Page transition effects */
+  .page-transition-enter {
+    opacity: 0;
+    transform: rotateY(-90deg);
+  }
+
+  .page-transition-enter-active {
+    opacity: 1;
+    transform: rotateY(0);
+    transition: all 0.6s cubic-bezier(0.68, -0.55, 0.265, 1.55);
+  }
+
+  .page-transition-exit {
+    opacity: 1;
+    transform: rotateY(0);
+  }
+
+  .page-transition-exit-active {
+    opacity: 0;
+    transform: rotateY(90deg);
+    transition: all 0.6s cubic-bezier(0.68, -0.55, 0.265, 1.55);
+  }
+}
+/* ============================================================
+   Auth surface — WCAG-AA dark palette, applied to every Clerk
+   screen (SignIn, SignUp, Verify Email, Forgot/Reset Password,
+   User Profile, Organization). Locked colors — theme-independent.
+   ============================================================ */
+.auth-page {
+  position: relative;
+  min-height: 100dvh;
+  background-color: #0B1220;
+  background-image:
+    radial-gradient(1200px 600px at 15% -10%, rgba(249, 115, 22, 0.18), transparent 60%),
+    radial-gradient(900px 500px at 100% 110%, rgba(59, 130, 246, 0.20), transparent 60%),
+    radial-gradient(600px 400px at 50% 50%, rgba(139, 92, 246, 0.10), transparent 60%);
+  color: #FFFFFF;
+  overflow: hidden;
+}
+.auth-page::before {
+  content: "";
+  position: absolute; inset: 0;
+  background-image:
+    linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse at center, black 40%, transparent 75%);
+  pointer-events: none;
+}
+
+/* Floating glassmorphism card */
+.auth-card {
+  background-color: #111827;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 20px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+/* Text tokens */
+.auth-heading { color: #FFFFFF !important; }
+.auth-subheading { color: #D1D5DB !important; }
+.auth-label { color: #E5E7EB !important; font-weight: 600; font-size: 0.875rem; margin-bottom: 0.5rem; }
+.auth-helper-text { color: #B0B8C5 !important; font-size: 0.8125rem; }
+.auth-footer-text { color: #C5CAD5 !important; font-weight: 500; }
+
+/* Inputs — 48px min height, high contrast */
+.auth-input {
+  background-color: #1F2937 !important;
+  color: #FFFFFF !important;
+  border: 1px solid #374151 !important;
+  border-radius: 12px !important;
+  min-height: 48px !important;
+  padding: 0.75rem 1rem !important;
+  font-size: 1rem !important;
+  transition: border-color 200ms ease, box-shadow 200ms ease, background-color 200ms ease !important;
+  caret-color: #F97316;
+}
+.auth-input::placeholder { color: #9CA3AF !important; opacity: 1 !important; }
+.auth-input:hover { border-color: #4B5563 !important; }
+.auth-input:focus,
+.auth-input:focus-visible {
+  outline: none !important;
+  border-color: #F97316 !important;
+  box-shadow: 0 0 0 4px rgba(249, 115, 22, 0.25) !important;
+  background-color: #22303F !important;
+}
+.auth-input:disabled { color: #6B7280 !important; background-color: #1a2331 !important; }
+
+/* OTP boxes */
+.auth-otp-input {
+  background-color: #1F2937 !important;
+  color: #FFFFFF !important;
+  border: 1px solid #374151 !important;
+  border-radius: 10px !important;
+  font-weight: 700 !important;
+  font-size: 1.125rem !important;
+}
+.auth-otp-input:focus,
+.auth-otp-input:focus-visible {
+  border-color: #F97316 !important;
+  box-shadow: 0 0 0 4px rgba(249, 115, 22, 0.25) !important;
+  outline: none !important;
+}
+
+/* Primary CTA — orange gradient + glow */
+.auth-primary-btn,
+.auth-page .cl-formButtonPrimary {
+  background-image: linear-gradient(135deg, #F97316 0%, #EA580C 100%) !important;
+  background-color: #F97316 !important;
+  color: #FFFFFF !important;
+  border: 1px solid transparent !important;
+  border-radius: 12px !important;
+  min-height: 48px !important;
+  font-weight: 700 !important;
+  font-size: 1rem !important;
+  letter-spacing: 0.01em;
+  box-shadow: 0 8px 24px -8px rgba(249, 115, 22, 0.5) !important;
+  transition: transform 200ms ease, box-shadow 200ms ease, filter 200ms ease !important;
+}
+.auth-primary-btn:hover,
+.auth-page .cl-formButtonPrimary:hover {
+  filter: brightness(1.08);
+  box-shadow: 0 12px 32px -6px rgba(249, 115, 22, 0.7), 0 0 0 3px rgba(249, 115, 22, 0.15) !important;
+}
+.auth-primary-btn:active,
+.auth-page .cl-formButtonPrimary:active {
+  transform: translateY(1px) scale(0.99);
+  filter: brightness(0.95);
+}
+.auth-primary-btn:focus-visible,
+.auth-page .cl-formButtonPrimary:focus-visible {
+  outline: none !important;
+  box-shadow: 0 0 0 4px rgba(249, 115, 22, 0.4), 0 8px 24px -8px rgba(249, 115, 22, 0.5) !important;
+}
+.auth-primary-btn:disabled,
+.auth-page .cl-formButtonPrimary:disabled {
+  background-image: none !important;
+  background-color: #4B5563 !important;
+  color: #9CA3AF !important;
+  box-shadow: none !important;
+  cursor: not-allowed;
+  filter: grayscale(0.4);
+}
+
+/* Social OAuth buttons — high-contrast provider colors */
+.auth-social-btn {
+  min-height: 48px !important;
+  border-radius: 12px !important;
+  font-weight: 600 !important;
+  border: 1px solid rgba(255,255,255,0.12) !important;
+  transition: transform 200ms ease, box-shadow 200ms ease, background-color 200ms ease !important;
+  cursor: pointer;
+}
+.auth-social-btn:hover {
+  transform: scale(1.03);
+  box-shadow: 0 8px 20px -6px rgba(0,0,0,0.5);
+}
+/* Google — white bg, black text */
+.auth-page .cl-socialButtonsBlockButton__google,
+.auth-page .cl-socialButtonsBlockButton[data-provider="google"] {
+  background-color: #FFFFFF !important;
+  color: #111827 !important;
+  border-color: rgba(0,0,0,0.15) !important;
+}
+/* GitHub — #24292F bg, white text */
+.auth-page .cl-socialButtonsBlockButton__github,
+.auth-page .cl-socialButtonsBlockButton[data-provider="github"] {
+  background-color: #24292F !important;
+  color: #FFFFFF !important;
+  border-color: rgba(255,255,255,0.15) !important;
+}
+/* LinkedIn — #0A66C2 bg, white text */
+.auth-page .cl-socialButtonsBlockButton__linkedin,
+.auth-page .cl-socialButtonsBlockButton__linkedin_oidc,
+.auth-page .cl-socialButtonsBlockButton[data-provider="linkedin"],
+.auth-page .cl-socialButtonsBlockButton[data-provider="linkedin_oidc"] {
+  background-color: #0A66C2 !important;
+  color: #FFFFFF !important;
+  border-color: rgba(255,255,255,0.20) !important;
+}
+/* Icons always render crisply and never blend */
+.auth-social-icon,
+.auth-page img[class*="cl-socialButtonsProviderIcon"],
+.auth-page svg[class*="cl-socialButtonsProviderIcon"] {
+  width: 22px !important;
+  height: 22px !important;
+  filter: none !important;
+  opacity: 1 !important;
+  mix-blend-mode: normal !important;
+  background: transparent !important;
+}
+/* GitHub logo forced white when on the dark GitHub button */
+.auth-page .cl-socialButtonsBlockButton__github img,
+.auth-page .cl-socialButtonsBlockButton__github svg {
+  filter: brightness(0) invert(1) !important;
+}
+/* LinkedIn logo forced white on blue button */
+.auth-page .cl-socialButtonsBlockButton__linkedin img,
+.auth-page .cl-socialButtonsBlockButton__linkedin svg,
+.auth-page .cl-socialButtonsBlockButton__linkedin_oidc img,
+.auth-page .cl-socialButtonsBlockButton__linkedin_oidc svg {
+  filter: brightness(0) invert(1) !important;
+}
+
+/* Icon buttons (show/hide password, etc.) */
+.auth-icon-btn { color: #E5E7EB !important; }
+.auth-icon-btn:hover { color: #FFFFFF !important; }
+.auth-page .cl-formFieldInputShowPasswordIcon,
+.auth-page .cl-icon,
+.auth-page svg[class*="cl-"]:not([class*="cl-socialButtonsProviderIcon"]) {
+  color: #E5E7EB !important;
+  filter: none !important;
+  opacity: 1 !important;
+}
+
+/* Links */
+.auth-link { color: #60A5FA !important; font-weight: 600; text-decoration: none; }
+.auth-link:hover { color: #93C5FD !important; text-decoration: underline; text-underline-offset: 3px; }
+.auth-link:focus-visible {
+  outline: 2px solid #60A5FA;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Divider "──── OR ────" */
+.auth-divider-row {
+  display: flex; align-items: center; gap: 0.75rem;
+  margin: 1.25rem 0 !important;
+}
+.auth-divider-line {
+  flex: 1;
+  height: 1px !important;
+  background-color: rgba(255,255,255,0.15) !important;
+  border: none !important;
+}
+.auth-divider-text {
+  color: #D1D5DB !important;
+  font-size: 0.75rem !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.08em !important;
+  text-transform: uppercase !important;
+}
+
+/* Feedback cards — error / success / warning */
+.auth-error-text,
+.auth-page .cl-formFieldErrorText {
+  display: block;
+  background-color: #7F1D1D !important;
+  border: 1px solid #EF4444 !important;
+  color: #FECACA !important;
+  padding: 0.625rem 0.75rem !important;
+  border-radius: 10px !important;
+  font-size: 0.875rem !important;
+  font-weight: 500 !important;
+  margin-top: 0.5rem !important;
+}
+.auth-success-text,
+.auth-page .cl-formFieldSuccessText {
+  display: block;
+  background-color: #14532D !important;
+  border: 1px solid #22C55E !important;
+  color: #DCFCE7 !important;
+  padding: 0.625rem 0.75rem !important;
+  border-radius: 10px !important;
+  font-size: 0.875rem !important;
+  font-weight: 500 !important;
+  margin-top: 0.5rem !important;
+}
+.auth-warning-text,
+.auth-page .cl-formFieldWarningText {
+  display: block;
+  background-color: #78350F !important;
+  border: 1px solid #F59E0B !important;
+  color: #FEF3C7 !important;
+  padding: 0.625rem 0.75rem !important;
+  border-radius: 10px !important;
+  font-size: 0.875rem !important;
+  font-weight: 500 !important;
+  margin-top: 0.5rem !important;
+}
+.auth-alert-danger,
+.auth-page .cl-alert__danger {
+  background-color: #7F1D1D !important;
+  border: 1px solid #EF4444 !important;
+  color: #FECACA !important;
+  border-radius: 12px !important;
+  padding: 0.75rem 1rem !important;
+}
+.auth-alert-success,
+.auth-page .cl-alert__success {
+  background-color: #14532D !important;
+  border: 1px solid #22C55E !important;
+  color: #DCFCE7 !important;
+  border-radius: 12px !important;
+  padding: 0.75rem 1rem !important;
+}
+.auth-alert-warning,
+.auth-page .cl-alert__warning {
+  background-color: #78350F !important;
+  border: 1px solid #F59E0B !important;
+  color: #FEF3C7 !important;
+  border-radius: 12px !important;
+  padding: 0.75rem 1rem !important;
+}
+.auth-alert-text { color: inherit !important; font-weight: 500 !important; }
+
+/* Identity preview badge (verify / reset flows) */
+.auth-identity-preview {
+  background-color: #1F2937 !important;
+  border: 1px solid rgba(255,255,255,0.12) !important;
+  color: #FFFFFF !important;
+  border-radius: 12px !important;
+  padding: 0.75rem 1rem !important;
+}
+
+/* Spinner */
+.auth-spinner { color: #FFFFFF !important; }
+
+/* User profile / organization surfaces (Clerk <UserProfile />) */
+.auth-profile-navbar { background-color: #0F1724 !important; border-right: 1px solid rgba(255,255,255,0.08) !important; }
+.auth-profile-nav-btn { color: #D1D5DB !important; }
+.auth-profile-nav-btn:hover { color: #FFFFFF !important; background-color: rgba(255,255,255,0.05) !important; }
+.auth-modal-content {
+  background-color: #111827 !important;
+  border: 1px solid rgba(255,255,255,0.12) !important;
+  border-radius: 20px !important;
+  color: #FFFFFF !important;
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+  .auth-card { border-radius: 16px; }
+}
+@media (max-width: 480px) {
+  .auth-card {
+    border-radius: 12px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.4);
+  }
+}
+
+/* Respect reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .auth-primary-btn,
+  .auth-social-btn,
+  .auth-input { transition: none !important; }
+  .auth-social-btn:hover { transform: none; }
+}
+
+

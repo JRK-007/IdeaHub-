@@ -1,0 +1,16 @@
+project_id = "zqfbkmabjhckeyjrnprh"
+
+[functions.ai-chatbot-with-search]
+verify_jwt = false
+
+[functions.ai-chatbot]
+verify_jwt = false
+
+[functions.parse-resume]
+verify_jwt = false
+
+[functions.apply-resume]
+verify_jwt = false
+
+[functions.ai-ppt-maker]
+verify_jwt = false

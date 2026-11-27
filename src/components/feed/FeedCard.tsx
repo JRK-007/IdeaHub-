@@ -1,0 +1,132 @@
+import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { cn } from "@/lib/utils";
+import { KIND_LABEL, MODULE_MAP, moduleLabel, type FeedModuleKey } from "@/lib/feedModules";
+import { ArrowUpRight, HelpCircle, Megaphone, MessageSquare, Zap } from "lucide-react";
+
+export type FeedItem = {
+  id: string;
+  module: string;
+  kind: string;
+  title: string;
+  body: string | null;
+  link: string | null;
+  image_url: string | null;
+  author_name: string | null;
+  tags: string[] | null;
+  created_at: string;
+};
+
+const KIND_ICON: Record<string, typeof MessageSquare> = {
+  post: MessageSquare,
+  question: HelpCircle,
+  short: Zap,
+  announcement: Megaphone,
+};
+
+function timeAgo(iso: string) {
+  const diff = Date.now() - new Date(iso).getTime();
+  const mins = Math.round(diff / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.round(hours / 24);
+  if (days < 30) return `${days}d ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
+export function FeedCard({ item, className }: { item: FeedItem; className?: string }) {
+  const ModuleIcon = MODULE_MAP[item.module as FeedModuleKey]?.icon ?? MessageSquare;
+  const KindIcon = KIND_ICON[item.kind] ?? MessageSquare;
+  const isShort = item.kind === "short";
+  const isAnnouncement = item.kind === "announcement";
+  const author = item.author_name?.trim() || "IdeaHub+";
+
+  const content = (
+    <Card
+      className={cn(
+        "group h-full p-5 bg-card/60 border-border/60 transition-all hover:border-primary/40 hover:shadow-md",
+        isAnnouncement && "border-primary/40 bg-primary/5",
+        className,
+      )}
+    >
+      <div className="flex items-center gap-2 mb-3 flex-wrap">
+        <Badge variant="secondary" className="gap-1">
+          <ModuleIcon className="h-3 w-3" />
+          {moduleLabel(item.module)}
+        </Badge>
+        <Badge variant="outline" className="gap-1 text-muted-foreground">
+          <KindIcon className="h-3 w-3" />
+          {KIND_LABEL[item.kind] ?? item.kind}
+        </Badge>
+        <span className="ml-auto text-xs text-muted-foreground">{timeAgo(item.created_at)}</span>
+      </div>
+
+      <h3
+        className={cn(
+          "font-semibold leading-snug group-hover:text-primary transition-colors",
+          isShort ? "text-base" : "text-lg",
+        )}
+      >
+        {item.title}
+      </h3>
+
+      {item.body && (
+        <p className={cn("text-sm text-muted-foreground mt-2", isShort ? "line-clamp-2" : "line-clamp-3")}>
+          {item.body}
+        </p>
+      )}
+
+      {item.image_url && (
+        <img
+          src={item.image_url}
+          alt={item.title}
+          loading="lazy"
+          className="mt-3 w-full rounded-lg border border-border/60 object-cover max-h-48"
+        />
+      )}
+
+      {item.tags && item.tags.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 mt-3">
+          {item.tags.slice(0, 4).map((t) => (
+            <span key={t} className="text-xs rounded-full bg-muted px-2 py-0.5 text-muted-foreground">
+              #{t}
+            </span>
+          ))}
+        </div>
+      )}
+
+      <div className="flex items-center gap-2 mt-4 pt-3 border-t border-border/50">
+        <Avatar className="h-6 w-6">
+          <AvatarFallback className="text-[10px]">{author.slice(0, 2).toUpperCase()}</AvatarFallback>
+        </Avatar>
+        <span className="text-xs text-muted-foreground">{author}</span>
+        {item.link && (
+          <ArrowUpRight className="h-3.5 w-3.5 ml-auto text-muted-foreground group-hover:text-primary" />
+        )}
+      </div>
+    </Card>
+  );
+
+  if (item.link) {
+    return (
+      <a href={item.link} className="block h-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-xl">
+        {content}
+      </a>
+    );
+  }
+  return content;
+}
+
+export function FeedCardSkeleton() {
+  return (
+    <Card className="h-40 p-5 bg-card/40 border-border/50 animate-pulse">
+      <div className="h-4 w-24 bg-muted rounded mb-4" />
+      <div className="h-4 w-3/4 bg-muted rounded mb-2" />
+      <div className="h-3 w-full bg-muted rounded mb-1.5" />
+      <div className="h-3 w-2/3 bg-muted rounded" />
+    </Card>
+  );
+}

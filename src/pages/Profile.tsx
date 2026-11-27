@@ -1,0 +1,861 @@
+import { useUser, useClerk } from "@clerk/clerk-react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { useTheme } from "@/components/theme-provider";
+import LoginCalendar from "@/components/LoginCalendar";
+import LanguageSettings from "@/components/LanguageSettings";
+import {
+  Sun,
+  Moon,
+  Monitor,
+  Upload,
+  Settings,
+  LogOut,
+  User,
+  Sparkles,
+  Loader2,
+  FileText,
+  CheckCircle2,
+  Clock,
+} from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
+import Header from "@/components/Header";
+import Background3D from "@/components/Background3D";
+import AIchatbot from "@/components/AIchatbot";
+import Footer from "@/components/Footer";
+import { useRef, useState, useEffect, useCallback } from "react";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import { supabase } from "@/integrations/supabase/client";
+import { useToast } from "@/components/ui/use-toast";
+import { Badge } from "@/components/ui/badge";
+import debounce from "lodash.debounce";
+import { useClerkSupabase } from "@/hooks/useClerkSupabase";
+import { useQueryClient } from "@tanstack/react-query";
+import SectionSaveButton from "@/components/SectionSaveButton";
+import AboutMeSection from "@/components/profile/AboutMeSection";
+import LinksSection, { type LinkItem } from "@/components/profile/LinksSection";
+import ExperienceSection, { type ExperienceItem } from "@/components/profile/ExperienceSection";
+import EducationSection, { type EducationItem } from "@/components/profile/EducationSection";
+import CoverImageSection from "@/components/profile/CoverImageSection";
+import ProfileImageSection from "@/components/profile/ProfileImageSection";
+import { ResumeReviewDialog, type ParsedResume } from "@/components/profile/ResumeReviewDialog";
+import { ResumeImportProgress, type ImportStep } from "@/components/profile/ResumeImportProgress";
+import { ResumeImportHistory } from "@/components/profile/ResumeImportHistory";
+
+interface ExpertiseResponse {
+  suggestions: string[];
+}
+
+interface ProfileLoaded {
+  about_me: string;
+  cover_url: string | null;
+  social_links: LinkItem[];
+  professional_links: LinkItem[];
+  experience: ExperienceItem[];
+  education: EducationItem[];
+  background: string;
+  expertise: string[];
+  resume_url: string | null;
+  resume_verified: boolean;
+}
+
+const toArray = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+
+const Profile = () => {
+  const { user, isLoaded } = useUser();
+  const { signOut } = useClerk();
+  const { theme, setTheme } = useTheme();
+  const navigate = useNavigate();
+  const resumeInputRef = useRef<HTMLInputElement>(null);
+  const { invokeFunction } = useClerkSupabase();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+
+  const [loaded, setLoaded] = useState<ProfileLoaded | null>(null);
+  const [profileData, setProfileData] = useState({
+    background: "",
+    expertise: [] as string[],
+  });
+  const [savedData, setSavedData] = useState({
+    background: "",
+    expertise: [] as string[],
+  });
+  const [expertiseInput, setExpertiseInput] = useState("");
+  const [saveStatus, setSaveStatus] = useState<
+    "idle" | "dirty" | "saving" | "saved" | "error"
+  >("idle");
+  const [aiSuggestions, setAiSuggestions] = useState<string[]>([]);
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
+  const [resumeUrl, setResumeUrl] = useState<string | null>(null);
+  const [resumeVerified, setResumeVerified] = useState(false);
+  const [uploadingResume, setUploadingResume] = useState(false);
+  const [parsingResume, setParsingResume] = useState(false);
+  const [parsedResume, setParsedResume] = useState<ParsedResume | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [lastResumePath, setLastResumePath] = useState<string | null>(null);
+  const [lastResumeFileName, setLastResumeFileName] = useState<string | null>(null);
+  const [importSteps, setImportSteps] = useState<ImportStep[] | null>(null);
+
+  useEffect(() => {
+    if (isLoaded && !user) {
+      navigate("/sign-in", { replace: true });
+    }
+  }, [isLoaded, user, navigate]);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    setLoaded(null);
+    setProfileData({ background: "", expertise: [] });
+    setSavedData({ background: "", expertise: [] });
+    setResumeUrl(null);
+    setResumeVerified(false);
+    setAiSuggestions([]);
+    setExpertiseInput("");
+    setSaveStatus("idle");
+    fetchProfile(user.id);
+  }, [user?.id]);
+
+  const isDirty =
+    profileData.background !== savedData.background ||
+    profileData.expertise.length !== savedData.expertise.length ||
+    profileData.expertise.some((e, i) => e !== savedData.expertise[i]);
+
+  useEffect(() => {
+    const handler = (e: BeforeUnloadEvent) => {
+      if (isDirty) {
+        e.preventDefault();
+        e.returnValue = "You have unsaved changes. Leave without saving?";
+        return e.returnValue;
+      }
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [isDirty]);
+
+  const fetchProfile = async (uid: string) => {
+    try {
+      const { data, error } = await (supabase.from("profiles") as any)
+        .select(
+          "background, expertise, resume_url, resume_verified, about_me, cover_url, social_links, professional_links, experience, education",
+        )
+        .eq("user_id", uid)
+        .maybeSingle();
+
+      if (uid !== user?.id) return;
+
+      if (error) {
+        console.error("Error fetching profile");
+        return;
+      }
+
+      if (data) {
+        const bg = data.background || "";
+        const exp = data.expertise || [];
+        setProfileData({ background: bg, expertise: exp });
+        setSavedData({ background: bg, expertise: exp });
+        setResumeUrl(data.resume_url || null);
+        setResumeVerified(!!data.resume_verified);
+        setLoaded({
+          about_me: data.about_me || "",
+          cover_url: data.cover_url || null,
+          social_links: toArray<LinkItem>(data.social_links),
+          professional_links: toArray<LinkItem>(data.professional_links),
+          experience: toArray<ExperienceItem>(data.experience),
+          education: toArray<EducationItem>(data.education),
+          background: bg,
+          expertise: exp,
+          resume_url: data.resume_url || null,
+          resume_verified: !!data.resume_verified,
+        });
+      } else {
+        await supabase.from("profiles").insert({
+          user_id: uid,
+          display_name: user?.fullName || user?.firstName || "User",
+          email: user?.primaryEmailAddress?.emailAddress,
+          avatar_url: user?.imageUrl,
+        });
+        if (uid === user?.id) {
+          navigate("/onboarding", { replace: true });
+          return;
+        }
+      }
+    } catch {
+      console.error("Error fetching profile");
+    }
+  };
+
+  const handleResumeUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file || !user) return;
+    if (file.size > 10 * 1024 * 1024) {
+      toast({
+        title: "File too large",
+        description: "Resume must be under 10MB.",
+        variant: "destructive",
+      });
+      return;
+    }
+    setUploadingResume(true);
+    try {
+      const ext = file.name.split(".").pop() || "pdf";
+      const path = `${user.id}/resume-${Date.now()}.${ext}`;
+      const { error: uploadError } = await supabase.storage
+        .from("resumes")
+        .upload(path, file, { upsert: true, contentType: file.type });
+      if (uploadError) throw uploadError;
+
+      const { error: updateError } = await supabase
+        .from("profiles")
+        .update({ resume_url: path, resume_verified: false })
+        .eq("user_id", user.id);
+      if (updateError) throw updateError;
+
+      setResumeUrl(path);
+      setResumeVerified(false);
+      setLastResumePath(path);
+      setLastResumeFileName(file.name);
+      toast({
+        title: "✓ Resume uploaded",
+        description: "Parsing your resume with AI...",
+      });
+
+      // Kick off AI parsing
+      setParsingResume(true);
+      try {
+        const fileBase64 = await new Promise<string>((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => {
+            const s = String(r.result || "");
+            resolve(s.split(",")[1] ?? "");
+          };
+          r.onerror = () => reject(r.error);
+          r.readAsDataURL(file);
+        });
+
+        const { data, error } = await invokeFunction<{
+          success: boolean;
+          data?: ParsedResume;
+          error?: string;
+          used_ocr?: boolean;
+        }>("parse-resume", {
+          body: {
+            fileBase64,
+            fileName: file.name,
+            mimeType: file.type,
+            resumePath: path,
+          },
+        });
+
+        if (error || !data?.success || !data.data) {
+          throw new Error(error?.message || data?.error || "Failed to parse resume");
+        }
+
+        setParsedResume(data.data);
+        setReviewOpen(true);
+        toast({
+          title: data.used_ocr ? "✓ Resume parsed (OCR)" : "✓ Resume parsed",
+          description: "Review the extracted info before applying.",
+        });
+      } catch (parseErr: any) {
+        console.error("Resume parse failed", parseErr);
+        toast({
+          title: "Could not auto-fill from resume",
+          description:
+            parseErr?.message ||
+            "The upload worked but AI parsing failed. You can still edit sections manually.",
+          variant: "destructive",
+        });
+      } finally {
+        setParsingResume(false);
+      }
+    } catch (err: any) {
+      console.error("Resume upload failed", err);
+      toast({
+        title: "Resume upload failed",
+        description: err?.message || err?.hint || err?.details || String(err),
+        variant: "destructive",
+      });
+    } finally {
+      setUploadingResume(false);
+      if (resumeInputRef.current) resumeInputRef.current.value = "";
+    }
+  };
+
+  const handleApplyResume = async (
+    reviewed: Record<string, unknown>,
+  ) => {
+    if (!user) return;
+    const steps: ImportStep[] = [
+      { key: "supabase", label: "Saving to your profile", status: "running" },
+      { key: "expertise", label: "Regenerating expertise tags", status: "pending" },
+      { key: "communities", label: "Regenerating community recommendations", status: "pending" },
+      { key: "tools", label: "Regenerating tool recommendations", status: "pending" },
+      { key: "refresh", label: "Refreshing profile", status: "pending" },
+    ];
+    setImportSteps(steps);
+    setReviewOpen(false);
+    const update = (key: string, patch: Partial<ImportStep>) =>
+      setImportSteps((prev) =>
+        prev ? prev.map((s) => (s.key === key ? { ...s, ...patch } : s)) : prev,
+      );
+
+    try {
+      const { data, error } = await invokeFunction<{
+        success: boolean;
+        coins_awarded?: number;
+        inserted?: Record<string, number>;
+        changes?: Record<string, unknown>;
+        recommended_tools?: string[];
+        recommended_communities?: string[];
+        error?: string;
+      }>("apply-resume", {
+        body: {
+          ...reviewed,
+          file_name: lastResumeFileName,
+          resume_url: lastResumePath,
+        },
+      });
+      if (error || !data?.success) throw new Error(error?.message || data?.error || "Save failed");
+      update("supabase", { status: "done" });
+
+      update("expertise", { status: "running" });
+      await new Promise((r) => setTimeout(r, 250));
+      update("expertise", {
+        status: "done",
+        detail: data.changes && (data.changes as any).skills_added
+          ? `+${(data.changes as any).skills_added} new tags`
+          : "No new tags",
+      });
+
+      update("communities", { status: "running" });
+      await new Promise((r) => setTimeout(r, 250));
+      update("communities", {
+        status: "done",
+        detail: data.recommended_communities?.length
+          ? `${data.recommended_communities.length} suggestions`
+          : "No suggestions",
+      });
+
+      update("tools", { status: "running" });
+      await new Promise((r) => setTimeout(r, 250));
+      update("tools", {
+        status: "done",
+        detail: data.recommended_tools?.length
+          ? `${data.recommended_tools.length} suggestions`
+          : "No suggestions",
+      });
+
+      update("refresh", { status: "running" });
+      await fetchProfile(user.id);
+      queryClient.invalidateQueries();
+      update("refresh", { status: "done" });
+
+      toast({
+        title: `Profile updated (+${data.coins_awarded ?? 0} coins)`,
+        description: "Your profile has been refreshed from the resume.",
+      });
+      setTimeout(() => setImportSteps(null), 2500);
+    } catch (e: any) {
+      update("supabase", { status: "error", detail: e?.message });
+      toast({
+        title: "Apply failed",
+        description: e?.message || "Could not save parsed data.",
+        variant: "destructive",
+      });
+      setTimeout(() => setImportSteps(null), 4000);
+    }
+  };
+
+
+  const savedTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveProfile = useCallback(
+    async (data: { background: string; expertise: string[] }) => {
+      if (!user) return;
+      setSaveStatus("saving");
+      try {
+        const { error } = await supabase
+          .from("profiles")
+          .update({
+            background: data.background,
+            expertise: data.expertise,
+          })
+          .eq("user_id", user.id);
+
+        if (error) throw error;
+
+        setSavedData(data);
+        setSaveStatus("saved");
+        toast({ title: "✓ Background saved", duration: 3000 });
+        if (savedTimeoutRef.current) clearTimeout(savedTimeoutRef.current);
+        savedTimeoutRef.current = setTimeout(() => {
+          setSaveStatus((prev) => (prev === "saved" ? "idle" : prev));
+        }, 3000);
+      } catch (err: any) {
+        console.error("Error saving profile", err);
+        setSaveStatus("error");
+        const description =
+          err?.message || err?.hint || err?.details || JSON.stringify(err);
+        toast({
+          title: "Failed to save background",
+          description,
+          variant: "destructive",
+        });
+      }
+    },
+    [user, toast],
+  );
+
+  const autoSaveProfile = useCallback(
+    debounce((data: { background: string; expertise: string[] }) => {
+      saveProfile(data);
+    }, 2000),
+    [saveProfile],
+  );
+
+  const fetchAISuggestions = useCallback(
+    debounce(async (background: string) => {
+      if (!background || background.length < 20) {
+        setAiSuggestions([]);
+        return;
+      }
+      setLoadingSuggestions(true);
+      try {
+        const { data, error } = await invokeFunction<ExpertiseResponse>(
+          "detect-expertise",
+          {
+            body: { background },
+          },
+        );
+        if (!error && data) {
+          const newSuggestions = (data.suggestions || []).filter(
+            (s: string) => !profileData.expertise.includes(s),
+          );
+          setAiSuggestions(newSuggestions);
+        }
+      } catch {
+        console.error("Error fetching AI suggestions");
+      } finally {
+        setLoadingSuggestions(false);
+      }
+    }, 1000),
+    [profileData.expertise, invokeFunction],
+  );
+
+  const markDirty = (data: { background: string; expertise: string[] }) => {
+    setSaveStatus("dirty");
+    autoSaveProfile(data);
+  };
+
+  const handleBackgroundChange = (value: string) => {
+    const newData = { ...profileData, background: value };
+    setProfileData(newData);
+    markDirty(newData);
+    fetchAISuggestions(value);
+  };
+
+  const addExpertise = (expertise?: string) => {
+    const toAdd = expertise || expertiseInput.trim();
+    if (
+      toAdd &&
+      profileData.expertise.length < 15 &&
+      !profileData.expertise.includes(toAdd)
+    ) {
+      const newData = {
+        ...profileData,
+        expertise: [...profileData.expertise, toAdd],
+      };
+      setProfileData(newData);
+      markDirty(newData);
+      if (!expertise) setExpertiseInput("");
+      setAiSuggestions((prev) => prev.filter((s) => s !== toAdd));
+    }
+  };
+
+  const removeExpertise = (index: number) => {
+    const newData = {
+      ...profileData,
+      expertise: profileData.expertise.filter((_, i) => i !== index),
+    };
+    setProfileData(newData);
+    markDirty(newData);
+  };
+
+  const handleSignOut = () => {
+    queryClient.clear();
+    try {
+      const keys = Object.keys(localStorage);
+      for (const k of keys) {
+        if (
+          k.startsWith("loginHistory_") ||
+          k.startsWith("streak_") ||
+          k.startsWith("profile_") ||
+          k.startsWith("coins_") ||
+          k.startsWith("goals_")
+        ) {
+          localStorage.removeItem(k);
+        }
+      }
+      sessionStorage.clear();
+    } catch {
+      /* ignore */
+    }
+    signOut(() => navigate("/"));
+  };
+
+  if (!isLoaded || !user) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <Loader2 className="w-6 h-6 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-gradient-subtle relative">
+      <Background3D />
+      <Header />
+
+      <main className="container mx-auto px-4 py-8">
+        <div className="max-w-4xl mx-auto space-y-8">
+          {/* Cover Image */}
+          {loaded && (
+            <CoverImageSection userId={user.id} initialPath={loaded.cover_url} />
+          )}
+
+          {/* Profile Image + identity */}
+          <ProfileImageSection />
+
+          {/* About Me */}
+          {loaded && <AboutMeSection userId={user.id} initial={loaded.about_me} />}
+
+          {/* Background & Expertise with AI Detection */}
+          <Card className="p-6 bg-card/50 backdrop-blur-sm border-border/50">
+            <div className="flex items-start justify-between gap-4 mb-4 flex-wrap">
+              <div>
+                <h2 className="text-xl font-semibold flex items-center gap-2 text-foreground">
+                  <User className="w-5 h-5" />
+                  Background & Expertise
+                </h2>
+                <p className="text-sm text-muted-foreground mt-1">
+                  Required to create communities. AI suggests expertise as you
+                  type.
+                </p>
+              </div>
+              <SectionSaveButton
+                status={saveStatus === "idle" && isDirty ? "dirty" : saveStatus}
+                onSave={() => saveProfile(profileData)}
+              />
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <Label htmlFor="background" className="text-foreground">
+                  Background *
+                </Label>
+                <Textarea
+                  id="background"
+                  value={profileData.background}
+                  onChange={(e) => handleBackgroundChange(e.target.value)}
+                  placeholder="Tell us about your background, education, experience, and areas of knowledge..."
+                  className="min-h-[120px] bg-background text-foreground"
+                  maxLength={1000}
+                />
+                <span className="text-xs text-muted-foreground">
+                  {profileData.background.length}/1000
+                </span>
+              </div>
+
+              {(loadingSuggestions || aiSuggestions.length > 0) && (
+                <div className="p-4 rounded-lg bg-primary/5 border border-primary/20">
+                  <div className="flex items-center gap-2 mb-3">
+                    {loadingSuggestions ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                    ) : (
+                      <Sparkles className="w-4 h-4 text-primary" />
+                    )}
+                    <span className="text-sm font-medium text-foreground">
+                      {loadingSuggestions
+                        ? "Detecting expertise..."
+                        : "AI Suggested Expertise"}
+                    </span>
+                  </div>
+                  {aiSuggestions.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {aiSuggestions.map((suggestion, index) => (
+                        <Badge
+                          key={index}
+                          variant="outline"
+                          className="cursor-pointer hover:bg-primary hover:text-primary-foreground transition-colors"
+                          onClick={() => addExpertise(suggestion)}
+                        >
+                          + {suggestion}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <Label htmlFor="expertise" className="text-foreground">
+                  Areas of Expertise
+                </Label>
+                <div className="flex gap-2 mb-2">
+                  <Input
+                    id="expertise"
+                    value={expertiseInput}
+                    onChange={(e) => setExpertiseInput(e.target.value)}
+                    placeholder="Add expertise (e.g., Python, Math, Design)"
+                    onKeyPress={(e) =>
+                      e.key === "Enter" && (e.preventDefault(), addExpertise())
+                    }
+                    className="bg-background text-foreground"
+                  />
+                  <Button type="button" onClick={() => addExpertise()} size="sm">
+                    Add
+                  </Button>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {profileData.expertise.map((exp, index) => (
+                    <span
+                      key={index}
+                      className="px-3 py-1 bg-primary/10 text-primary rounded-full text-sm flex items-center gap-2"
+                    >
+                      {exp}
+                      <button
+                        onClick={() => removeExpertise(index)}
+                        className="hover:text-destructive transition-colors"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </Card>
+
+          {/* Experience */}
+          {loaded && (
+            <ExperienceSection userId={user.id} initial={loaded.experience} />
+          )}
+
+          {/* Education */}
+          {loaded && (
+            <EducationSection userId={user.id} initial={loaded.education} />
+          )}
+
+          {/* Professional Links */}
+          {loaded && (
+            <LinksSection
+              userId={user.id}
+              initial={loaded.professional_links}
+              column="professional_links"
+              title="Professional Links"
+              description="Portfolio, GitHub, personal website, published work."
+              labelPlaceholder="Portfolio"
+              urlPlaceholder="https://your-site.com"
+              variant="professional"
+            />
+          )}
+
+          {/* Social Links */}
+          {loaded && (
+            <LinksSection
+              userId={user.id}
+              initial={loaded.social_links}
+              column="social_links"
+              title="Social Links"
+              description="Where people can follow or reach out to you."
+              labelPlaceholder="Twitter"
+              urlPlaceholder="https://twitter.com/you"
+              variant="social"
+            />
+          )}
+
+          {/* Resume Upload */}
+          <Card className="p-6 bg-card/50 backdrop-blur-sm border-border/50">
+            <h2 className="text-xl font-semibold mb-4 flex items-center gap-2 text-foreground">
+              <FileText className="w-5 h-5" />
+              Resume
+              {resumeUrl &&
+                (resumeVerified ? (
+                  <Badge className="ml-2 bg-green-500/15 text-green-500 border-green-500/30">
+                    <CheckCircle2 className="w-3 h-3 mr-1" /> Verified
+                  </Badge>
+                ) : (
+                  <Badge variant="outline" className="ml-2">
+                    <Clock className="w-3 h-3 mr-1" /> Pending verification
+                  </Badge>
+                ))}
+            </h2>
+            <p className="text-sm text-muted-foreground mb-4">
+              Upload your resume (PDF or DOCX, max 10MB). It will be reviewed and
+              marked verified.
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                ref={resumeInputRef}
+                type="file"
+                accept=".pdf,.doc,.docx,application/pdf"
+                onChange={handleResumeUpload}
+                className="hidden"
+              />
+              <Button
+                variant="outline"
+                onClick={() => resumeInputRef.current?.click()}
+                disabled={uploadingResume || parsingResume}
+                className="gap-2"
+              >
+                {uploadingResume || parsingResume ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Upload className="w-4 h-4" />
+                )}
+                {parsingResume
+                  ? "Parsing with AI..."
+                  : uploadingResume
+                    ? "Uploading..."
+                    : resumeUrl
+                      ? "Replace Resume"
+                      : "Upload Resume"}
+              </Button>
+              {parsedResume && !reviewOpen && (
+                <Button
+                  variant="secondary"
+                  onClick={() => setReviewOpen(true)}
+                  className="gap-2"
+                >
+                  <Sparkles className="w-4 h-4" /> Review parsed data
+                </Button>
+              )}
+              {resumeUrl && (
+                <span className="text-xs text-muted-foreground truncate max-w-xs">
+                  {resumeUrl.split("/").pop()}
+                </span>
+              )}
+            </div>
+            {importSteps && (
+              <div className="mt-4">
+                <ResumeImportProgress steps={importSteps} />
+              </div>
+            )}
+            <div className="mt-4">
+              <ResumeImportHistory
+                userId={user!.id}
+                onProfileChanged={() => user && fetchProfile(user.id)}
+              />
+            </div>
+          </Card>
+
+          {/* Language Settings */}
+          <LanguageSettings />
+
+          <div className="grid md:grid-cols-2 gap-8">
+            <Card className="p-6 bg-card/50 backdrop-blur-sm border-border/50">
+              <h2 className="text-xl font-semibold mb-4 flex items-center gap-2 text-foreground">
+                <Settings className="w-5 h-5" />
+                Theme Preferences
+              </h2>
+              <div className="space-y-3">
+                <Button
+                  variant={theme === "light" ? "default" : "outline"}
+                  className="w-full justify-start gap-3 hover:scale-105 transition-transform"
+                  onClick={() => setTheme("light")}
+                >
+                  <Sun className="w-4 h-4" />
+                  Light Mode
+                </Button>
+                <Button
+                  variant={theme === "dark" ? "default" : "outline"}
+                  className="w-full justify-start gap-3 hover:scale-105 transition-transform"
+                  onClick={() => setTheme("dark")}
+                >
+                  <Moon className="w-4 h-4" />
+                  Dark Mode
+                </Button>
+                <Button
+                  variant={theme === "system" ? "default" : "outline"}
+                  className="w-full justify-start gap-3 hover:scale-105 transition-transform"
+                  onClick={() => setTheme("system")}
+                >
+                  <Monitor className="w-4 h-4" />
+                  System Theme
+                </Button>
+              </div>
+            </Card>
+
+            <Card className="p-6 bg-card/50 backdrop-blur-sm border-border/50">
+              <h2 className="text-xl font-semibold mb-4 text-foreground">
+                Account Settings
+              </h2>
+              <div className="space-y-3">
+                <Link to="/my-communities">
+                  <Button
+                    variant="outline"
+                    className="w-full justify-start hover:scale-105 transition-transform"
+                  >
+                    My Communities
+                  </Button>
+                </Link>
+                <Link to="/explore">
+                  <Button
+                    variant="outline"
+                    className="w-full justify-start hover:scale-105 transition-transform"
+                  >
+                    Join Community
+                  </Button>
+                </Link>
+                <Link to="/">
+                  <Button
+                    variant="outline"
+                    className="w-full justify-start hover:scale-105 transition-transform"
+                  >
+                    Back to Home
+                  </Button>
+                </Link>
+                <Button
+                  variant="destructive"
+                  className="w-full justify-start gap-2 hover:scale-105 transition-transform"
+                  onClick={handleSignOut}
+                >
+                  <LogOut className="w-4 h-4" />
+                  Sign Out
+                </Button>
+              </div>
+            </Card>
+          </div>
+        </div>
+      </main>
+
+      <section className="container mx-auto px-4 pb-8">
+        <div className="max-w-4xl mx-auto">
+          <LoginCalendar />
+        </div>
+      </section>
+
+      <Footer />
+      <AIchatbot />
+      <ResumeReviewDialog
+        open={reviewOpen}
+        onOpenChange={setReviewOpen}
+        parsed={parsedResume}
+        current={{
+          full_name: user?.fullName ?? undefined,
+          about_me: loaded?.about_me,
+          background: loaded?.background,
+          expertise: loaded?.expertise,
+          experience: loaded?.experience,
+          education: loaded?.education,
+          social_links: loaded?.social_links,
+          professional_links: loaded?.professional_links,
+        }}
+        onApply={handleApplyResume}
+      />
+    </div>
+  );
+};
+
+export default Profile;
