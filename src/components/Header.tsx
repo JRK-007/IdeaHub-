@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { SignedIn, SignedOut, UserButton } from "@clerk/clerk-react";
+import { Show, UserButton } from "@clerk/react";
 import { useTranslation } from "react-i18next";
 import {
   Search,
@@ -133,7 +133,7 @@ const Header = () => {
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <SignedIn>
+            <Show when="signed-in">
               {/* Notifications */}
               <Link to="/notifications" aria-label="Notifications">
                 <Button
@@ -172,9 +172,9 @@ const Header = () => {
                 userProfileMode="navigation"
                 userProfileUrl="/profile"
               />
-            </SignedIn>
+            </Show>
 
-            <SignedOut>
+            <Show when="signed-out">
               {/* Login/Signup - Desktop */}
               <div className="hidden md:flex items-center gap-2">
                 <Link to="/sign-in">
@@ -188,7 +188,7 @@ const Header = () => {
                   </Button>
                 </Link>
               </div>
-            </SignedOut>
+            </Show>
 
             {/* Mobile Menu */}
             <Button
@@ -250,7 +250,7 @@ const Header = () => {
                     AI Tools
                   </Button>
                 </Link>
-                <SignedIn>
+                <Show when="signed-in">
                   <Link to="/notifications" className="block" onClick={closeMenu}>
                     <Button variant="ghost" size="sm" className="w-full justify-start min-h-[44px] font-medium">
                       <Bell className="w-4 h-4 mr-2" />
@@ -268,9 +268,9 @@ const Header = () => {
                       Settings
                     </Button>
                   </Link>
-                </SignedIn>
+                </Show>
 
-                <SignedOut>
+                <Show when="signed-out">
                   <div className="flex flex-wrap items-center gap-2 pt-3 border-t">
                     <Link to="/sign-in" className="flex-1 min-w-[120px]" onClick={closeMenu}>
                       <Button variant="ghost" className="w-full min-h-[44px] font-medium">
@@ -283,7 +283,7 @@ const Header = () => {
                       </Button>
                     </Link>
                   </div>
-                </SignedOut>
+                </Show>
                 <div className="pt-1">
                   <PWAInstallButton variant="outline" fullWidth />
                 </div>

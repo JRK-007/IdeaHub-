@@ -1,7 +1,7 @@
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Camera, Upload, User, Loader2 } from "lucide-react";
-import { useUser } from "@clerk/clerk-react";
+import { useUser } from "@clerk/react";
 import { useRef, useState } from "react";
 import { useToast } from "@/components/ui/use-toast";
 import type { SaveStatus } from "@/components/SectionSaveButton";

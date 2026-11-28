@@ -1,18 +1,18 @@
 import Header from "@/components/Header";
 import PortalDashboard from "@/components/portal/PortalDashboard";
-import { SignedIn, SignedOut, RedirectToSignIn } from "@clerk/clerk-react";
+import { Show, RedirectToSignIn } from "@clerk/react";
 
 export default function Portal() {
   return (
     <div className="min-h-screen bg-background">
       <Header />
       <main className="container mx-auto px-4 py-8 max-w-6xl">
-        <SignedIn>
+        <Show when="signed-in">
           <PortalDashboard />
-        </SignedIn>
-        <SignedOut>
+        </Show>
+        <Show when="signed-out">
           <RedirectToSignIn />
-        </SignedOut>
+        </Show>
       </main>
     </div>
   );

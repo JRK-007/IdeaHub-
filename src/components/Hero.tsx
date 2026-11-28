@@ -4,7 +4,7 @@ import { Users, BookOpen, Target, MessageCircle } from "lucide-react";
 import { Link } from "react-router-dom";
 import heroImage from "@/assets/hero-students.jpg";
 import { motion } from "framer-motion";
-import { useUser } from "@clerk/clerk-react";
+import { useUser } from "@clerk/react";
 
 const Hero = () => {
   const { isSignedIn } = useUser();

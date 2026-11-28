@@ -35,7 +35,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { useToast } from '@/components/ui/use-toast';
-import { useUser } from '@clerk/clerk-react';
+import { useUser } from '@clerk/react';
 import { supabase } from '@/integrations/supabase/client';
 import { postSchema } from '@/lib/validations';
 import type { Json } from '@/integrations/supabase/types';

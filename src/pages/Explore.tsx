@@ -28,7 +28,7 @@ import Footer from "@/components/Footer";
 import { ReportDialog, type ReportTarget } from "@/components/safety/ReportDialog";
 import { useUserBlocks } from "@/hooks/useUserBlocks";
 import { supabase } from "@/integrations/supabase/client";
-import { useUser } from "@clerk/clerk-react";
+import { useUser } from "@clerk/react";
 
 interface PublicCommunity {
   id: string;

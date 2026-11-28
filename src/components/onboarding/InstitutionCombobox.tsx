@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Building2, Loader2, MapPin, Plus, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import { useUser } from "@clerk/clerk-react";
+import { useUser } from "@clerk/react";
 import {
   Dialog,
   DialogContent,

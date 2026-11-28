@@ -9,7 +9,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/use-toast';
-import { useUser } from '@clerk/clerk-react';
+import { useUser } from '@clerk/react';
 import { supabase } from '@/integrations/supabase/client';
 import { Coins, Lock } from 'lucide-react';
 import { motion } from 'framer-motion';

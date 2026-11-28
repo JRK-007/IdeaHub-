@@ -11,7 +11,7 @@ import {
   Lock
 } from "lucide-react";
 import CreateCommunityDialog from "./CreateCommunityDialog";
-import { useUser } from "@clerk/clerk-react";
+import { useUser } from "@clerk/react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 

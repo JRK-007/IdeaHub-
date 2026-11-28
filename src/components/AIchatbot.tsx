@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { MessageCircle, Send, X, Bot, User, Sparkles, RotateCcw, Mic, MicOff, Volume2, VolumeX, ImagePlus } from 'lucide-react';
 import { useToast } from '@/components/ui/use-toast';
-import { useUser, useAuth } from '@clerk/clerk-react';
+import { useUser, useAuth } from '@clerk/react';
 import { Link } from 'react-router-dom';
 import { Separator } from '@/components/ui/separator';
 import { sanitizeAiHtml } from '@/lib/sanitizeHtml';

@@ -9,7 +9,7 @@ import AIchatbot from "@/components/AIchatbot";
 import DailyReward from "@/components/DailyReward";
 import Background3D from "@/components/Background3D";
 import HomeFeed from "@/components/feed/HomeFeed";
-import { useUser } from "@clerk/clerk-react";
+import { useUser } from "@clerk/react";
 import { useScrollAnimation } from "@/hooks/useScrollAnimation";
 
 const Index = () => {

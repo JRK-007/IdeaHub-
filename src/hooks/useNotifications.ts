@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useUser } from "@clerk/clerk-react";
+import { useUser } from "@clerk/react";
 import { supabase } from "@/integrations/supabase/client";
 
 export type AppNotification = {

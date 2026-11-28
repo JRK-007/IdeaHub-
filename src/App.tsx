@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
 import { ThemeProvider } from "@/components/theme-provider";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { useUser } from "@clerk/clerk-react";
+import { useUser } from "@clerk/react";
 import { useClerkUserSync } from "@/hooks/useClerkUserSync";
 import { useClerkSupabaseAuth } from "@/hooks/useClerkSupabaseAuth";
 import { ErrorBoundary } from "@/components/ErrorBoundary";

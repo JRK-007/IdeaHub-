@@ -14,7 +14,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/components/ui/use-toast';
-import { useUser } from '@clerk/clerk-react';
+import { useUser } from '@clerk/react';
 import { supabase } from '@/integrations/supabase/client';
 import { communitySchema } from '@/lib/validations';
 import { usePolicyAcceptance } from '@/hooks/usePolicyAcceptance';

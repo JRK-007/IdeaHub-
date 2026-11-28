@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useUser, useClerk } from "@clerk/clerk-react";
+import { useUser, useClerk } from "@clerk/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Mail, RefreshCcw, ShieldCheck, LogOut } from "lucide-react";

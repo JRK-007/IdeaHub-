@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/components/ui/use-toast';
-import { useUser } from '@clerk/clerk-react';
+import { useUser } from '@clerk/react';
 import { supabase } from '@/integrations/supabase/client';
 import { Users, Crown, Settings, Plus, Trash2, Flag } from 'lucide-react';
 import CommunitySettingsDialog from '@/components/CommunitySettingsDialog';

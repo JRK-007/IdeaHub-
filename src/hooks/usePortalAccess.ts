@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useUser } from "@clerk/clerk-react";
+import { useUser } from "@clerk/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { getPortal, PORTAL_BY_USER_TYPE, type PortalConfig, type PortalKey } from "@/lib/portals";

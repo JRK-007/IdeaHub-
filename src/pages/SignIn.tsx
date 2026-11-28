@@ -1,4 +1,4 @@
-import { SignIn as ClerkSignIn } from "@clerk/clerk-react";
+import { SignIn as ClerkSignIn } from "@clerk/react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import { motion } from "framer-motion";
