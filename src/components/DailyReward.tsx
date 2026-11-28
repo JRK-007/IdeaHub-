@@ -35,6 +35,7 @@ const DailyReward = () => {
   const [showCoinAnimation, setShowCoinAnimation] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const [isFirstLogin, setIsFirstLogin] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
     if (user && isSignedIn) {
@@ -51,8 +52,10 @@ const DailyReward = () => {
       
       if (error) {
         console.error('Failed to fetch coins');
+        setLoadFailed(true);
         return;
       }
+      setLoadFailed(false);
 
       if (data) {
         setCoins(data.coins || 0);
@@ -61,6 +64,7 @@ const DailyReward = () => {
         setIsFirstLogin(data.isFirstLogin ?? false);
       }
     } catch {
+      setLoadFailed(true);
       console.error('Failed to fetch user coins');
     }
   };
@@ -111,6 +115,16 @@ const DailyReward = () => {
   };
 
   if (!user) return null;
+
+  // Never show a balance or "claimed" state that was not actually loaded.
+  if (loadFailed) {
+    return (
+      <Button variant="outline" size="sm" className="shadow-lg gap-2 bg-card/80" onClick={fetchCoinsFromServer}>
+        <Coins className="w-4 h-4 text-yellow-500" />
+        Coins unavailable. Retry
+      </Button>
+    );
+  }
 
   // Collapsed state - just show coin count
   if (!canClaim && !isExpanded) {

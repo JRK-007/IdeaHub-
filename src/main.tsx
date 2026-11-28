@@ -8,7 +8,7 @@ import { registerSW } from "virtual:pwa-register";
 
 registerSW({ immediate: true });
 
-const PUBLISHABLE_KEY = "pk_test_bWFnbmV0aWMtYmFzaWxpc2stMTIuY2xlcmsuYWNjb3VudHMuZGV2JA";
+const PUBLISHABLE_KEY = "pk_test_ZXhvdGljLWJvYmNhdC05MDY2LmNsZXJrLmFjY291bnRzLmRldiQ";
 
 if (!PUBLISHABLE_KEY) {
   throw new Error("Missing Clerk Publishable Key");

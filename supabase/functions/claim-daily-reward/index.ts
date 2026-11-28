@@ -1,35 +1,10 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { verifyClerkToken } from "../_shared/auth.ts";
-
-// Allowed origins for CORS
-const ALLOWED_ORIGINS = [
-  'https://oujhkwyquwbuwwextzhx.lovableproject.com',
-  'https://ideahub.lovable.app',
-  // Development origins
-  'http://localhost:5173',
-  'http://localhost:8080',
-  'http://localhost:8888',
-];
-
-const getCorsHeaders = (req: Request): Record<string, string> => {
-  const origin = req.headers.get('origin');
-  
-  if (origin && ALLOWED_ORIGINS.includes(origin)) {
-    return {
-      'Access-Control-Allow-Origin': origin,
-      'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-      'Access-Control-Allow-Credentials': 'true',
-      'Vary': 'Origin',
-    };
-  }
-  
-  // Return empty CORS headers for disallowed origins
-  return {};
-};
+import { buildAppCorsHeaders } from "../_shared/cors.ts";
 
 serve(async (req) => {
-  const corsHeaders = getCorsHeaders(req);
+  const corsHeaders = buildAppCorsHeaders(req).headers;
   
   // Handle CORS preflight requests
   if (req.method === 'OPTIONS') {

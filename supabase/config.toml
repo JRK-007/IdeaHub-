@@ -35,3 +35,12 @@ verify_jwt = false
 
 [functions.career]
 verify_jwt = false
+
+[functions.claim-daily-reward]
+verify_jwt = false
+
+[functions.get-user-coins]
+verify_jwt = false
+
+[functions.detect-expertise]
+verify_jwt = false

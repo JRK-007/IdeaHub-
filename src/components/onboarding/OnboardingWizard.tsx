@@ -387,7 +387,7 @@ export function OnboardingWizard() {
 
           {/* Nav */}
           <div className="mt-8 flex items-center justify-between">
-            <Button variant="ghost" onClick={goBack} disabled={stepIdx === 0}>
+            <Button variant="ghost" onClick={goBack} disabled={stepIdx === 0} className={stepIdx === 0 ? "invisible" : undefined}>
               <ChevronLeft className="mr-1 h-4 w-4" /> Back
             </Button>
             <Button onClick={goNext} disabled={!canNext || submitting}>

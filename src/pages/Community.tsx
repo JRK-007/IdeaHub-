@@ -1317,7 +1317,10 @@ const Community = () => {
                           icon: <Users className="w-4 h-4 text-muted-foreground" />,
                         },
                       ] as const
-                    ).map(({ roleKey, label, icon }) => {
+                    )
+                      // Regular members see only who runs the community.
+                      .filter(({ roleKey }) => canModerate || roleKey === 'admin' || roleKey === 'moderator')
+                      .map(({ roleKey, label, icon }) => {
                       const list = visibleMembers.filter((m) =>
                         roleKey === 'member'
                           ? m.role === 'member' || m.role === 'follower'
