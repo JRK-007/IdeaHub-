@@ -1,6 +1,8 @@
 import { useUser } from "@clerk/clerk-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import type { Database } from "@/integrations/supabase/types";
+import { useClerkSupabase } from "@/hooks/useClerkSupabase";
 
 export type UserType =
   | "school_student"
@@ -15,29 +17,56 @@ export type UserType =
   | "organization"
   | "other";
 
+type ProfileRow = Database["public"]["Tables"]["profiles"]["Row"];
+type ProfileInsert = Database["public"]["Tables"]["profiles"]["Insert"];
+type ProfileUpdate = Database["public"]["Tables"]["profiles"]["Update"];
 
 export function useOnboardingProfile() {
   const { user } = useUser();
   const qc = useQueryClient();
+  const { invokeFunction } = useClerkSupabase();
 
   const profile = useQuery({
     queryKey: ["onboarding-profile", user?.id],
     enabled: !!user?.id,
     queryFn: async () => {
       if (!user?.id) return null;
-      // Ensure a profile row exists
-      const { data: existing } = await supabase
+      const { data: existing, error: fetchError } = await supabase
         .from("profiles")
         .select("*")
         .eq("user_id", user.id)
         .maybeSingle();
+
+      if (fetchError) throw fetchError;
+
+      const clerkEmail = user.primaryEmailAddress?.emailAddress?.trim().toLowerCase() ?? null;
+      const clerkEmailVerified = user.primaryEmailAddress?.verification?.status === "verified";
+      const needsServerSync =
+        clerkEmailVerified &&
+        (!existing ||
+          (clerkEmail !== null && existing.email?.toLowerCase() !== clerkEmail) ||
+          !existing.email_verified);
+
+      if (needsServerSync) {
+        const { data: synced } = await invokeFunction<{
+          success: boolean;
+          profile?: ProfileRow;
+        }>("sync-verification");
+        if (synced?.success && synced.profile) {
+          return synced.profile;
+        }
+      }
+
       if (existing) return existing;
-      const insertPayload = {
+
+      // Fallback profile row creation without protected email or verification columns
+      const insertPayload: ProfileInsert = {
         user_id: user.id,
-        full_name: user.fullName ?? user.username ?? "",
-        email: user.primaryEmailAddress?.emailAddress ?? "",
+        display_name: user.fullName ?? user.username ?? "",
+        avatar_url: user.imageUrl ?? null,
       };
-      const { data, error } = await (supabase.from("profiles") as any)
+      const { data, error } = await supabase
+        .from("profiles")
         .insert(insertPayload)
         .select("*")
         .single();
@@ -47,9 +76,10 @@ export function useOnboardingProfile() {
   });
 
   const update = useMutation({
-    mutationFn: async (patch: Record<string, unknown>) => {
+    mutationFn: async (patch: ProfileUpdate) => {
       if (!user?.id) throw new Error("Not signed in");
-      const { data, error } = await (supabase.from("profiles") as any)
+      const { data, error } = await supabase
+        .from("profiles")
         .update(patch)
         .eq("user_id", user.id)
         .select("*")

@@ -170,7 +170,6 @@ const OnboardingFlow = () => {
         const result = await supabase.from("profiles").insert({
           user_id: user.id,
           display_name: formData.username,
-          email: user.primaryEmailAddress?.emailAddress || '',
           avatar_url: user.imageUrl || '',
           background: background,
           expertise: expertise,
@@ -188,8 +187,8 @@ const OnboardingFlow = () => {
       setTimeout(() => {
         navigate("/");
       }, 500);
-    } catch (error: any) {
-      toast.error(error.message || t('onboarding.saveFailed'));
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : t('onboarding.saveFailed'));
     }
   };
 

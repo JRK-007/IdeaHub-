@@ -17,6 +17,8 @@ import { useToast } from '@/components/ui/use-toast';
 import { useUser } from '@clerk/clerk-react';
 import { supabase } from '@/integrations/supabase/client';
 import { communitySchema } from '@/lib/validations';
+import { usePolicyAcceptance } from '@/hooks/usePolicyAcceptance';
+import { PolicyAcceptanceDialog } from '@/components/safety/PolicyAcceptanceDialog';
 import { Plus } from 'lucide-react';
 
 interface InterestCategory {
@@ -57,6 +59,14 @@ const CreateCommunityDialog = ({ children, onCommunityCreated, open: controlledO
   
   const { user } = useUser();
   const { toast } = useToast();
+  const {
+    gateOpen,
+    setGateOpen,
+    pendingActionLabel,
+    acceptPolicies,
+    isAccepting,
+    requirePolicyAcceptance,
+  } = usePolicyAcceptance();
 
   useEffect(() => {
     fetchInterests();
@@ -135,6 +145,13 @@ const CreateCommunityDialog = ({ children, onCommunityCreated, open: controlledO
       return;
     }
 
+    await requirePolicyAcceptance('create a community', async () => {
+      await executeCreateCommunity();
+    });
+  };
+
+  const executeCreateCommunity = async () => {
+    if (!user) return;
     setLoading(true);
     try {
       // First, ensure user profile exists
@@ -151,7 +168,6 @@ const CreateCommunityDialog = ({ children, onCommunityCreated, open: controlledO
           .insert({
             user_id: user.id,
             display_name: user.fullName || user.firstName || 'User',
-            email: user.primaryEmailAddress?.emailAddress,
             avatar_url: user.imageUrl,
           });
 
@@ -317,6 +333,13 @@ const CreateCommunityDialog = ({ children, onCommunityCreated, open: controlledO
           </div>
         </form>
       </DialogContent>
+      <PolicyAcceptanceDialog
+        open={gateOpen}
+        onOpenChange={setGateOpen}
+        actionLabel={pendingActionLabel}
+        isSubmitting={isAccepting}
+        onAccept={acceptPolicies}
+      />
     </Dialog>
   );
 };

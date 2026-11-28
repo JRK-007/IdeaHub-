@@ -1,7 +1,6 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Shield,
-  MessageCircle,
   Trophy,
   BookOpen,
   Users,
@@ -27,13 +26,6 @@ const features = [
     description: "Form study groups with students who share your passions and academic interests.",
     color: "bg-gradient-info",
     href: "/communities",
-  },
-  {
-    icon: MessageCircle,
-    title: "Anonymous Sharing",
-    description: "Share your thoughts and ideas without revealing personal contact details except email.",
-    color: "bg-gradient-primary",
-    href: "/anonymous",
   },
   {
     icon: Trophy,

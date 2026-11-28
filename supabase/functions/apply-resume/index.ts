@@ -11,6 +11,25 @@ const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 
 type LinkItem = { label?: string; url: string; type?: string };
 type Skill = { name: string; category?: string };
+type ExperienceEntry = {
+  title?: string;
+  company?: string;
+  start_date?: string;
+  end_date?: string;
+  start?: string;
+  end?: string;
+  description?: string;
+};
+type EducationEntry = {
+  institution?: string;
+  school?: string;
+  degree?: string;
+  field?: string;
+  start_date?: string;
+  end_date?: string;
+  start?: string;
+  end?: string;
+};
 type Cert = { name: string; issuer?: string; issue_date?: string; credential_url?: string };
 type Lang = { name: string; proficiency?: string };
 type Project = { title: string; description?: string; link?: string; technologies?: string[] };
@@ -22,8 +41,8 @@ type Payload = {
   background?: string;
   // arrays to intelligently merge
   skills?: Skill[];
-  experience?: any[];
-  education?: any[];
+  experience?: ExperienceEntry[];
+  education?: EducationEntry[];
   projects?: Project[];
   certifications?: Cert[];
   languages?: Lang[];
@@ -59,8 +78,9 @@ function mergeBy<T>(existing: T[], incoming: T[], keyOf: (x: T) => string): {
   for (const n of incoming) {
     const k = keyOf(n);
     if (!k) continue;
-    if (map.has(k)) {
-      map.set(k, { ...(map.get(k) as any), ...(n as any) });
+    const prev = map.get(k);
+    if (prev) {
+      map.set(k, { ...(prev as object), ...(n as object) } as T);
       updated++;
     } else {
       map.set(k, n);
@@ -134,7 +154,7 @@ Deno.serve(async (req) => {
     let expAdded = 0;
     let expUpdated = 0;
     if (data.experience?.length) {
-      const cur = asArray<any>(existing?.experience);
+      const cur = asArray<ExperienceEntry>(existing?.experience);
       const { merged, added, updated } = mergeBy(cur, data.experience, (it) =>
         [norm(it?.company), norm(it?.title), norm(it?.start_date)].join('|'),
       );
@@ -147,7 +167,7 @@ Deno.serve(async (req) => {
     let eduAdded = 0;
     let eduUpdated = 0;
     if (data.education?.length) {
-      const cur = asArray<any>(existing?.education);
+      const cur = asArray<EducationEntry>(existing?.education);
       const { merged, added, updated } = mergeBy(cur, data.education, (it) =>
         [norm(it?.institution), norm(it?.degree), norm(it?.start_date)].join('|'),
       );
@@ -305,7 +325,7 @@ Deno.serve(async (req) => {
         p_reward_key: a.key,
         p_notes: 'Resume import',
       });
-      if (!error && r && (r as any).success) coinsAwarded += a.amount;
+      if (!error && r && (r as { success?: boolean }).success) coinsAwarded += a.amount;
     }
 
 

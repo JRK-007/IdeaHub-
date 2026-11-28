@@ -80,7 +80,7 @@ serve(async (req) => {
 
     if (ledgerError) {
       // Unique violation => already claimed today
-      if ((ledgerError as any).code === '23505') {
+      if ((ledgerError as { code?: string }).code === '23505') {
         return new Response(
           JSON.stringify({
             error: 'Already claimed today',

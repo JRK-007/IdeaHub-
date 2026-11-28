@@ -8,10 +8,11 @@ import { useFeedRealtime } from "@/hooks/useFeedRealtime";
 
 import { FeedPreferencesDialog } from "@/components/feed/FeedPreferencesDialog";
 import { moduleLabel } from "@/lib/feedModules";
-import { BellOff, Check, CheckCheck, Loader2, Trash2 } from "lucide-react";
+import { AlertCircle, BellOff, Check, CheckCheck, Loader2, RefreshCw, Trash2 } from "lucide-react";
 
 export default function Notifications() {
-  const { notifications, unreadCount, isLoading, isSignedIn, markRead, remove } = useNotifications();
+  const { notifications, unreadCount, isLoading, isError, refetch, isSignedIn, markRead, remove } =
+    useNotifications();
   useFeedRealtime();
 
 
@@ -21,7 +22,7 @@ export default function Notifications() {
       description="New items from the feed modules you follow."
       breadcrumbs={[{ label: "Notifications" }]}
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <FeedPreferencesDialog />
           <Button
             size="sm"
@@ -40,7 +41,7 @@ export default function Notifications() {
       }
     >
       {!isSignedIn ? (
-        <Card className="p-10 text-center bg-card/50">
+        <Card className="p-8 sm:p-10 text-center bg-card/50">
           <BellOff className="h-8 w-8 mx-auto text-muted-foreground mb-3" />
           <p className="font-medium">Sign in to see your notifications</p>
         </Card>
@@ -50,8 +51,20 @@ export default function Notifications() {
             <Card key={i} className="h-20 animate-pulse bg-card/40" />
           ))}
         </div>
+      ) : isError ? (
+        <Card className="p-8 sm:p-10 text-center bg-card/50 space-y-3">
+          <AlertCircle className="h-8 w-8 mx-auto text-destructive" />
+          <p className="font-medium">Could not load notifications</p>
+          <p className="text-sm text-muted-foreground">
+            Check your connection and try again.
+          </p>
+          <Button variant="outline" size="sm" onClick={() => void refetch()} className="gap-2">
+            <RefreshCw className="h-4 w-4" />
+            Try Again
+          </Button>
+        </Card>
       ) : notifications.length === 0 ? (
-        <Card className="p-10 text-center bg-card/50">
+        <Card className="p-8 sm:p-10 text-center bg-card/50">
           <BellOff className="h-8 w-8 mx-auto text-muted-foreground mb-3" />
           <p className="font-medium">You're all caught up</p>
           <p className="text-sm text-muted-foreground">

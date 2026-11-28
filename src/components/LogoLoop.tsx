@@ -38,7 +38,7 @@ interface LogoLoopProps {
   style?: React.CSSProperties;
 }
 
-const useResizeObserver = (callback: () => void, elements: React.RefObject<HTMLElement>[], dependencies: any[]) => {
+const useResizeObserver = (callback: () => void, elements: React.RefObject<HTMLElement>[], dependencies: React.DependencyList) => {
   useEffect(() => {
     if (!window.ResizeObserver) {
       const handleResize = () => callback();
@@ -63,7 +63,7 @@ const useResizeObserver = (callback: () => void, elements: React.RefObject<HTMLE
   }, dependencies);
 };
 
-const useImageLoader = (seqRef: React.RefObject<HTMLElement>, onLoad: () => void, dependencies: any[]) => {
+const useImageLoader = (seqRef: React.RefObject<HTMLElement>, onLoad: () => void, dependencies: React.DependencyList) => {
   useEffect(() => {
     const images = seqRef.current?.querySelectorAll('img') ?? [];
 

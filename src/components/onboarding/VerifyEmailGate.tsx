@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
-import { useUser } from "@clerk/clerk-react";
+import { useUser, useClerk } from "@clerk/clerk-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Mail, RefreshCcw, ShieldCheck, LogOut } from "lucide-react";
 import { toast } from "sonner";
-import { useClerk } from "@clerk/clerk-react";
-import { supabase } from "@/integrations/supabase/client";
+import { useClerkSupabase } from "@/hooks/useClerkSupabase";
 
 export function VerifyEmailGate() {
   const { user } = useUser();
   const { signOut } = useClerk();
+  const qc = useQueryClient();
+  const { invokeFunction } = useClerkSupabase();
   const [cooldown, setCooldown] = useState(0);
   const [sending, setSending] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -16,14 +18,22 @@ export function VerifyEmailGate() {
   const verified = user?.primaryEmailAddress?.verification?.status === "verified";
 
   useEffect(() => {
-    if (verified && user?.id) {
-      (supabase.from("profiles") as any).update({ email_verified: true }).eq("user_id", user.id).then(() => {
-        (supabase.from("user_verifications") as any).upsert({
-          user_id: user.id, kind: "email", status: "verified", verified_at: new Date().toISOString(),
-        }, { onConflict: "user_id,kind" });
-      });
-    }
-  }, [verified, user?.id]);
+    if (!verified || !user?.id) return;
+    let cancelled = false;
+    (async () => {
+      const { error } = await invokeFunction("sync-verification");
+      if (cancelled) return;
+      if (!error) {
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: ["onboarding-profile", user.id] }),
+          qc.invalidateQueries({ queryKey: ["portal-access", user.id] }),
+        ]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [verified, user?.id, invokeFunction, qc]);
 
   useEffect(() => {
     if (!cooldown) return;
@@ -49,10 +59,23 @@ export function VerifyEmailGate() {
 
   const refresh = async () => {
     setChecking(true);
-    await user?.reload();
-    setChecking(false);
-    if (user?.primaryEmailAddress?.verification?.status !== "verified") {
-      toast.info("Still not verified — check your inbox");
+    try {
+      await user?.reload();
+      if (user?.primaryEmailAddress?.verification?.status === "verified") {
+        const { error } = await invokeFunction("sync-verification");
+        if (error) {
+          toast.error(error.message || "Could not sync verified email");
+          return;
+        }
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: ["onboarding-profile", user.id] }),
+          qc.invalidateQueries({ queryKey: ["portal-access", user.id] }),
+        ]);
+      } else {
+        toast.info("Still not verified — check your inbox");
+      }
+    } finally {
+      setChecking(false);
     }
   };
 

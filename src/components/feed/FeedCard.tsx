@@ -3,7 +3,7 @@ import { Card } from "@/components/ui/card";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 import { KIND_LABEL, MODULE_MAP, moduleLabel, type FeedModuleKey } from "@/lib/feedModules";
-import { ArrowUpRight, HelpCircle, Megaphone, MessageSquare, Zap } from "lucide-react";
+import { ArrowUpRight, Ban, Flag, HelpCircle, Megaphone, MessageSquare, Zap } from "lucide-react";
 
 export type FeedItem = {
   id: string;
@@ -14,6 +14,8 @@ export type FeedItem = {
   link: string | null;
   image_url: string | null;
   author_name: string | null;
+  author_user_id?: string | null;
+  community_id?: string | null;
   tags: string[] | null;
   created_at: string;
 };
@@ -37,21 +39,30 @@ function timeAgo(iso: string) {
   return new Date(iso).toLocaleDateString();
 }
 
-export function FeedCard({ item, className }: { item: FeedItem; className?: string }) {
+export function FeedCard({
+  item,
+  className,
+  currentUserId,
+  onReport,
+  onBlockAuthor,
+}: {
+  item: FeedItem;
+  className?: string;
+  currentUserId?: string | null;
+  onReport?: (item: FeedItem) => void;
+  onBlockAuthor?: (item: FeedItem) => void;
+}) {
   const ModuleIcon = MODULE_MAP[item.module as FeedModuleKey]?.icon ?? MessageSquare;
   const KindIcon = KIND_ICON[item.kind] ?? MessageSquare;
   const isShort = item.kind === "short";
   const isAnnouncement = item.kind === "announcement";
   const author = item.author_name?.trim() || "IdeaHub+";
+  const canModerateAuthor = Boolean(
+    currentUserId && item.author_user_id && item.author_user_id !== currentUserId,
+  );
 
-  const content = (
-    <Card
-      className={cn(
-        "group h-full p-5 bg-card/60 border-border/60 transition-all hover:border-primary/40 hover:shadow-md",
-        isAnnouncement && "border-primary/40 bg-primary/5",
-        className,
-      )}
-    >
+  const mainContent = (
+    <>
       <div className="flex items-center gap-2 mb-3 flex-wrap">
         <Badge variant="secondary" className="gap-1">
           <ModuleIcon className="h-3 w-3" />
@@ -97,27 +108,71 @@ export function FeedCard({ item, className }: { item: FeedItem; className?: stri
           ))}
         </div>
       )}
+    </>
+  );
+
+  return (
+    <Card
+      className={cn(
+        "group flex flex-col justify-between h-full p-5 bg-card/60 border-border/60 transition-all hover:border-primary/40 hover:shadow-md",
+        isAnnouncement && "border-primary/40 bg-primary/5",
+        className,
+      )}
+    >
+      <div>
+        {item.link ? (
+          <a
+            href={item.link}
+            className="block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
+          >
+            {mainContent}
+          </a>
+        ) : (
+          mainContent
+        )}
+      </div>
 
       <div className="flex items-center gap-2 mt-4 pt-3 border-t border-border/50">
         <Avatar className="h-6 w-6">
           <AvatarFallback className="text-[10px]">{author.slice(0, 2).toUpperCase()}</AvatarFallback>
         </Avatar>
-        <span className="text-xs text-muted-foreground">{author}</span>
-        {item.link && (
-          <ArrowUpRight className="h-3.5 w-3.5 ml-auto text-muted-foreground group-hover:text-primary" />
-        )}
+        <span className="text-xs text-muted-foreground truncate">{author}</span>
+        <div className="ml-auto flex items-center gap-2">
+          {canModerateAuthor && onReport && (
+            <button
+              type="button"
+              onClick={() => onReport(item)}
+              title="Report post"
+              aria-label="Report post"
+              className="p-1 text-muted-foreground hover:text-destructive transition-colors"
+            >
+              <Flag className="h-3.5 w-3.5" />
+            </button>
+          )}
+          {canModerateAuthor && onBlockAuthor && (
+            <button
+              type="button"
+              onClick={() => onBlockAuthor(item)}
+              title={`Block ${author}`}
+              aria-label={`Block ${author}`}
+              className="p-1 text-muted-foreground hover:text-destructive transition-colors"
+            >
+              <Ban className="h-3.5 w-3.5" />
+            </button>
+          )}
+          {item.link && (
+            <a
+              href={item.link}
+              aria-label={`Open ${item.title}`}
+              className="p-1 text-muted-foreground group-hover:text-primary"
+            >
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </a>
+          )}
+        </div>
       </div>
     </Card>
   );
-
-  if (item.link) {
-    return (
-      <a href={item.link} className="block h-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-xl">
-        {content}
-      </a>
-    );
-  }
-  return content;
 }
 
 export function FeedCardSkeleton() {

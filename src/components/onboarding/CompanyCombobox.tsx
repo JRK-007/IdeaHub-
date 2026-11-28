@@ -123,7 +123,9 @@ function RequestForm({ prefill, userId, onDone }: { prefill: string; userId: str
     if (!userId) return;
     if (!name.trim()) return toast.error("Enter a name");
     setSaving(true);
-    const { error } = await (supabase.from("company_requests") as any).insert({ requested_by: userId, payload: { name, industry, website } });
+    const { error } = await supabase
+      .from("company_requests" as never)
+      .insert({ requested_by: userId, payload: { name, industry, website } } as never);
     setSaving(false);
     if (error) return toast.error(error.message);
     toast.success("Submitted for review");

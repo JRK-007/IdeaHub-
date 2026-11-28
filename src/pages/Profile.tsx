@@ -18,7 +18,7 @@ import {
   CheckCircle2,
   Clock,
 } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import Header from "@/components/Header";
 import Background3D from "@/components/Background3D";
 import AIchatbot from "@/components/AIchatbot";
@@ -43,6 +43,8 @@ import ProfileImageSection from "@/components/profile/ProfileImageSection";
 import { ResumeReviewDialog, type ParsedResume } from "@/components/profile/ResumeReviewDialog";
 import { ResumeImportProgress, type ImportStep } from "@/components/profile/ResumeImportProgress";
 import { ResumeImportHistory } from "@/components/profile/ResumeImportHistory";
+import { usePolicyAcceptance } from "@/hooks/usePolicyAcceptance";
+import { PolicyAcceptanceDialog } from "@/components/safety/PolicyAcceptanceDialog";
 
 interface ExpertiseResponse {
   suggestions: string[];
@@ -68,10 +70,19 @@ const Profile = () => {
   const { signOut } = useClerk();
   const { theme, setTheme } = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
   const resumeInputRef = useRef<HTMLInputElement>(null);
   const { invokeFunction } = useClerkSupabase();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const {
+    gateOpen,
+    setGateOpen,
+    pendingActionLabel,
+    acceptPolicies,
+    isAccepting,
+    requirePolicyAcceptance,
+  } = usePolicyAcceptance();
 
   const [loaded, setLoaded] = useState<ProfileLoaded | null>(null);
   const [profileData, setProfileData] = useState({
@@ -117,6 +128,15 @@ const Profile = () => {
     fetchProfile(user.id);
   }, [user?.id]);
 
+  useEffect(() => {
+    if (location.hash === "#resume") {
+      const el = document.getElementById("resume");
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }
+  }, [location.hash]);
+
   const isDirty =
     profileData.background !== savedData.background ||
     profileData.expertise.length !== savedData.expertise.length ||
@@ -136,7 +156,8 @@ const Profile = () => {
 
   const fetchProfile = async (uid: string) => {
     try {
-      const { data, error } = await (supabase.from("profiles") as any)
+      const { data, error } = await supabase
+        .from("profiles")
         .select(
           "background, expertise, resume_url, resume_verified, about_me, cover_url, social_links, professional_links, experience, education",
         )
@@ -150,32 +171,50 @@ const Profile = () => {
         return;
       }
 
-      if (data) {
-        const bg = data.background || "";
-        const exp = data.expertise || [];
+      const row = data as {
+        background?: string | null;
+        expertise?: string[] | null;
+        resume_url?: string | null;
+        resume_verified?: boolean | null;
+        about_me?: string | null;
+        cover_url?: string | null;
+        social_links?: unknown;
+        professional_links?: unknown;
+        experience?: unknown;
+        education?: unknown;
+      } | null;
+
+      if (row) {
+        const bg = row.background || "";
+        const exp = row.expertise || [];
         setProfileData({ background: bg, expertise: exp });
         setSavedData({ background: bg, expertise: exp });
-        setResumeUrl(data.resume_url || null);
-        setResumeVerified(!!data.resume_verified);
+        setResumeUrl(row.resume_url || null);
+        setResumeVerified(!!row.resume_verified);
         setLoaded({
-          about_me: data.about_me || "",
-          cover_url: data.cover_url || null,
-          social_links: toArray<LinkItem>(data.social_links),
-          professional_links: toArray<LinkItem>(data.professional_links),
-          experience: toArray<ExperienceItem>(data.experience),
-          education: toArray<EducationItem>(data.education),
+          about_me: row.about_me || "",
+          cover_url: row.cover_url || null,
+          social_links: toArray<LinkItem>(row.social_links),
+          professional_links: toArray<LinkItem>(row.professional_links),
+          experience: toArray<ExperienceItem>(row.experience),
+          education: toArray<EducationItem>(row.education),
           background: bg,
           expertise: exp,
-          resume_url: data.resume_url || null,
-          resume_verified: !!data.resume_verified,
+          resume_url: row.resume_url || null,
+          resume_verified: !!row.resume_verified,
         });
       } else {
-        await supabase.from("profiles").insert({
-          user_id: uid,
-          display_name: user?.fullName || user?.firstName || "User",
-          email: user?.primaryEmailAddress?.emailAddress,
-          avatar_url: user?.imageUrl,
-        });
+        const emailVerified = user?.primaryEmailAddress?.verification?.status === "verified";
+        const synced = emailVerified
+          ? (await invokeFunction<{ success: boolean }>("sync-verification")).data
+          : null;
+        if (!synced?.success) {
+          await supabase.from("profiles").insert({
+            user_id: uid,
+            display_name: user?.fullName || user?.firstName || "User",
+            avatar_url: user?.imageUrl,
+          });
+        }
         if (uid === user?.id) {
           navigate("/onboarding", { replace: true });
           return;
@@ -208,7 +247,7 @@ const Profile = () => {
 
       const { error: updateError } = await supabase
         .from("profiles")
-        .update({ resume_url: path, resume_verified: false })
+        .update({ resume_url: path })
         .eq("user_id", user.id);
       if (updateError) throw updateError;
 
@@ -258,23 +297,27 @@ const Profile = () => {
           title: data.used_ocr ? "✓ Resume parsed (OCR)" : "✓ Resume parsed",
           description: "Review the extracted info before applying.",
         });
-      } catch (parseErr: any) {
+      } catch (parseErr: unknown) {
         console.error("Resume parse failed", parseErr);
         toast({
           title: "Could not auto-fill from resume",
           description:
-            parseErr?.message ||
+            (parseErr instanceof Error ? parseErr.message : null) ||
             "The upload worked but AI parsing failed. You can still edit sections manually.",
           variant: "destructive",
         });
       } finally {
         setParsingResume(false);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Resume upload failed", err);
+      const errObj =
+        typeof err === "object" && err !== null
+          ? (err as { message?: string; hint?: string; details?: string })
+          : null;
       toast({
         title: "Resume upload failed",
-        description: err?.message || err?.hint || err?.details || String(err),
+        description: errObj?.message || errObj?.hint || errObj?.details || String(err),
         variant: "destructive",
       });
     } finally {
@@ -306,7 +349,7 @@ const Profile = () => {
         success: boolean;
         coins_awarded?: number;
         inserted?: Record<string, number>;
-        changes?: Record<string, unknown>;
+        changes?: { skills_added?: number };
         recommended_tools?: string[];
         recommended_communities?: string[];
         error?: string;
@@ -322,11 +365,10 @@ const Profile = () => {
 
       update("expertise", { status: "running" });
       await new Promise((r) => setTimeout(r, 250));
+      const skillsAdded = data.changes?.skills_added ?? 0;
       update("expertise", {
         status: "done",
-        detail: data.changes && (data.changes as any).skills_added
-          ? `+${(data.changes as any).skills_added} new tags`
-          : "No new tags",
+        detail: skillsAdded ? `+${skillsAdded} new tags` : "No new tags",
       });
 
       update("communities", { status: "running" });
@@ -357,11 +399,12 @@ const Profile = () => {
         description: "Your profile has been refreshed from the resume.",
       });
       setTimeout(() => setImportSteps(null), 2500);
-    } catch (e: any) {
-      update("supabase", { status: "error", detail: e?.message });
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : undefined;
+      update("supabase", { status: "error", detail: msg });
       toast({
         title: "Apply failed",
-        description: e?.message || "Could not save parsed data.",
+        description: msg || "Could not save parsed data.",
         variant: "destructive",
       });
       setTimeout(() => setImportSteps(null), 4000);
@@ -392,11 +435,15 @@ const Profile = () => {
         savedTimeoutRef.current = setTimeout(() => {
           setSaveStatus((prev) => (prev === "saved" ? "idle" : prev));
         }, 3000);
-      } catch (err: any) {
+      } catch (err: unknown) {
         console.error("Error saving profile", err);
         setSaveStatus("error");
+        const errObj =
+          typeof err === "object" && err !== null
+            ? (err as { message?: string; hint?: string; details?: string })
+            : null;
         const description =
-          err?.message || err?.hint || err?.details || JSON.stringify(err);
+          errObj?.message || errObj?.hint || errObj?.details || JSON.stringify(err);
         toast({
           title: "Failed to save background",
           description,
@@ -676,7 +723,7 @@ const Profile = () => {
           )}
 
           {/* Resume Upload */}
-          <Card className="p-6 bg-card/50 backdrop-blur-sm border-border/50">
+          <Card id="resume" className="p-6 bg-card/50 backdrop-blur-sm border-border/50 scroll-mt-24">
             <h2 className="text-xl font-semibold mb-4 flex items-center gap-2 text-foreground">
               <FileText className="w-5 h-5" />
               Resume
@@ -705,7 +752,11 @@ const Profile = () => {
               />
               <Button
                 variant="outline"
-                onClick={() => resumeInputRef.current?.click()}
+                onClick={() =>
+                  void requirePolicyAcceptance("upload a resume", () => {
+                    resumeInputRef.current?.click();
+                  })
+                }
                 disabled={uploadingResume || parsingResume}
                 className="gap-2"
               >
@@ -792,6 +843,15 @@ const Profile = () => {
                 Account Settings
               </h2>
               <div className="space-y-3">
+                <Link to="/settings">
+                  <Button
+                    variant="outline"
+                    className="w-full justify-start gap-2 hover:scale-105 transition-transform"
+                  >
+                    <Settings className="w-4 h-4" />
+                    Settings &amp; Delete Account
+                  </Button>
+                </Link>
                 <Link to="/my-communities">
                   <Button
                     variant="outline"
@@ -853,6 +913,13 @@ const Profile = () => {
           professional_links: loaded?.professional_links,
         }}
         onApply={handleApplyResume}
+      />
+      <PolicyAcceptanceDialog
+        open={gateOpen}
+        onOpenChange={setGateOpen}
+        actionLabel={pendingActionLabel}
+        isSubmitting={isAccepting}
+        onAccept={acceptPolicies}
       />
     </div>
   );

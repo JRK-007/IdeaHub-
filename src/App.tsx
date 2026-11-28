@@ -1,196 +1,195 @@
+import { lazy, Suspense } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
 import { ThemeProvider } from "@/components/theme-provider";
-import { AnimatePresence, motion } from "framer-motion";
-import Index from "./pages/Index";
-import NotFound from "./pages/NotFound";
-import SignIn from "./pages/SignIn";
-import SignUp from "./pages/SignUp";
-import Profile from "./pages/Profile";
-import Explore from "./pages/Explore";
-import Community from "./pages/Community";
-import Goals from "./pages/Goals";
-import Tools from "./pages/Tools";
-import MyCommunities from "./pages/MyCommunities";
-import OnboardingFlow from "./components/OnboardingFlow";
-import { OnboardingWizard } from "./components/onboarding/OnboardingWizard";
-import ModerationPage from "./pages/admin/Moderation";
-import AboutFounders from "./pages/AboutFounders";
-import SafeCommunity from "./pages/SafeCommunity";
-import Anonymous from "./pages/Anonymous";
-import Quizzes from "./pages/Quizzes";
-import StudyMaterials from "./pages/StudyMaterials";
-import Notifications from "./pages/Notifications";
-import Achievements from "./pages/Achievements";
-import Career from "./pages/Career";
-import Portal from "./pages/Portal";
-import AIPptMaker from "./pages/tools/AIPptMaker";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useUser } from "@clerk/clerk-react";
 import { useClerkUserSync } from "@/hooks/useClerkUserSync";
 import { useClerkSupabaseAuth } from "@/hooks/useClerkSupabaseAuth";
-import OwlMascot from "@/components/OwlMascot";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { OfflineBanner } from "@/components/OfflineBanner";
+import { Loader2 } from "lucide-react";
+
+const Index = lazy(() => import("./pages/Index"));
+const NotFound = lazy(() => import("./pages/NotFound"));
+const SignIn = lazy(() => import("./pages/SignIn"));
+const SignUp = lazy(() => import("./pages/SignUp"));
+const Profile = lazy(() => import("./pages/Profile"));
+const Explore = lazy(() => import("./pages/Explore"));
+const Community = lazy(() => import("./pages/Community"));
+const Goals = lazy(() => import("./pages/Goals"));
+const Tools = lazy(() => import("./pages/Tools"));
+const MyCommunities = lazy(() => import("./pages/MyCommunities"));
+const OnboardingFlow = lazy(() => import("./components/OnboardingFlow"));
+const OnboardingWizard = lazy(() =>
+  import("./components/onboarding/OnboardingWizard").then((m) => ({
+    default: m.OnboardingWizard,
+  })),
+);
+const ModerationPage = lazy(() => import("./pages/admin/Moderation"));
+const AboutFounders = lazy(() => import("./pages/AboutFounders"));
+const SafeCommunity = lazy(() => import("./pages/SafeCommunity"));
+const Quizzes = lazy(() => import("./pages/Quizzes"));
+const StudyMaterials = lazy(() => import("./pages/StudyMaterials"));
+const Notifications = lazy(() => import("./pages/Notifications"));
+const Achievements = lazy(() => import("./pages/Achievements"));
+const Career = lazy(() => import("./pages/Career"));
+const Portal = lazy(() => import("./pages/Portal"));
+const AIPptMaker = lazy(() => import("./pages/tools/AIPptMaker"));
+const Settings = lazy(() => import("./pages/Settings"));
+const DeleteAccount = lazy(() => import("./pages/DeleteAccount"));
+const Privacy = lazy(() => import("./pages/Privacy"));
+const OwlMascot = lazy(() => import("@/components/OwlMascot"));
 
 const queryClient = new QueryClient();
 
-const AUTH_ROUTES = ["/sign-in", "/sign-up", "/onboarding", "/forgot-password", "/reset-password", "/verify-email"];
+const AUTH_ROUTES = [
+  "/sign-in",
+  "/sign-up",
+  "/onboarding",
+  "/forgot-password",
+  "/reset-password",
+  "/verify-email",
+];
+
+function RouteFallback() {
+  return (
+    <div
+      className="min-h-screen flex flex-col items-center justify-center gap-3 bg-background text-foreground p-6"
+      role="status"
+      aria-live="polite"
+    >
+      <Loader2 className="h-7 w-7 animate-spin text-primary" />
+      <span className="text-sm text-muted-foreground">Loading page…</span>
+    </div>
+  );
+}
 
 const AnimatedRoutes = () => {
   useClerkUserSync();
   useClerkSupabaseAuth();
   const { user } = useUser();
   const location = useLocation();
+  const shouldReduceMotion = useReducedMotion();
   const userKey = user?.id ?? "anon";
   const showOwl = AUTH_ROUTES.some((p) => location.pathname.startsWith(p));
 
-
-  
-
-
-
-  
   return (
     <AnimatePresence mode="wait">
-      <Routes location={location} key={location.pathname}>
-        <Route path="/" element={
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 1.05 }}
-            transition={{ duration: 0.4, ease: "easeInOut" }}
-          >
-            <Index />
-          </motion.div>
-        } />
-        <Route path="/sign-in" element={
-          <motion.div
-            initial={{ opacity: 0, rotateY: -90, scale: 0.9 }}
-            animate={{ opacity: 1, rotateY: 0, scale: 1 }}
-            exit={{ opacity: 0, rotateY: 90, scale: 0.9 }}
-            transition={{ duration: 0.5, ease: [0.68, -0.55, 0.265, 1.55] }}
-            style={{ transformStyle: "preserve-3d" }}
-          >
-            <SignIn />
-          </motion.div>
-        } />
-        <Route path="/sign-up" element={
-          <motion.div
-            initial={{ opacity: 0, rotateY: 90, scale: 0.9 }}
-            animate={{ opacity: 1, rotateY: 0, scale: 1 }}
-            exit={{ opacity: 0, rotateY: -90, scale: 0.9 }}
-            transition={{ duration: 0.5, ease: [0.68, -0.55, 0.265, 1.55] }}
-            style={{ transformStyle: "preserve-3d" }}
-          >
-            <SignUp />
-          </motion.div>
-        } />
-        <Route path="/profile" element={
-          <motion.div
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.9 }}
-            transition={{ duration: 0.15 }}
-          >
-            <Profile key={userKey} />
-          </motion.div>
-        } />
-        <Route path="/explore" element={
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
-            transition={{ duration: 0.15 }}
-          >
-            <Explore />
-          </motion.div>
-        } />
-        <Route path="/community/:id" element={
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95 }}
-            transition={{ duration: 0.15 }}
-          >
-            <Community key={userKey} />
-          </motion.div>
-        } />
-        <Route path="/onboarding" element={
-          <motion.div
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.9 }}
-            transition={{ duration: 0.15 }}
-          >
-            <OnboardingWizard />
-          </motion.div>
-        } />
-        <Route path="/onboarding/legacy" element={<OnboardingFlow />} />
-        <Route path="/admin/moderation" element={<ModerationPage />} />
-        <Route path="/goals" element={
-          <motion.div
-            initial={{ opacity: 0, rotateY: 90 }}
-            animate={{ opacity: 1, rotateY: 0 }}
-            exit={{ opacity: 0, rotateY: -90 }}
-            transition={{ duration: 0.25 }}
-          >
-            <Goals />
-          </motion.div>
-        } />
-        <Route path="/tools" element={
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
-            transition={{ duration: 0.15 }}
-          >
-            <Tools />
-          </motion.div>
-        } />
-        <Route path="/my-communities" element={
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95 }}
-            transition={{ duration: 0.15 }}
-          >
-            <MyCommunities />
-          </motion.div>
-        } />
-        <Route path="/about-founders" element={
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
-            transition={{ duration: 0.15 }}
-          >
-            <AboutFounders />
-          </motion.div>
-        } />
-        <Route path="/safe-community" element={<SafeCommunity />} />
-        <Route path="/communities" element={<Explore />} />
-        <Route path="/anonymous" element={<Anonymous />} />
-        <Route path="/quizzes" element={<Quizzes />} />
-        <Route path="/study-materials" element={<StudyMaterials />} />
-        <Route path="/notifications" element={<Notifications />} />
-        <Route path="/achievements" element={<Achievements />} />
-        <Route path="/portal" element={<Portal key={userKey} />} />
-        <Route path="/tools/ppt-maker" element={<AIPptMaker />} />
-        <Route path="/career" element={<Career />} />
-        {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
-        <Route path="*" element={
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.15 }}
-          >
-            <NotFound />
-          </motion.div>
-        } />
-      </Routes>
-      {showOwl && <OwlMascot />}
+      <ErrorBoundary key={location.pathname}>
+        <Suspense fallback={<RouteFallback />}>
+          <Routes location={location} key={location.pathname}>
+            <Route
+              path="/"
+              element={
+                <motion.div
+                  initial={shouldReduceMotion ? false : { opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={shouldReduceMotion ? undefined : { opacity: 0 }}
+                  transition={{ duration: 0.25, ease: "easeInOut" }}
+                >
+                  <Index />
+                </motion.div>
+              }
+            />
+            <Route
+              path="/sign-in"
+              element={
+                <motion.div
+                  initial={shouldReduceMotion ? false : { opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={shouldReduceMotion ? undefined : { opacity: 0, y: -12 }}
+                  transition={{ duration: 0.2 }}
+                >
+                  <SignIn />
+                </motion.div>
+              }
+            />
+            <Route
+              path="/sign-up"
+              element={
+                <motion.div
+                  initial={shouldReduceMotion ? false : { opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={shouldReduceMotion ? undefined : { opacity: 0, y: -12 }}
+                  transition={{ duration: 0.2 }}
+                >
+                  <SignUp />
+                </motion.div>
+              }
+            />
+            <Route
+              path="/profile"
+              element={
+                <motion.div
+                  initial={shouldReduceMotion ? false : { opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={shouldReduceMotion ? undefined : { opacity: 0 }}
+                  transition={{ duration: 0.15 }}
+                >
+                  <Profile key={userKey} />
+                </motion.div>
+              }
+            />
+            <Route
+              path="/explore"
+              element={
+                <motion.div
+                  initial={shouldReduceMotion ? false : { opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={shouldReduceMotion ? undefined : { opacity: 0, y: -12 }}
+                  transition={{ duration: 0.15 }}
+                >
+                  <Explore />
+                </motion.div>
+              }
+            />
+            <Route
+              path="/community/:id"
+              element={
+                <motion.div
+                  initial={shouldReduceMotion ? false : { opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={shouldReduceMotion ? undefined : { opacity: 0 }}
+                  transition={{ duration: 0.15 }}
+                >
+                  <Community key={userKey} />
+                </motion.div>
+              }
+            />
+            <Route path="/onboarding" element={<OnboardingWizard />} />
+            <Route path="/onboarding/legacy" element={<OnboardingFlow />} />
+            <Route path="/admin/moderation" element={<ModerationPage />} />
+            <Route path="/goals" element={<Goals />} />
+            <Route path="/tools" element={<Tools />} />
+            <Route path="/my-communities" element={<MyCommunities />} />
+            <Route path="/about-founders" element={<AboutFounders />} />
+            <Route path="/safe-community" element={<SafeCommunity />} />
+            <Route path="/terms" element={<SafeCommunity />} />
+            <Route path="/communities" element={<Explore />} />
+            <Route path="/quizzes" element={<Quizzes />} />
+            <Route path="/study-materials" element={<StudyMaterials />} />
+            <Route path="/notifications" element={<Notifications />} />
+            <Route path="/achievements" element={<Achievements />} />
+            <Route path="/portal" element={<Portal key={userKey} />} />
+            <Route path="/tools/ppt-maker" element={<AIPptMaker />} />
+            <Route path="/career" element={<Career />} />
+            <Route path="/settings" element={<Settings key={userKey} />} />
+            <Route path="/delete-account" element={<DeleteAccount />} />
+            <Route path="/privacy" element={<Privacy />} />
+            {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </Suspense>
+      </ErrorBoundary>
+      {showOwl && (
+        <Suspense fallback={null}>
+          <OwlMascot />
+        </Suspense>
+      )}
     </AnimatePresence>
   );
 };
@@ -199,6 +198,7 @@ const App = () => (
   <QueryClientProvider client={queryClient}>
     <ThemeProvider defaultTheme="system" storageKey="ideahub-theme">
       <TooltipProvider>
+        <OfflineBanner />
         <Toaster />
         <Sonner />
         <BrowserRouter>
@@ -210,4 +210,3 @@ const App = () => (
 );
 
 export default App;
-

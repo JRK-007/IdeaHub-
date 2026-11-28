@@ -91,7 +91,7 @@ const CompletedGoalsFilter = ({ userId, onFilterChange }: CompletedGoalsFilterPr
       const headers = ["Title", "Description", "Category", "Target", "Completed At", "With Timer", "Coins Earned"];
       const csvContent = [
         headers.join(","),
-        ...data.map((completion: any) => [
+        ...data.map((completion) => [
           `"${completion.goals?.title || 'N/A'}"`,
           `"${completion.goals?.description || 'N/A'}"`,
           `"${completion.goals?.category || 'N/A'}"`,

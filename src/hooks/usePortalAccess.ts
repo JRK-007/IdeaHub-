@@ -31,7 +31,10 @@ export function usePortalAccess() {
     staleTime: 60_000,
     queryFn: async (): Promise<PortalAccess | null> => {
       // Recompute server-side from the profile's verified email, then read back.
-      const { data, error } = await (supabase.rpc as any)("refresh_portal_access");
+      const rpc = supabase.rpc as unknown as (
+        fn: string,
+      ) => Promise<{ data: unknown; error: Error | null }>;
+      const { data, error } = await rpc("refresh_portal_access");
       if (error) throw error;
       const row = data as Record<string, unknown> | null;
       if (!row || row.success !== true) return null;

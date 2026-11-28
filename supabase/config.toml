@@ -14,3 +14,24 @@ verify_jwt = false
 
 [functions.ai-ppt-maker]
 verify_jwt = false
+
+[functions.sync-verification]
+verify_jwt = false
+
+[functions.delete-account]
+verify_jwt = false
+
+[functions.admin-moderation]
+verify_jwt = false
+
+[functions.study-materials]
+verify_jwt = false
+
+[functions.quizzes]
+verify_jwt = false
+
+[functions.achievements]
+verify_jwt = false
+
+[functions.career]
+verify_jwt = false

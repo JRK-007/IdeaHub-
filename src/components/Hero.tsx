@@ -27,7 +27,7 @@ const Hero = () => {
           initial={{ opacity: 0, y: 30 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.8, ease: "easeOut" }}
-          className="text-5xl md:text-7xl font-bold mb-6 leading-tight"
+          className="text-4xl sm:text-5xl md:text-7xl font-bold mb-6 leading-tight"
         >
           <span className="text-white drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)]">Discover Your</span>
           <motion.span 
@@ -44,7 +44,7 @@ const Hero = () => {
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.8, delay: 0.4 }}
-          className="text-xl md:text-2xl mb-8 max-w-3xl mx-auto leading-relaxed text-white font-semibold drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)]"
+          className="text-lg sm:text-xl md:text-2xl mb-8 max-w-3xl mx-auto leading-relaxed text-white font-semibold drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)]"
         >
           Connect with like-minded students, explore your interests, join study groups, 
           and unlock your potential in a safe, supportive community.
@@ -54,17 +54,17 @@ const Hero = () => {
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.8, delay: 0.6 }}
-          className="flex flex-col sm:flex-row gap-4 justify-center mb-12"
+          className="flex flex-col sm:flex-row gap-3 sm:gap-4 justify-center mb-12"
         >
-          <Link to={joinHref}>
-            <Button size="lg" className="text-lg px-8 py-6 bg-primary hover:bg-primary/90 text-white font-bold shadow-[0_8px_30px_rgba(255,102,51,0.4)] hover:shadow-[0_12px_40px_rgba(255,102,51,0.6)] hover-lift hover:scale-105 transition-all">
-              <Users className="mr-2 w-5 h-5 text-white" />
+          <Link to={joinHref} className="w-full sm:w-auto">
+            <Button size="lg" className="w-full sm:w-auto text-base sm:text-lg px-6 py-5 sm:px-8 sm:py-6 bg-primary hover:bg-primary/90 text-white font-bold shadow-[0_8px_30px_rgba(255,102,51,0.4)] hover:shadow-[0_12px_40px_rgba(255,102,51,0.6)] hover-lift hover:scale-105 transition-all">
+              <Users className="mr-2 w-5 h-5 text-white shrink-0" />
               {isSignedIn ? "Explore Communities" : "Join Community"}
             </Button>
           </Link>
-          <Link to="/explore">
-            <Button size="lg" className="text-lg px-8 py-6 bg-white/95 hover:bg-white text-black font-bold border-2 border-white shadow-[0_8px_30px_rgba(255,255,255,0.3)] hover:shadow-[0_12px_40px_rgba(255,255,255,0.5)] hover-lift hover:scale-105 transition-all dark:bg-white dark:hover:bg-white/90 dark:text-black">
-              <BookOpen className="mr-2 w-5 h-5 text-black dark:text-black" />
+          <Link to="/explore" className="w-full sm:w-auto">
+            <Button size="lg" className="w-full sm:w-auto text-base sm:text-lg px-6 py-5 sm:px-8 sm:py-6 bg-white/95 hover:bg-white text-black font-bold border-2 border-white shadow-[0_8px_30px_rgba(255,255,255,0.3)] hover:shadow-[0_12px_40px_rgba(255,255,255,0.5)] hover-lift hover:scale-105 transition-all dark:bg-white dark:hover:bg-white/90 dark:text-black">
+              <BookOpen className="mr-2 w-5 h-5 text-black dark:text-black shrink-0" />
               Explore Interests
             </Button>
           </Link>

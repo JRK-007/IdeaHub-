@@ -17,6 +17,52 @@ import { Loader2, Sparkles, ArrowDown, Pencil, Check, RotateCcw, AlertTriangle }
 import { cn } from "@/lib/utils";
 import { validateParsedResume, type ResumeWarning } from "@/lib/resumeValidation";
 
+export type ResumeExperienceEntry = {
+  title?: string;
+  company?: string;
+  start_date?: string;
+  end_date?: string;
+  start?: string;
+  end?: string;
+  description?: string;
+};
+
+export type ResumeEducationEntry = {
+  institution?: string;
+  school?: string;
+  degree?: string;
+  field?: string;
+  start_date?: string;
+  end_date?: string;
+  start?: string;
+  end?: string;
+};
+
+export type ResumeProjectEntry = {
+  title: string;
+  description?: string;
+  link?: string;
+  technologies?: string[];
+};
+
+export type ResumeCertificationEntry = {
+  name: string;
+  issuer?: string;
+  issue_date?: string;
+  credential_url?: string;
+};
+
+export type ResumeLanguageEntry = {
+  name: string;
+  proficiency?: string;
+};
+
+export type ResumeLinkEntry = {
+  label?: string;
+  url: string;
+  type?: string;
+};
+
 export type ParsedResume = {
   full_name?: string;
   email?: string;
@@ -25,12 +71,12 @@ export type ParsedResume = {
   about_me?: string;
   primary_domain?: string;
   skills?: { name: string; category?: string }[];
-  projects?: { title: string; description?: string; link?: string; technologies?: string[] }[];
-  experience?: any[];
-  education?: any[];
-  certifications?: { name: string; issuer?: string; issue_date?: string; credential_url?: string }[];
-  languages?: { name: string; proficiency?: string }[];
-  links?: { label?: string; url: string; type?: string }[];
+  projects?: ResumeProjectEntry[];
+  experience?: ResumeExperienceEntry[];
+  education?: ResumeEducationEntry[];
+  certifications?: ResumeCertificationEntry[];
+  languages?: ResumeLanguageEntry[];
+  links?: ResumeLinkEntry[];
   recommended_tools?: string[];
   recommended_communities?: string[];
 };
@@ -40,10 +86,10 @@ export type CurrentProfile = {
   about_me?: string;
   background?: string;
   expertise?: string[];
-  experience?: any[];
-  education?: any[];
-  social_links?: { label?: string; url: string; type?: string }[];
-  professional_links?: { label?: string; url: string; type?: string }[];
+  experience?: ResumeExperienceEntry[];
+  education?: ResumeEducationEntry[];
+  social_links?: ResumeLinkEntry[];
+  professional_links?: ResumeLinkEntry[];
 };
 
 type Choice = "new" | "keep" | "custom";
@@ -53,12 +99,12 @@ export type ReviewPayload = {
   about_me?: string;
   background?: string;
   skills?: { name: string; category?: string }[];
-  experience?: any[];
-  education?: any[];
-  projects?: any[];
-  certifications?: any[];
-  languages?: any[];
-  links?: { label?: string; url: string; type?: string }[];
+  experience?: ResumeExperienceEntry[];
+  education?: ResumeEducationEntry[];
+  projects?: ResumeProjectEntry[];
+  certifications?: ResumeCertificationEntry[];
+  languages?: ResumeLanguageEntry[];
+  links?: ResumeLinkEntry[];
   primary_domain?: string;
   recommended_tools?: string[];
   recommended_communities?: string[];
@@ -102,12 +148,12 @@ export function ResumeReviewDialog({ open, onOpenChange, parsed, current, onAppl
 
   // array data (already merged preview); user can toggle individual items off
   const [skills, setSkills] = useState<{ name: string; category?: string }[]>([]);
-  const [experience, setExperience] = useState<any[]>([]);
-  const [education, setEducation] = useState<any[]>([]);
-  const [projects, setProjects] = useState<any[]>([]);
-  const [certifications, setCertifications] = useState<any[]>([]);
-  const [languages, setLanguages] = useState<any[]>([]);
-  const [links, setLinks] = useState<{ label?: string; url: string; type?: string }[]>([]);
+  const [experience, setExperience] = useState<ResumeExperienceEntry[]>([]);
+  const [education, setEducation] = useState<ResumeEducationEntry[]>([]);
+  const [projects, setProjects] = useState<ResumeProjectEntry[]>([]);
+  const [certifications, setCertifications] = useState<ResumeCertificationEntry[]>([]);
+  const [languages, setLanguages] = useState<ResumeLanguageEntry[]>([]);
+  const [links, setLinks] = useState<ResumeLinkEntry[]>([]);
 
   useEffect(() => {
     if (!parsed || !open) return;
@@ -145,10 +191,16 @@ export function ResumeReviewDialog({ open, onOpenChange, parsed, current, onAppl
 
   const warnings = useMemo(
     () => validateParsedResume({
-      ...parsed,
-      skills, experience, education, projects, certifications, languages, links,
+      full_name: parsed?.full_name,
+      email: parsed?.email,
+      about_me: parsed?.about_me,
+      skills,
+      experience,
+      education,
+      projects,
+      links,
     }),
-    [parsed, skills, experience, education, projects, certifications, languages, links],
+    [parsed?.full_name, parsed?.email, parsed?.about_me, skills, experience, education, projects, links],
   );
 
   const apply = async () => {
@@ -274,14 +326,14 @@ export function ResumeReviewDialog({ open, onOpenChange, parsed, current, onAppl
               currentItems={current?.experience ?? []}
               incomingItems={experience}
               setIncoming={setExperience}
-              keyOf={(it: any) =>
-                [norm(it?.company), norm(it?.title), norm(it?.start_date)].join("|")
+              keyOf={(it) =>
+                [norm(it?.company), norm(it?.title), norm(it?.start_date ?? it?.start)].join("|")
               }
-              render={(it: any) => (
+              render={(it) => (
                 <>
                   <div className="font-medium">{it?.title || "—"}</div>
                   <div className="text-xs text-muted-foreground">
-                    {[it?.company, it?.start_date, it?.end_date].filter(Boolean).join(" · ")}
+                    {[it?.company, it?.start_date ?? it?.start, it?.end_date ?? it?.end].filter(Boolean).join(" · ")}
                   </div>
                   {it?.description && <div className="text-xs mt-1 line-clamp-2">{it.description}</div>}
                 </>
@@ -293,14 +345,14 @@ export function ResumeReviewDialog({ open, onOpenChange, parsed, current, onAppl
               currentItems={current?.education ?? []}
               incomingItems={education}
               setIncoming={setEducation}
-              keyOf={(it: any) =>
-                [norm(it?.institution), norm(it?.degree), norm(it?.start_date)].join("|")
+              keyOf={(it) =>
+                [norm(it?.institution ?? it?.school), norm(it?.degree), norm(it?.start_date ?? it?.start)].join("|")
               }
-              render={(it: any) => (
+              render={(it) => (
                 <>
-                  <div className="font-medium">{it?.institution || "—"}</div>
+                  <div className="font-medium">{it?.institution ?? it?.school ?? "—"}</div>
                   <div className="text-xs text-muted-foreground">
-                    {[it?.degree, it?.field, it?.start_date, it?.end_date].filter(Boolean).join(" · ")}
+                    {[it?.degree, it?.field, it?.start_date ?? it?.start, it?.end_date ?? it?.end].filter(Boolean).join(" · ")}
                   </div>
                 </>
               )}
@@ -311,8 +363,8 @@ export function ResumeReviewDialog({ open, onOpenChange, parsed, current, onAppl
               currentItems={[]}
               incomingItems={projects}
               setIncoming={setProjects}
-              keyOf={(it: any) => norm(it?.title)}
-              render={(it: any) => (
+              keyOf={(it) => norm(it?.title)}
+              render={(it) => (
                 <>
                   <div className="font-medium">{it?.title}</div>
                   {it?.description && <div className="text-xs mt-1 line-clamp-2">{it.description}</div>}
@@ -325,8 +377,8 @@ export function ResumeReviewDialog({ open, onOpenChange, parsed, current, onAppl
               currentItems={[]}
               incomingItems={certifications}
               setIncoming={setCertifications}
-              keyOf={(it: any) => [norm(it?.name), norm(it?.issuer)].join("|")}
-              render={(it: any) => (
+              keyOf={(it) => [norm(it?.name), norm(it?.issuer)].join("|")}
+              render={(it) => (
                 <>
                   <div className="font-medium">{it?.name}</div>
                   <div className="text-xs text-muted-foreground">
@@ -341,8 +393,8 @@ export function ResumeReviewDialog({ open, onOpenChange, parsed, current, onAppl
               currentItems={[]}
               incomingItems={languages}
               setIncoming={setLanguages}
-              keyOf={(it: any) => norm(it?.name)}
-              render={(it: any) => (
+              keyOf={(it) => norm(it?.name)}
+              render={(it) => (
                 <>
                   <div className="font-medium">{it?.name}</div>
                   {it?.proficiency && (
@@ -360,9 +412,9 @@ export function ResumeReviewDialog({ open, onOpenChange, parsed, current, onAppl
               ]}
               incomingItems={links}
               setIncoming={setLinks}
-              keyOf={(it: any) => norm(it?.url)}
-              render={(it: any) => (
-                <div className="text-sm">
+              keyOf={(it) => norm(it?.url)}
+              render={(it) => (
+                <div className="text-sm break-all">
                   <span className="font-medium">{it?.label ?? it?.type ?? "link"}</span>
                   <span className="ml-2 text-muted-foreground">{it?.url}</span>
                 </div>
@@ -469,9 +521,9 @@ function DiffRow({
 
   return (
     <section className="rounded-lg border border-border/60 bg-card/30 p-3 space-y-2">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="text-sm font-semibold">{label}</h4>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           <ChoiceChip active={choice === "new"} onClick={() => onChoice("new")}>
             <Check className="mr-1 inline h-3 w-3" /> Accept new
           </ChoiceChip>

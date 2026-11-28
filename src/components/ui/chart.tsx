@@ -3,8 +3,16 @@ import * as RechartsPrimitive from "recharts"
 
 import { cn } from "@/lib/utils"
 
+const LazyResponsiveContainer = React.lazy(() =>
+  import("recharts").then((mod) => ({ default: mod.ResponsiveContainer }))
+)
+
 // Format: { THEME_NAME: CSS_SELECTOR }
 const THEMES = { light: "", dark: ".dark" } as const
+
+const SAFE_CSS_IDENT_RE = /^[A-Za-z0-9_-]+$/
+const SAFE_CSS_COLOR_RE =
+  /^(#[0-9A-Fa-f]{3,8}|(?:rgb|rgba|hsl|hsla)\([0-9.,%\s/-]+\)|var\(--[A-Za-z0-9_-]+\)|[A-Za-z]+)$/
 
 export type ChartConfig = {
   [k in string]: {
@@ -42,7 +50,8 @@ const ChartContainer = React.forwardRef<
   }
 >(({ id, className, children, config, ...props }, ref) => {
   const uniqueId = React.useId()
-  const chartId = `chart-${id || uniqueId.replace(/:/g, "")}`
+  const rawId = (id || uniqueId).replace(/[^A-Za-z0-9_-]/g, "")
+  const chartId = `chart-${rawId}`
 
   return (
     <ChartContext.Provider value={{ config }}>
@@ -56,9 +65,11 @@ const ChartContainer = React.forwardRef<
         {...props}
       >
         <ChartStyle id={chartId} config={config} />
-        <RechartsPrimitive.ResponsiveContainer>
-          {children}
-        </RechartsPrimitive.ResponsiveContainer>
+        <React.Suspense fallback={<div className="h-full w-full animate-pulse rounded bg-muted/40" />}>
+          <LazyResponsiveContainer>
+            {children}
+          </LazyResponsiveContainer>
+        </React.Suspense>
       </div>
     </ChartContext.Provider>
   )
@@ -66,33 +77,47 @@ const ChartContainer = React.forwardRef<
 ChartContainer.displayName = "Chart"
 
 const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
+  if (!SAFE_CSS_IDENT_RE.test(id)) {
+    return null
+  }
+
   const colorConfig = Object.entries(config).filter(
-    ([_, config]) => config.theme || config.color
+    ([key, itemConfig]) => SAFE_CSS_IDENT_RE.test(key) && (itemConfig.theme || itemConfig.color)
   )
 
   if (!colorConfig.length) {
     return null
   }
 
+  const cssText = Object.entries(THEMES)
+    .map(([theme, prefix]) => {
+      const rules = colorConfig
+        .map(([key, itemConfig]) => {
+          const rawColor =
+            itemConfig.theme?.[theme as keyof typeof itemConfig.theme] ||
+            itemConfig.color
+          const color = rawColor?.trim()
+          return color && SAFE_CSS_COLOR_RE.test(color)
+            ? `  --color-${key}: ${color};`
+            : null
+        })
+        .filter(Boolean)
+        .join("\n")
+
+      if (!rules) return ""
+      return `${prefix} [data-chart=${id}] {\n${rules}\n}`
+    })
+    .filter(Boolean)
+    .join("\n")
+
+  if (!cssText) {
+    return null
+  }
+
   return (
     <style
       dangerouslySetInnerHTML={{
-        __html: Object.entries(THEMES)
-          .map(
-            ([theme, prefix]) => `
-${prefix} [data-chart=${id}] {
-${colorConfig
-  .map(([key, itemConfig]) => {
-    const color =
-      itemConfig.theme?.[theme as keyof typeof itemConfig.theme] ||
-      itemConfig.color
-    return color ? `  --color-${key}: ${color};` : null
-  })
-  .join("\n")}
-}
-`
-          )
-          .join("\n"),
+        __html: cssText,
       }}
     />
   )

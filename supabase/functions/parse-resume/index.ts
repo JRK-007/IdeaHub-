@@ -139,7 +139,24 @@ async function extractDocxText(buf: Uint8Array): Promise<string> {
   return decoded.replace(/\n{3,}/g, '\n\n').trim();
 }
 
-async function callModel(messages: any[]): Promise<any> {
+type ChatMessageContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'file'; file: { filename: string; file_data: string } };
+
+type ChatMessage = {
+  role: 'system' | 'user' | 'assistant';
+  content: string | ChatMessageContentPart[];
+};
+
+type ParsedResumeResult = {
+  skills?: unknown[];
+  experience?: unknown[];
+  education?: unknown[];
+  projects?: unknown[];
+  [key: string]: unknown;
+};
+
+async function callModel(messages: ChatMessage[]): Promise<ParsedResumeResult> {
   const res = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
     method: 'POST',
     headers: {
@@ -162,7 +179,7 @@ async function callModel(messages: any[]): Promise<any> {
   const j = await res.json();
   const content = j?.choices?.[0]?.message?.content;
   if (!content) throw new Error('Empty AI response');
-  return JSON.parse(content);
+  return JSON.parse(content) as ParsedResumeResult;
 }
 
 Deno.serve(async (req) => {
@@ -239,7 +256,7 @@ Deno.serve(async (req) => {
       });
     };
 
-    let parsed: any;
+    let parsed: ParsedResumeResult;
     let usedOcr = false;
 
     try {

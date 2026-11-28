@@ -1,52 +1,82 @@
-import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import Header from '@/components/Header';
 import Background3D from '@/components/Background3D';
 import Footer from '@/components/Footer';
 import AIchatbot from '@/components/AIchatbot';
 import CommunitySettingsDialog from '@/components/CommunitySettingsDialog';
+import { PolicyAcceptanceDialog } from '@/components/safety/PolicyAcceptanceDialog';
+import { ReportDialog, type ReportTarget } from '@/components/safety/ReportDialog';
+import { usePolicyAcceptance } from '@/hooks/usePolicyAcceptance';
+import { useUserBlocks } from '@/hooks/useUserBlocks';
+import { SAFETY_CONTACT_EMAIL } from '@/lib/policies';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
+import { Input } from '@/components/ui/input';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { useToast } from '@/components/ui/use-toast';
 import { useUser } from '@clerk/clerk-react';
 import { supabase } from '@/integrations/supabase/client';
 import { postSchema } from '@/lib/validations';
-import { 
-  Users, 
-  Crown, 
-  MessageSquare, 
-  Heart, 
-  Send, 
+import type { Json } from '@/integrations/supabase/types';
+import {
+  AlertTriangle,
   ArrowLeft,
-  Settings,
-  UserPlus,
+  Ban,
   Calendar,
+  Crown,
+  Edit3,
+  Flag,
   Hash,
-  Shield,
+  Heart,
   Image as ImageIcon,
-  Video
+  Loader2,
+  MessageSquare,
+  Send,
+  Settings,
+  Shield,
+  Trash2,
+  UserPlus,
+  Users,
 } from 'lucide-react';
 
 interface CommunityData {
   id: string;
   name: string;
-  description: string;
+  description: string | null;
   banner_url: string | null;
   member_count: number;
   admin_user_id: string;
   created_at: string;
-  theme_color: string;
+  theme_color: string | null;
   join_cost_coins: number;
   guidelines: string | null;
-  contributor_settings: any;
-  moderator_settings: any;
+  contributor_settings: Json;
+  moderator_settings: Json;
   interest_categories: {
     name: string;
     color: string;
-  };
+  } | null;
 }
 
 interface PostMediaItem {
@@ -69,17 +99,31 @@ interface CommunityPost {
   profiles: {
     display_name: string | null;
     avatar_url: string | null;
-  };
+  } | null;
+}
+
+interface PostComment {
+  id: string;
+  post_id: string;
+  community_id: string;
+  user_id: string;
+  content: string;
+  created_at: string;
+  profiles: {
+    display_name: string | null;
+    avatar_url: string | null;
+  } | null;
 }
 
 interface Member {
   id: string;
+  user_id: string;
   role: string;
   joined_at: string;
   profiles: {
     display_name: string | null;
     avatar_url: string | null;
-  };
+  } | null;
 }
 
 const Community = () => {
@@ -87,6 +131,19 @@ const Community = () => {
   const navigate = useNavigate();
   const { user } = useUser();
   const { toast } = useToast();
+
+  const {
+    gateOpen,
+    setGateOpen,
+    pendingActionLabel,
+    acceptPolicies,
+    isAccepting,
+    requirePolicyAcceptance,
+    isSuspended,
+    suspensionReason,
+  } = usePolicyAcceptance();
+
+  const { isBlocked, blockUser } = useUserBlocks();
 
   const [community, setCommunity] = useState<CommunityData | null>(null);
   const [posts, setPosts] = useState<CommunityPost[]>([]);
@@ -96,9 +153,228 @@ const Community = () => {
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const mediaInputRef = React.useRef<HTMLInputElement>(null);
 
+  const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [postsError, setPostsError] = useState<string | null>(null);
+  const [postLoading, setPostLoading] = useState(false);
+  const [isMember, setIsMember] = useState(false);
+  const [userRole, setUserRole] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // Comments state keyed by post_id
+  const [expandedPostIds, setExpandedPostIds] = useState<Record<string, boolean>>({});
+  const [commentsByPost, setCommentsByPost] = useState<Record<string, PostComment[]>>({});
+  const [loadingComments, setLoadingComments] = useState<Record<string, boolean>>({});
+  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [submittingCommentFor, setSubmittingCommentFor] = useState<string | null>(null);
+
+  // Report & dialog states
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
+  const [editingPost, setEditingPost] = useState<CommunityPost | null>(null);
+  const [editPostText, setEditPostText] = useState('');
+  const [deletePostId, setDeletePostId] = useState<string | null>(null);
+  const [deleteCommentTarget, setDeleteCommentTarget] = useState<{
+    postId: string;
+    commentId: string;
+  } | null>(null);
+  const [blockConfirmTarget, setBlockConfirmTarget] = useState<{
+    userId: string;
+    name: string;
+  } | null>(null);
+
   const MAX_MEDIA = 4;
-  const MAX_MEDIA_BYTES = 25 * 1024 * 1024; // 25MB per file
-  const SIGNED_URL_TTL_SECONDS = 60 * 60 * 24 * 365; // 1 year
+  const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
+  const SIGNED_URL_TTL_SECONDS = 60 * 60 * 24 * 365;
+
+  const roleRank = (role: string | null | undefined): number => {
+    switch (role) {
+      case 'admin':
+        return 4;
+      case 'moderator':
+        return 3;
+      case 'contributor':
+        return 2;
+      case 'follower':
+      case 'member':
+        return 1;
+      default:
+        return 0;
+    }
+  };
+  const isAdminUser = community?.admin_user_id === user?.id;
+  const effectiveRank = Math.max(roleRank(userRole), isAdminUser ? 4 : 0);
+  const canAdmin = effectiveRank >= 4;
+  const canModerate = effectiveRank >= 3;
+  const canContribute = effectiveRank >= 2;
+  const canDiscuss = effectiveRank >= 1;
+
+  useEffect(() => {
+    if (id) {
+      void fetchCommunityData();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, user?.id]);
+
+  const fetchCommunityData = async () => {
+    if (!id) return;
+    setLoading(true);
+    setFetchError(null);
+    try {
+      const { data: communityData, error: communityError } = await supabase
+        .from('communities')
+        .select(
+          `
+          *,
+          interest_categories (name, color)
+        `,
+        )
+        .eq('id', id)
+        .maybeSingle();
+
+      if (communityError) throw communityError;
+      if (!communityData) {
+        setCommunity(null);
+        return;
+      }
+      setCommunity(communityData as unknown as CommunityData);
+
+      let memberFound = communityData.admin_user_id === user?.id;
+      let resolvedRole: string | null = memberFound ? 'admin' : null;
+
+      if (user) {
+        const { data: membershipData } = await supabase
+          .from('community_members')
+          .select('role')
+          .eq('community_id', id)
+          .eq('user_id', user.id)
+          .maybeSingle();
+
+        if (membershipData) {
+          memberFound = true;
+          resolvedRole = membershipData.role;
+        }
+      }
+
+      setIsMember(memberFound);
+      setUserRole(resolvedRole);
+
+      if (user && memberFound) {
+        await Promise.all([fetchPosts(), fetchMembers()]);
+      }
+    } catch {
+      console.error('Error fetching community');
+      setFetchError('Failed to load community. Please check your connection and try again.');
+      toast({
+        title: 'Error',
+        description: 'Failed to load community. Please try again.',
+        variant: 'destructive',
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const fetchPosts = async () => {
+    if (!id || !user) return;
+    setPostsError(null);
+    try {
+      const { data: postsData, error } = await supabase
+        .from('community_posts')
+        .select(
+          `
+          *,
+          profiles (display_name, avatar_url)
+        `,
+        )
+        .eq('community_id', id)
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+      const normalized: CommunityPost[] = (postsData ?? []).map((p) => ({
+        id: p.id,
+        title: p.title,
+        content: p.content,
+        post_type: p.post_type,
+        likes_count: p.likes_count,
+        comments_count: p.comments_count,
+        created_at: p.created_at,
+        user_id: p.user_id,
+        media: Array.isArray(p.media) ? (p.media as unknown as PostMediaItem[]) : null,
+        profiles: (p.profiles as CommunityPost['profiles']) ?? null,
+      }));
+      setPosts(normalized);
+    } catch {
+      console.error('Error fetching posts');
+      setPostsError('Could not load community posts. Please try again.');
+    }
+  };
+
+  const fetchMembers = async () => {
+    if (!id) return;
+    try {
+      const { data: membersData, error } = await supabase
+        .from('community_members')
+        .select(
+          `
+          id,
+          user_id,
+          role,
+          joined_at,
+          profiles (display_name, avatar_url)
+        `,
+        )
+        .eq('community_id', id)
+        .order('joined_at', { ascending: true });
+
+      if (error) throw error;
+      setMembers((membersData ?? []) as unknown as Member[]);
+    } catch {
+      console.error('Error fetching members');
+    }
+  };
+
+  const fetchCommentsForPost = async (postId: string) => {
+    setLoadingComments((prev) => ({ ...prev, [postId]: true }));
+    try {
+      const { data, error } = await supabase
+        .from('post_comments')
+        .select(
+          `
+          id,
+          post_id,
+          community_id,
+          user_id,
+          content,
+          created_at,
+          profiles (display_name, avatar_url)
+        `,
+        )
+        .eq('post_id', postId)
+        .order('created_at', { ascending: true });
+
+      if (error) throw error;
+      setCommentsByPost((prev) => ({
+        ...prev,
+        [postId]: (data ?? []) as unknown as PostComment[],
+      }));
+    } catch {
+      toast({
+        title: 'Could not load comments',
+        description: 'Please try again.',
+        variant: 'destructive',
+      });
+    } finally {
+      setLoadingComments((prev) => ({ ...prev, [postId]: false }));
+    }
+  };
+
+  const toggleComments = (postId: string) => {
+    const nextOpen = !expandedPostIds[postId];
+    setExpandedPostIds((prev) => ({ ...prev, [postId]: nextOpen }));
+    if (nextOpen && !commentsByPost[postId]) {
+      void fetchCommentsForPost(postId);
+    }
+  };
 
   const handleMediaSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files || []);
@@ -111,6 +387,7 @@ const Community = () => {
       });
       return;
     }
+
     setUploadingMedia(true);
     const uploaded: PostMediaItem[] = [];
     try {
@@ -139,15 +416,17 @@ const Community = () => {
           .from('post-media')
           .upload(path, file, { contentType: file.type, upsert: false });
         if (upErr) {
-          console.error('Media upload failed');
-          toast({ title: 'Upload failed', description: file.name, variant: 'destructive' });
+          toast({
+            title: 'Upload failed',
+            description: upErr.message || file.name,
+            variant: 'destructive',
+          });
           continue;
         }
         const { data: signed, error: signErr } = await supabase.storage
           .from('post-media')
           .createSignedUrl(path, SIGNED_URL_TTL_SECONDS);
         if (signErr || !signed?.signedUrl) {
-          console.error('Signing failed');
           continue;
         }
         uploaded.push({
@@ -169,280 +448,231 @@ const Community = () => {
   const removePendingMedia = async (idx: number) => {
     const item = pendingMedia[idx];
     setPendingMedia((prev) => prev.filter((_, i) => i !== idx));
-    // Best-effort cleanup from storage; ignore errors.
     if (item?.path) {
       await supabase.storage.from('post-media').remove([item.path]);
     }
   };
-  const [loading, setLoading] = useState(true);
-  const [postLoading, setPostLoading] = useState(false);
-  const [isMember, setIsMember] = useState(false);
-  const [userRole, setUserRole] = useState<string | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // Client-side mirror of has_community_role (rank ordering).
-  // Server-side has_community_role() is still authoritative — RLS enforces it.
-  const roleRank = (role: string | null | undefined): number => {
-    switch (role) {
-      case 'admin': return 4;
-      case 'moderator': return 3;
-      case 'contributor': return 2;
-      case 'follower':
-      case 'member': return 1;
-      default: return 0;
-    }
-  };
-  const isAdminUser = community?.admin_user_id === user?.id;
-  const effectiveRank = Math.max(roleRank(userRole), isAdminUser ? 4 : 0);
-  const canAdmin = effectiveRank >= 4;
-  const canModerate = effectiveRank >= 3;
-  const canContribute = effectiveRank >= 2;
-  const canDiscuss = effectiveRank >= 1;
-
-  useEffect(() => {
-    if (id) {
-      fetchCommunityData();
-    }
-  }, [id, user]);
-
-  const fetchCommunityData = async () => {
-    if (!id) return;
-
-    try {
-      // Fetch community details
-      const { data: communityData, error: communityError } = await supabase
-        .from('communities')
-        .select(`
-          *,
-          interest_categories (name, color)
-        `)
-        .eq('id', id)
-        .single();
-
-      if (communityError) throw communityError;
-      setCommunity(communityData);
-
-      // Check if user is a member and get their role
-      if (user) {
-        const { data: membershipData, error: membershipError } = await supabase
-          .from('community_members')
-          .select('role')
-          .eq('community_id', id)
-          .eq('user_id', user.id)
-          .single();
-
-        if (!membershipError && membershipData) {
-          setIsMember(true);
-          setUserRole(membershipData.role);
-        }
-      }
-
-      // Fetch posts if user is a member
-      if (user && (isMember || userRole)) {
-        fetchPosts();
-        fetchMembers();
-      }
-    } catch {
-      console.error('Error fetching community');
-      toast({
-        title: "Error",
-        description: "Failed to load community. Please try again.",
-        variant: "destructive",
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchPosts = async () => {
-    if (!id || !user) return;
-
-    try {
-      const { data: postsData, error } = await supabase
-        .from('community_posts')
-        .select(`
-          *,
-          profiles (display_name, avatar_url)
-        `)
-        .eq('community_id', id)
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
-      const normalized: CommunityPost[] = (postsData || []).map((p: any) => ({
-        ...p,
-        media: Array.isArray(p.media) ? (p.media as PostMediaItem[]) : null,
-      }));
-      setPosts(normalized);
-    } catch {
-      console.error('Error fetching posts');
-    }
-  };
-
-  const fetchMembers = async () => {
-    if (!id) return;
-
-    try {
-      const { data: membersData, error } = await supabase
-        .from('community_members')
-        .select(`
-          *,
-          profiles (display_name, avatar_url)
-        `)
-        .eq('community_id', id)
-        .order('joined_at', { ascending: true });
-
-      if (error) throw error;
-      setMembers(membersData || []);
-    } catch {
-      console.error('Error fetching members');
-    }
-  };
-
-  const handleDeletePost = async (postId: string) => {
-    if (!confirm('Delete this post?')) return;
-    const { error } = await supabase.from('community_posts').delete().eq('id', postId);
-    if (error) {
-      toast({ title: 'Error', description: 'Could not delete post.', variant: 'destructive' });
-    } else {
-      setPosts((prev) => prev.filter((p) => p.id !== postId));
-      toast({ title: 'Post deleted' });
-    }
-  };
-
-  const handleEditPost = async (postId: string) => {
-    const post = posts.find((p) => p.id === postId);
-    if (!post) return;
-    const next = prompt('Edit post content:', post.content);
-    if (next == null || next.trim() === '' || next === post.content) return;
-    const { error } = await supabase
-      .from('community_posts')
-      .update({ content: next })
-      .eq('id', postId);
-    if (error) {
-      toast({ title: 'Error', description: 'Could not edit post.', variant: 'destructive' });
-    } else {
-      setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, content: next } : p)));
-    }
-  };
-
-  const handleBlockUser = async (targetUserId: string) => {
-    if (!id) return;
-    if (!confirm('Block this user from the community?')) return;
-    const { error } = await supabase
-      .from('community_members')
-      .delete()
-      .eq('community_id', id)
-      .eq('user_id', targetUserId);
-    if (error) {
-      toast({ title: 'Error', description: 'Could not block user.', variant: 'destructive' });
-    } else {
-      toast({ title: 'User blocked' });
-      fetchMembers();
-    }
-  };
-
-  const handleCreatePost = async () => {
+  const executeCreatePost = async () => {
     if ((!newPost.trim() && pendingMedia.length === 0) || !user || !id) return;
-
-    // Validate text if present
-    if (newPost.trim()) {
-      const validation = postSchema.safeParse({ content: newPost });
-      if (!validation.success) {
-        toast({
-          title: "Validation Error",
-          description: validation.error.issues[0].message,
-          variant: "destructive",
-        });
-        return;
-      }
-    }
 
     setPostLoading(true);
     try {
       const hasMedia = pendingMedia.length > 0;
-      const { error } = await supabase
-        .from('community_posts')
-        .insert({
-          community_id: id,
-          user_id: user.id,
-          content: newPost,
-          post_type: hasMedia
-            ? (pendingMedia.every((m) => m.type === 'image') ? 'image' : 'media')
-            : 'text',
-          media: hasMedia ? (pendingMedia as unknown as any) : null,
-        });
+      const { error } = await supabase.from('community_posts').insert({
+        community_id: id,
+        user_id: user.id,
+        content: newPost,
+        post_type: hasMedia
+          ? pendingMedia.every((m) => m.type === 'image')
+            ? 'image'
+            : 'media'
+          : 'text',
+        media: hasMedia ? (pendingMedia as unknown as Json) : [],
+      });
 
       if (error) throw error;
 
       setNewPost('');
       setPendingMedia([]);
-      fetchPosts();
+      await fetchPosts();
       toast({
-        title: "Post Created",
-        description: "Your post has been shared with the community.",
+        title: 'Post Created',
+        description: 'Your post has been shared with the community.',
       });
-    } catch {
-      console.error('Error creating post');
+    } catch (err) {
       toast({
-        title: "Error",
-        description: "Failed to create post. Please try again.",
-        variant: "destructive",
+        title: 'Error',
+        description: err instanceof Error ? err.message : 'Failed to create post. Please try again.',
+        variant: 'destructive',
       });
     } finally {
       setPostLoading(false);
     }
   };
 
+  const handleCreatePost = async () => {
+    if ((!newPost.trim() && pendingMedia.length === 0) || !user || !id) return;
+
+    if (newPost.trim()) {
+      const validation = postSchema.safeParse({ content: newPost });
+      if (!validation.success) {
+        toast({
+          title: 'Validation Error',
+          description: validation.error.issues[0].message,
+          variant: 'destructive',
+        });
+        return;
+      }
+    }
+
+    await requirePolicyAcceptance('publish a post', async () => {
+      await executeCreatePost();
+    });
+  };
+
+  const executeCreateComment = async (postId: string) => {
+    if (!user || !id) return;
+    const text = (commentDrafts[postId] ?? '').trim();
+    if (!text) return;
+
+    setSubmittingCommentFor(postId);
+    try {
+      const { error } = await supabase.from('post_comments').insert({
+        post_id: postId,
+        community_id: id,
+        user_id: user.id,
+        content: text,
+      });
+      if (error) throw error;
+
+      setCommentDrafts((prev) => ({ ...prev, [postId]: '' }));
+      await Promise.all([fetchCommentsForPost(postId), fetchPosts()]);
+      toast({ title: 'Comment posted' });
+    } catch (err) {
+      toast({
+        title: 'Could not post comment',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        variant: 'destructive',
+      });
+    } finally {
+      setSubmittingCommentFor(null);
+    }
+  };
+
+  const handleCreateComment = async (postId: string) => {
+    const text = (commentDrafts[postId] ?? '').trim();
+    if (!text) return;
+    if (text.length > 2000) {
+      toast({
+        title: 'Comment too long',
+        description: 'Comments must be 2000 characters or fewer.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    await requirePolicyAcceptance('post a comment', async () => {
+      await executeCreateComment(postId);
+    });
+  };
+
+  const confirmDeletePost = async () => {
+    if (!deletePostId) return;
+    const { error } = await supabase.from('community_posts').delete().eq('id', deletePostId);
+    if (error) {
+      toast({ title: 'Error', description: 'Could not delete post.', variant: 'destructive' });
+    } else {
+      setPosts((prev) => prev.filter((p) => p.id !== deletePostId));
+      toast({ title: 'Post deleted' });
+    }
+    setDeletePostId(null);
+  };
+
+  const confirmSaveEditPost = async () => {
+    if (!editingPost) return;
+    const trimmed = editPostText.trim();
+    if (!trimmed) return;
+    const { error } = await supabase
+      .from('community_posts')
+      .update({ content: trimmed })
+      .eq('id', editingPost.id);
+    if (error) {
+      toast({ title: 'Error', description: 'Could not edit post.', variant: 'destructive' });
+    } else {
+      setPosts((prev) =>
+        prev.map((p) => (p.id === editingPost.id ? { ...p, content: trimmed } : p)),
+      );
+      toast({ title: 'Post updated' });
+    }
+    setEditingPost(null);
+  };
+
+  const confirmDeleteComment = async () => {
+    if (!deleteCommentTarget) return;
+    const { postId, commentId } = deleteCommentTarget;
+    const { error } = await supabase.from('post_comments').delete().eq('id', commentId);
+    if (error) {
+      toast({ title: 'Error', description: 'Could not delete comment.', variant: 'destructive' });
+    } else {
+      setCommentsByPost((prev) => ({
+        ...prev,
+        [postId]: (prev[postId] ?? []).filter((c) => c.id !== commentId),
+      }));
+      await fetchPosts();
+      toast({ title: 'Comment deleted' });
+    }
+    setDeleteCommentTarget(null);
+  };
+
+  const confirmBlockUser = async () => {
+    if (!blockConfirmTarget) return;
+    await blockUser(blockConfirmTarget.userId, blockConfirmTarget.name);
+    setPosts((prev) => prev.filter((p) => p.user_id !== blockConfirmTarget.userId));
+    setMembers((prev) => prev.filter((m) => m.user_id !== blockConfirmTarget.userId));
+    setCommentsByPost((prev) => {
+      const next: Record<string, PostComment[]> = {};
+      for (const [pid, list] of Object.entries(prev)) {
+        next[pid] = list.filter((c) => c.user_id !== blockConfirmTarget.userId);
+      }
+      return next;
+    });
+    setBlockConfirmTarget(null);
+  };
+
   const joinCommunity = async () => {
     if (!user || !id) return;
+    if (isSuspended) {
+      toast({
+        title: 'Account suspended',
+        description: `Suspended accounts cannot join communities. Contact ${SAFETY_CONTACT_EMAIL} to appeal.`,
+        variant: 'destructive',
+      });
+      return;
+    }
 
     try {
-      // Ensure user profile exists
-      const { data: profile, error: profileError } = await supabase
+      const { error: profileError } = await supabase
         .from('profiles')
-        .select('*')
+        .select('user_id')
         .eq('user_id', user.id)
         .single();
 
       if (profileError && profileError.code === 'PGRST116') {
-        const { error: createProfileError } = await supabase
-          .from('profiles')
-          .insert({
-            user_id: user.id,
-            display_name: user.fullName || user.firstName || 'User',
-            email: user.primaryEmailAddress?.emailAddress,
-            avatar_url: user.imageUrl,
-          });
-
+        const { error: createProfileError } = await supabase.from('profiles').insert({
+          user_id: user.id,
+          display_name: user.fullName || user.firstName || 'User',
+          avatar_url: user.imageUrl,
+        });
         if (createProfileError) throw createProfileError;
       }
 
-      const { error } = await supabase
-        .from('community_members')
-        .insert({
-          community_id: id,
-          user_id: user.id,
-          role: 'member',
-        });
+      const { error } = await supabase.from('community_members').insert({
+        community_id: id,
+        user_id: user.id,
+        role: 'member',
+      });
 
       if (error) throw error;
 
       setIsMember(true);
       setUserRole('member');
-      fetchCommunityData();
+      await fetchCommunityData();
       toast({
-        title: "Welcome!",
+        title: 'Welcome!',
         description: "You've successfully joined the community.",
       });
     } catch {
-      console.error('Error joining community');
       toast({
-        title: "Error",
-        description: "Failed to join community. Please try again.",
-        variant: "destructive",
+        title: 'Error',
+        description: 'Failed to join community. Please try again.',
+        variant: 'destructive',
       });
     }
   };
+
+  const visiblePosts = posts.filter((p) => !isBlocked(p.user_id));
+  const visibleMembers = members.filter((m) => !isBlocked(m.user_id));
 
   if (loading) {
     return (
@@ -451,8 +681,29 @@ const Community = () => {
         <Header />
         <div className="container mx-auto px-4 py-8">
           <div className="flex items-center justify-center h-64">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary" />
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (fetchError) {
+    return (
+      <div className="min-h-screen relative">
+        <Background3D />
+        <Header />
+        <div className="container mx-auto px-4 py-12">
+          <Card className="max-w-md mx-auto p-6 text-center space-y-4 border-destructive/40 bg-card/60">
+            <h1 className="text-xl font-bold">Could not load community</h1>
+            <p className="text-sm text-muted-foreground">{fetchError}</p>
+            <div className="flex flex-wrap gap-2 justify-center">
+              <Button onClick={() => void fetchCommunityData()}>Retry</Button>
+              <Button variant="outline" onClick={() => navigate('/explore')}>
+                Explore Communities
+              </Button>
+            </div>
+          </Card>
         </div>
       </div>
     );
@@ -464,48 +715,70 @@ const Community = () => {
         <Background3D />
         <Header />
         <div className="container mx-auto px-4 py-8">
-          <div className="text-center">
-            <h1 className="text-2xl font-bold mb-4">Community Not Found</h1>
-            <Button onClick={() => navigate('/')} className="hover:scale-110 transition-transform">Go Home</Button>
+          <div className="text-center space-y-4">
+            <h1 className="text-2xl font-bold">Community Not Found</h1>
+            <p className="text-sm text-muted-foreground">
+              This community may have been deleted, hidden by moderation, or is unavailable due to
+              a user block.
+            </p>
+            <Button onClick={() => navigate('/explore')}>Explore Communities</Button>
           </div>
         </div>
       </div>
     );
   }
 
+  const categoryColor = community.interest_categories?.color || '#3B82F6';
+  const categoryName = community.interest_categories?.name || 'General';
+
   return (
     <div className="min-h-screen relative">
       <Background3D />
       <Header />
-      
+
       <main className="container mx-auto px-4 py-8">
         <div className="mb-6">
-          <Button
-            variant="ghost"
-            onClick={() => navigate(-1)}
-            className="mb-4 hover:scale-110 transition-transform"
-          >
+          <Button variant="ghost" onClick={() => navigate(-1)} className="mb-4">
             <ArrowLeft className="h-4 w-4 mr-2" />
             Back
           </Button>
 
+          {isSuspended && (
+            <div className="mb-6 rounded-lg border border-destructive/40 bg-destructive/10 p-4 flex items-start gap-3">
+              <AlertTriangle className="h-5 w-5 text-destructive shrink-0 mt-0.5" />
+              <div className="text-sm space-y-1">
+                <p className="font-semibold text-destructive">Account Suspended</p>
+                <p className="text-muted-foreground">
+                  {suspensionReason
+                    ? `Reason: ${suspensionReason}. `
+                    : 'Your account is currently suspended. '}
+                  You cannot create posts, comment, upload files, or join communities while
+                  suspended. Email {SAFETY_CONTACT_EMAIL} to appeal.
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Community Header */}
-          <div className="bg-gradient-to-r from-primary/10 to-secondary/10 rounded-lg p-6 mb-6 backdrop-blur-sm">
-            <div className="flex items-start justify-between">
-              <div className="flex-1">
-                <div className="flex items-center gap-3 mb-2">
-                  <h1 className="text-3xl font-bold">{community.name}</h1>
-                  <Badge 
+          <div className="bg-gradient-to-r from-primary/10 to-secondary/10 rounded-lg p-4 sm:p-6 mb-6 backdrop-blur-sm">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-3 mb-2 flex-wrap">
+                  <h1 className="text-2xl sm:text-3xl font-bold break-words">{community.name}</h1>
+                  <Badge
                     variant="secondary"
-                    style={{ backgroundColor: `${community.interest_categories.color}20`, color: community.interest_categories.color }}
+                    style={{
+                      backgroundColor: `${categoryColor}20`,
+                      color: categoryColor,
+                    }}
                   >
                     <Hash className="h-3 w-3 mr-1" />
-                    {community.interest_categories.name}
+                    {categoryName}
                   </Badge>
                 </div>
-                <p className="text-muted-foreground mb-4">{community.description}</p>
-                
-                <div className="flex items-center gap-6 text-sm text-muted-foreground">
+                <p className="text-muted-foreground mb-4 break-words">{community.description}</p>
+
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-muted-foreground">
                   <span className="flex items-center gap-1">
                     <Users className="h-4 w-4" />
                     {community.member_count} members
@@ -516,41 +789,63 @@ const Community = () => {
                   </span>
                 </div>
               </div>
-              
-              {!isMember ? (
-                <Button onClick={joinCommunity} className="hover:scale-110 transition-transform">
-                  <UserPlus className="h-4 w-4 mr-2" />
-                  Join Community
-                </Button>
-              ) : (
-                <div className="flex items-center gap-2">
-                  {canAdmin && (
-                    <Badge className="bg-yellow-100 text-yellow-800 border-yellow-200 dark:bg-yellow-900/30 dark:text-yellow-400 dark:border-yellow-800">
-                      <Crown className="h-3 w-3 mr-1" />
-                      Admin
-                    </Badge>
-                  )}
-                  {!canAdmin && canModerate && (
-                    <Badge variant="secondary">
-                      <Shield className="h-3 w-3 mr-1" />
-                      Moderator
-                    </Badge>
-                  )}
-                  {!canModerate && canContribute && (
-                    <Badge variant="outline">Contributor</Badge>
-                  )}
-                  {canAdmin && (
-                    <Button 
-                      variant="outline" 
-                      size="sm" 
-                      className="hover:scale-110 transition-transform"
-                      onClick={() => setSettingsOpen(true)}
-                    >
-                      <Settings className="h-4 w-4" />
-                    </Button>
-                  )}
-                </div>
-              )}
+
+              <div className="flex items-center gap-2 flex-wrap">
+                {user && !isAdminUser && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      setReportTarget({
+                        targetType: 'community',
+                        targetId: community.id,
+                        targetUserId: community.admin_user_id,
+                        communityId: community.id,
+                        label: community.name,
+                      })
+                    }
+                    className="gap-1.5"
+                  >
+                    <Flag className="h-3.5 w-3.5" />
+                    Report Community
+                  </Button>
+                )}
+
+                {!isMember ? (
+                  <Button onClick={joinCommunity} disabled={isSuspended}>
+                    <UserPlus className="h-4 w-4 mr-2" />
+                    Join Community
+                  </Button>
+                ) : (
+                  <>
+                    {canAdmin && (
+                      <Badge className="bg-yellow-100 text-yellow-800 border-yellow-200 dark:bg-yellow-900/30 dark:text-yellow-400 dark:border-yellow-800">
+                        <Crown className="h-3 w-3 mr-1" />
+                        Admin
+                      </Badge>
+                    )}
+                    {!canAdmin && canModerate && (
+                      <Badge variant="secondary">
+                        <Shield className="h-3 w-3 mr-1" />
+                        Moderator
+                      </Badge>
+                    )}
+                    {!canModerate && canContribute && (
+                      <Badge variant="outline">Contributor</Badge>
+                    )}
+                    {canAdmin && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setSettingsOpen(true)}
+                        aria-label="Community settings"
+                      >
+                        <Settings className="h-4 w-4" />
+                      </Button>
+                    )}
+                  </>
+                )}
+              </div>
             </div>
           </div>
 
@@ -559,11 +854,12 @@ const Community = () => {
               <CardHeader>
                 <CardTitle>Join to Participate</CardTitle>
                 <CardDescription>
-                  You need to be a member of this community to view posts and participate in discussions.
+                  You need to be a member of this community to view posts and participate in
+                  discussions.
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <Button onClick={joinCommunity} className="w-full hover:scale-105 transition-transform">
+                <Button onClick={joinCommunity} disabled={isSuspended} className="w-full">
                   <UserPlus className="h-4 w-4 mr-2" />
                   Join {community.name}
                 </Button>
@@ -573,7 +869,6 @@ const Community = () => {
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               {/* Main Content */}
               <div className="lg:col-span-2 space-y-6">
-                {/* Create Post — Contributors and above */}
                 {canContribute ? (
                   <Card className="backdrop-blur-sm bg-card/50">
                     <CardHeader>
@@ -587,9 +882,9 @@ const Community = () => {
                           onChange={(e) => setNewPost(e.target.value)}
                           rows={3}
                           maxLength={2000}
+                          disabled={isSuspended}
                         />
 
-                        {/* Pending media previews */}
                         {pendingMedia.length > 0 && (
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                             {pendingMedia.map((m, idx) => (
@@ -639,8 +934,16 @@ const Community = () => {
                               type="button"
                               variant="outline"
                               size="sm"
-                              onClick={() => mediaInputRef.current?.click()}
-                              disabled={uploadingMedia || pendingMedia.length >= MAX_MEDIA}
+                              onClick={() =>
+                                void requirePolicyAcceptance('upload media', () => {
+                                  mediaInputRef.current?.click();
+                                })
+                              }
+                              disabled={
+                                isSuspended ||
+                                uploadingMedia ||
+                                pendingMedia.length >= MAX_MEDIA
+                              }
                               aria-label="Attach photos or videos"
                             >
                               <ImageIcon className="h-4 w-4 mr-2" aria-hidden="true" />
@@ -654,8 +957,12 @@ const Community = () => {
                           </div>
                           <Button
                             onClick={handleCreatePost}
-                            disabled={(!newPost.trim() && pendingMedia.length === 0) || postLoading || uploadingMedia}
-                            className="hover:scale-105 transition-transform"
+                            disabled={
+                              isSuspended ||
+                              (!newPost.trim() && pendingMedia.length === 0) ||
+                              postLoading ||
+                              uploadingMedia
+                            }
                           >
                             <Send className="h-4 w-4 mr-2" />
                             {postLoading ? 'Posting...' : 'Post'}
@@ -667,131 +974,318 @@ const Community = () => {
                 ) : canDiscuss ? (
                   <Card className="backdrop-blur-sm bg-card/50">
                     <CardContent className="py-6 text-center text-sm text-muted-foreground">
-                      Followers can view discussions. Reach Contributor to post.
+                      Members can view posts and comment on discussions. Reach Contributor to create
+                      new posts.
                     </CardContent>
                   </Card>
                 ) : null}
 
                 {/* Posts Feed */}
                 <div className="space-y-4">
-                  {posts.length === 0 ? (
+                  {postsError ? (
+                    <Card className="backdrop-blur-sm bg-card/50 border-destructive/40">
+                      <CardContent className="py-6 text-center space-y-3">
+                        <p className="text-sm text-destructive">{postsError}</p>
+                        <Button variant="outline" size="sm" onClick={() => void fetchPosts()}>
+                          Retry Loading Posts
+                        </Button>
+                      </CardContent>
+                    </Card>
+                  ) : visiblePosts.length === 0 ? (
                     <Card className="backdrop-blur-sm bg-card/50">
                       <CardContent className="py-8 text-center text-muted-foreground">
                         No posts yet. Be the first to share something!
                       </CardContent>
                     </Card>
                   ) : (
-                    posts.map((post) => (
-                      <Card key={post.id} className="backdrop-blur-sm bg-card/50 hover:shadow-glow transition-all duration-300">
-                        <CardHeader>
-                          <div className="flex items-start gap-3">
-                            <Avatar>
-                              <AvatarImage src={post.profiles.avatar_url || ''} />
-                              <AvatarFallback>
-                                {post.profiles.display_name?.[0] || 'U'}
-                              </AvatarFallback>
-                            </Avatar>
-                            <div className="flex-1">
-                              <div className="flex items-center gap-2">
-                                <span className="font-semibold">
-                                  {post.profiles.display_name || 'Anonymous'}
-                                </span>
-                                <span className="text-sm text-muted-foreground">
-                                  {new Date(post.created_at).toLocaleDateString()}
-                                </span>
-                              </div>
-                              {post.title && (
-                                <h3 className="font-medium mt-1">{post.title}</h3>
-                              )}
-                            </div>
-                          </div>
-                        </CardHeader>
-                        <CardContent>
-                          {post.content && (
-                            <p className="whitespace-pre-wrap mb-4">{post.content}</p>
-                          )}
-                          {post.media && post.media.length > 0 && (
-                            <div
-                              className={`grid gap-2 mb-4 ${
-                                post.media.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
-                              }`}
-                            >
-                              {post.media.map((m, i) => (
-                                <div
-                                  key={`${post.id}-${i}`}
-                                  className="rounded-lg overflow-hidden border border-border bg-muted"
-                                >
-                                  {m.type === 'image' ? (
-                                    <img
-                                      src={m.url}
-                                      alt={`Post attachment ${i + 1}`}
-                                      loading="lazy"
-                                      className="w-full h-auto object-cover"
-                                    />
-                                  ) : (
-                                    <video
-                                      src={m.url}
-                                      controls
-                                      playsInline
-                                      className="w-full h-auto"
-                                    />
-                                  )}
+                    visiblePosts.map((post) => {
+                      const authorName = post.profiles?.display_name || 'Member';
+                      const commentsExpanded = Boolean(expandedPostIds[post.id]);
+                      const rawComments = commentsByPost[post.id] ?? [];
+                      const visibleComments = rawComments.filter((c) => !isBlocked(c.user_id));
+
+                      return (
+                        <Card
+                          key={post.id}
+                          className="backdrop-blur-sm bg-card/50 transition-all duration-300 min-w-0"
+                        >
+                          <CardHeader>
+                            <div className="flex items-start gap-3">
+                              <Avatar className="shrink-0">
+                                <AvatarImage src={post.profiles?.avatar_url || ''} />
+                                <AvatarFallback>{authorName[0] || 'U'}</AvatarFallback>
+                              </Avatar>
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-semibold break-words">{authorName}</span>
+                                  <span className="text-xs text-muted-foreground">
+                                    {new Date(post.created_at).toLocaleDateString()}
+                                  </span>
                                 </div>
-                              ))}
+                                {post.title && <h3 className="font-medium mt-1 break-words [overflow-wrap:anywhere]">{post.title}</h3>}
+                              </div>
                             </div>
-                          )}
-                          <div className="flex items-center gap-4 text-sm text-muted-foreground">
-                            <button
-                              disabled={!canDiscuss}
-                              className="flex items-center gap-1 hover:text-primary hover:scale-110 transition-all disabled:opacity-50 disabled:hover:scale-100"
-                            >
-                              <Heart className="h-4 w-4" />
-                              {post.likes_count}
-                            </button>
-                            <button
-                              disabled={!canDiscuss}
-                              className="flex items-center gap-1 hover:text-primary hover:scale-110 transition-all disabled:opacity-50 disabled:hover:scale-100"
-                            >
-                              <MessageSquare className="h-4 w-4" />
-                              {post.comments_count}
-                            </button>
-                            {/* Author or contributor+ can edit their own post */}
-                            {post.user_id === user?.id && canContribute && (
-                              <button
-                                onClick={() => handleEditPost(post.id)}
-                                className="ml-auto text-xs hover:text-primary"
+                          </CardHeader>
+
+                          <CardContent>
+                            {post.content && (
+                              <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] mb-4">{post.content}</p>
+                            )}
+                            {post.media && post.media.length > 0 && (
+                              <div
+                                className={`grid gap-2 mb-4 ${
+                                  post.media.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+                                }`}
                               >
-                                Edit
+                                {post.media.map((m, i) => (
+                                  <div
+                                    key={`${post.id}-${i}`}
+                                    className="rounded-lg overflow-hidden border border-border bg-muted"
+                                  >
+                                    {m.type === 'image' ? (
+                                      <img
+                                        src={m.url}
+                                        alt={`Post attachment ${i + 1}`}
+                                        loading="lazy"
+                                        className="w-full h-auto object-cover"
+                                      />
+                                    ) : (
+                                      <video
+                                        src={m.url}
+                                        controls
+                                        playsInline
+                                        className="w-full h-auto"
+                                      />
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {/* Post action bar */}
+                            <div className="flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
+                              <span className="flex items-center gap-1">
+                                <Heart className="h-4 w-4" />
+                                {post.likes_count}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={!canDiscuss}
+                                onClick={() => toggleComments(post.id)}
+                                className="flex items-center gap-1 hover:text-primary transition-colors disabled:opacity-50"
+                              >
+                                <MessageSquare className="h-4 w-4" />
+                                {post.comments_count} Comments
                               </button>
+
+                              <div className="ml-auto flex flex-wrap items-center gap-3">
+                                {post.user_id === user?.id && canContribute && !isSuspended && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingPost(post);
+                                      setEditPostText(post.content);
+                                    }}
+                                    className="inline-flex items-center gap-1 text-xs hover:text-primary"
+                                  >
+                                    <Edit3 className="h-3.5 w-3.5" />
+                                    Edit
+                                  </button>
+                                )}
+
+                                {(post.user_id === user?.id || canModerate) && !isSuspended && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeletePostId(post.id)}
+                                    className="inline-flex items-center gap-1 text-xs hover:text-destructive"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    Delete
+                                  </button>
+                                )}
+
+                                {user && post.user_id !== user.id && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setReportTarget({
+                                          targetType: 'post',
+                                          targetId: post.id,
+                                          targetUserId: post.user_id,
+                                          communityId: id,
+                                          label: `${authorName}'s post`,
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 text-xs hover:text-destructive"
+                                    >
+                                      <Flag className="h-3.5 w-3.5" />
+                                      Report
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setBlockConfirmTarget({
+                                          userId: post.user_id,
+                                          name: authorName,
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 text-xs hover:text-destructive"
+                                    >
+                                      <Ban className="h-3.5 w-3.5" />
+                                      Block
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Comments thread */}
+                            {commentsExpanded && (
+                              <div className="mt-4 pt-4 border-t border-border/60 space-y-3">
+                                {loadingComments[post.id] ? (
+                                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    Loading comments...
+                                  </div>
+                                ) : visibleComments.length === 0 ? (
+                                  <p className="text-xs text-muted-foreground">
+                                    No comments yet. Start the discussion!
+                                  </p>
+                                ) : (
+                                  <div className="space-y-2.5">
+                                    {visibleComments.map((comment) => {
+                                      const cAuthor = comment.profiles?.display_name || 'Member';
+                                      return (
+                                        <div
+                                          key={comment.id}
+                                          className="rounded-md bg-muted/40 p-3 text-sm space-y-1.5"
+                                        >
+                                          <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                                              <Avatar className="h-5 w-5 shrink-0">
+                                                <AvatarImage
+                                                  src={comment.profiles?.avatar_url || ''}
+                                                />
+                                                <AvatarFallback className="text-[10px]">
+                                                  {cAuthor[0] || 'U'}
+                                                </AvatarFallback>
+                                              </Avatar>
+                                              <span className="font-medium text-xs break-words">{cAuthor}</span>
+                                              <span className="text-[11px] text-muted-foreground">
+                                                {new Date(comment.created_at).toLocaleDateString()}
+                                              </span>
+                                            </div>
+                                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                                              {(comment.user_id === user?.id || canModerate) &&
+                                                !isSuspended && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      setDeleteCommentTarget({
+                                                        postId: post.id,
+                                                        commentId: comment.id,
+                                                      })
+                                                    }
+                                                    className="hover:text-destructive"
+                                                  >
+                                                    Delete
+                                                  </button>
+                                                )}
+                                              {user && comment.user_id !== user.id && (
+                                                <>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      setReportTarget({
+                                                        targetType: 'comment',
+                                                        targetId: comment.id,
+                                                        targetUserId: comment.user_id,
+                                                        communityId: id,
+                                                        label: `${cAuthor}'s comment`,
+                                                      })
+                                                    }
+                                                    className="hover:text-destructive inline-flex items-center gap-0.5"
+                                                  >
+                                                    <Flag className="h-3 w-3" />
+                                                    Report
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      setBlockConfirmTarget({
+                                                        userId: comment.user_id,
+                                                        name: cAuthor,
+                                                      })
+                                                    }
+                                                    className="hover:text-destructive inline-flex items-center gap-0.5"
+                                                  >
+                                                    <Ban className="h-3 w-3" />
+                                                    Block
+                                                  </button>
+                                                </>
+                                              )}
+                                            </div>
+                                          </div>
+                                          <p className="text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                                            {comment.content}
+                                          </p>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+
+                                {canDiscuss && (
+                                  <div className="flex gap-2 pt-1">
+                                    <Input
+                                      value={commentDrafts[post.id] ?? ''}
+                                      onChange={(e) =>
+                                        setCommentDrafts((prev) => ({
+                                          ...prev,
+                                          [post.id]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder="Write a comment..."
+                                      maxLength={2000}
+                                      disabled={isSuspended || submittingCommentFor === post.id}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' && !e.shiftKey) {
+                                          e.preventDefault();
+                                          void handleCreateComment(post.id);
+                                        }
+                                      }}
+                                    />
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      onClick={() => void handleCreateComment(post.id)}
+                                      disabled={
+                                        isSuspended ||
+                                        !(commentDrafts[post.id] ?? '').trim() ||
+                                        submittingCommentFor === post.id
+                                      }
+                                    >
+                                      {submittingCommentFor === post.id ? (
+                                        <Loader2 className="h-4 w-4 animate-spin" />
+                                      ) : (
+                                        <Send className="h-4 w-4" />
+                                      )}
+                                    </Button>
+                                  </div>
+                                )}
+                              </div>
                             )}
-                            {/* Moderator+ can delete/block any post */}
-                            {canModerate && (
-                              <>
-                                <button
-                                  onClick={() => handleDeletePost(post.id)}
-                                  className="text-xs hover:text-destructive"
-                                >
-                                  Delete
-                                </button>
-                                <button
-                                  onClick={() => handleBlockUser(post.user_id)}
-                                  className="text-xs hover:text-destructive"
-                                >
-                                  Block
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        </CardContent>
-                      </Card>
-                    ))
+                          </CardContent>
+                        </Card>
+                      );
+                    })
                   )}
                 </div>
               </div>
 
               {/* Sidebar */}
               <div className="space-y-6">
-                {/* Role Categories */}
                 <Card className="backdrop-blur-sm bg-card/50">
                   <CardHeader>
                     <CardTitle className="flex items-center gap-2">
@@ -800,100 +1294,108 @@ const Community = () => {
                     </CardTitle>
                   </CardHeader>
                   <CardContent className="space-y-4">
-                    {/* Admins */}
-                    {members.filter(m => m.role === 'admin').length > 0 && (
-                      <div>
-                        <h4 className="text-sm font-semibold mb-2 flex items-center gap-1">
-                          <Crown className="w-4 h-4 text-yellow-600" />
-                          Admins ({members.filter(m => m.role === 'admin').length})
-                        </h4>
-                        <div className="space-y-2">
-                          {members.filter(m => m.role === 'admin').slice(0, 3).map((member) => (
-                            <div key={member.id} className="flex items-center gap-2">
-                              <Avatar className="h-6 w-6">
-                                <AvatarImage src={member.profiles.avatar_url || ''} />
-                                <AvatarFallback className="text-xs">
-                                  {member.profiles.display_name?.[0] || 'U'}
-                                </AvatarFallback>
-                              </Avatar>
-                              <p className="text-xs truncate">{member.profiles.display_name || 'Anonymous'}</p>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                    {(
+                      [
+                        {
+                          roleKey: 'admin',
+                          label: 'Admins',
+                          icon: <Crown className="w-4 h-4 text-yellow-600" />,
+                        },
+                        {
+                          roleKey: 'moderator',
+                          label: 'Moderators',
+                          icon: <Shield className="w-4 h-4 text-blue-600" />,
+                        },
+                        {
+                          roleKey: 'contributor',
+                          label: 'Contributors',
+                          icon: <Users className="w-4 h-4 text-green-600" />,
+                        },
+                        {
+                          roleKey: 'member',
+                          label: 'Members',
+                          icon: <Users className="w-4 h-4 text-muted-foreground" />,
+                        },
+                      ] as const
+                    ).map(({ roleKey, label, icon }) => {
+                      const list = visibleMembers.filter((m) =>
+                        roleKey === 'member'
+                          ? m.role === 'member' || m.role === 'follower'
+                          : m.role === roleKey,
+                      );
+                      if (list.length === 0 && roleKey !== 'member') return null;
 
-                    {/* Moderators */}
-                    {members.filter(m => m.role === 'moderator').length > 0 && (
-                      <div>
-                        <h4 className="text-sm font-semibold mb-2 flex items-center gap-1">
-                          <Shield className="w-4 h-4 text-blue-600" />
-                          Moderators ({members.filter(m => m.role === 'moderator').length})
-                        </h4>
-                        <div className="space-y-2">
-                          {members.filter(m => m.role === 'moderator').slice(0, 3).map((member) => (
-                            <div key={member.id} className="flex items-center gap-2">
-                              <Avatar className="h-6 w-6">
-                                <AvatarImage src={member.profiles.avatar_url || ''} />
-                                <AvatarFallback className="text-xs">
-                                  {member.profiles.display_name?.[0] || 'U'}
-                                </AvatarFallback>
-                              </Avatar>
-                              <p className="text-xs truncate">{member.profiles.display_name || 'Anonymous'}</p>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Contributors */}
-                    {members.filter(m => m.role === 'contributor').length > 0 && (
-                      <div>
-                        <h4 className="text-sm font-semibold mb-2 flex items-center gap-1">
-                          <Users className="w-4 h-4 text-green-600" />
-                          Contributors ({members.filter(m => m.role === 'contributor').length})
-                        </h4>
-                        <div className="space-y-2">
-                          {members.filter(m => m.role === 'contributor').slice(0, 3).map((member) => (
-                            <div key={member.id} className="flex items-center gap-2">
-                              <Avatar className="h-6 w-6">
-                                <AvatarImage src={member.profiles.avatar_url || ''} />
-                                <AvatarFallback className="text-xs">
-                                  {member.profiles.display_name?.[0] || 'U'}
-                                </AvatarFallback>
-                              </Avatar>
-                              <p className="text-xs truncate">{member.profiles.display_name || 'Anonymous'}</p>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Members/Followers */}
-                    <div>
-                      <h4 className="text-sm font-semibold mb-2 flex items-center gap-1">
-                        <Users className="w-4 h-4 text-gray-600" />
-                        Followers ({members.filter(m => m.role === 'member').length})
-                      </h4>
-                      <div className="space-y-2">
-                        {members.filter(m => m.role === 'member').slice(0, 3).map((member) => (
-                          <div key={member.id} className="flex items-center gap-2">
-                            <Avatar className="h-6 w-6">
-                              <AvatarImage src={member.profiles.avatar_url || ''} />
-                              <AvatarFallback className="text-xs">
-                                {member.profiles.display_name?.[0] || 'U'}
-                              </AvatarFallback>
-                            </Avatar>
-                            <p className="text-xs truncate">{member.profiles.display_name || 'Anonymous'}</p>
+                      return (
+                        <div key={roleKey}>
+                          <h4 className="text-sm font-semibold mb-2 flex items-center gap-1">
+                            {icon}
+                            {label} ({list.length})
+                          </h4>
+                          <div className="space-y-2">
+                            {list.slice(0, 6).map((member) => {
+                              const mName = member.profiles?.display_name || 'Member';
+                              const isSelf = member.user_id === user?.id;
+                              return (
+                                <div
+                                  key={member.id}
+                                  className="flex items-center justify-between gap-2"
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <Avatar className="h-6 w-6 shrink-0">
+                                      <AvatarImage src={member.profiles?.avatar_url || ''} />
+                                      <AvatarFallback className="text-xs">
+                                        {mName[0] || 'U'}
+                                      </AvatarFallback>
+                                    </Avatar>
+                                    <p className="text-xs truncate">{mName}</p>
+                                  </div>
+                                  {user && !isSelf && (
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      <button
+                                        type="button"
+                                        title={`Report ${mName}`}
+                                        aria-label={`Report ${mName}`}
+                                        onClick={() =>
+                                          setReportTarget({
+                                            targetType: 'user',
+                                            targetId: member.user_id,
+                                            targetUserId: member.user_id,
+                                            communityId: id,
+                                            label: mName,
+                                          })
+                                        }
+                                        className="p-1 rounded text-muted-foreground hover:text-destructive"
+                                      >
+                                        <Flag className="h-3 w-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        title={`Block ${mName}`}
+                                        aria-label={`Block ${mName}`}
+                                        onClick={() =>
+                                          setBlockConfirmTarget({
+                                            userId: member.user_id,
+                                            name: mName,
+                                          })
+                                        }
+                                        className="p-1 rounded text-muted-foreground hover:text-destructive"
+                                      >
+                                        <Ban className="h-3 w-3" />
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                            {list.length > 6 && (
+                              <p className="text-xs text-muted-foreground">
+                                +{list.length - 6} more
+                              </p>
+                            )}
                           </div>
-                        ))}
-                        {members.filter(m => m.role === 'member').length > 3 && (
-                          <p className="text-xs text-muted-foreground">
-                            +{members.filter(m => m.role === 'member').length - 3} more
-                          </p>
-                        )}
-                      </div>
-                    </div>
+                        </div>
+                      );
+                    })}
                   </CardContent>
                 </Card>
               </div>
@@ -901,9 +1403,9 @@ const Community = () => {
           )}
         </div>
       </main>
-      
-      {/* Settings Dialog */}
-      {community && userRole === 'admin' && (
+
+      {/* Community Settings Dialog */}
+      {community && canAdmin && (
         <CommunitySettingsDialog
           open={settingsOpen}
           onOpenChange={setSettingsOpen}
@@ -917,10 +1419,142 @@ const Community = () => {
             contributor_settings: community.contributor_settings,
             moderator_settings: community.moderator_settings,
           }}
-          onSuccess={() => fetchCommunityData()}
+          onSuccess={() => void fetchCommunityData()}
         />
       )}
-      
+
+      {/* Policy Acceptance Gate */}
+      <PolicyAcceptanceDialog
+        open={gateOpen}
+        onOpenChange={setGateOpen}
+        actionLabel={pendingActionLabel}
+        isSubmitting={isAccepting}
+        onAccept={acceptPolicies}
+      />
+
+      {/* Report Dialog */}
+      <ReportDialog
+        target={reportTarget}
+        onOpenChange={(open) => {
+          if (!open) setReportTarget(null);
+        }}
+        onReported={(t, alsoBlocked) => {
+          if (alsoBlocked && t.targetUserId) {
+            setPosts((prev) => prev.filter((p) => p.user_id !== t.targetUserId));
+            setMembers((prev) => prev.filter((m) => m.user_id !== t.targetUserId));
+          }
+        }}
+      />
+
+      {/* Edit Post Dialog */}
+      <Dialog
+        open={Boolean(editingPost)}
+        onOpenChange={(open) => {
+          if (!open) setEditingPost(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit Post</DialogTitle>
+            <DialogDescription>Update your post content.</DialogDescription>
+          </DialogHeader>
+          <Textarea
+            value={editPostText}
+            onChange={(e) => setEditPostText(e.target.value)}
+            rows={4}
+            maxLength={2000}
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditingPost(null)}>
+              Cancel
+            </Button>
+            <Button onClick={confirmSaveEditPost} disabled={!editPostText.trim()}>
+              Save Changes
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Post Confirmation */}
+      <AlertDialog
+        open={Boolean(deletePostId)}
+        onOpenChange={(open) => {
+          if (!open) setDeletePostId(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete post?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently removes the post and its comments.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={confirmDeletePost}
+              className="bg-destructive hover:bg-destructive/90"
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Delete Comment Confirmation */}
+      <AlertDialog
+        open={Boolean(deleteCommentTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteCommentTarget(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete comment?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently removes the comment from the thread.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={confirmDeleteComment}
+              className="bg-destructive hover:bg-destructive/90"
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Block User Confirmation */}
+      <AlertDialog
+        open={Boolean(blockConfirmTarget)}
+        onOpenChange={(open) => {
+          if (!open) setBlockConfirmTarget(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Block {blockConfirmTarget?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Blocking hides all posts, comments, profiles, and communities between you and{' '}
+              {blockConfirmTarget?.name} in both directions. You can unblock them later in
+              Settings.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={confirmBlockUser}
+              className="bg-destructive hover:bg-destructive/90"
+            >
+              Block User
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <Footer />
       <AIchatbot />
     </div>

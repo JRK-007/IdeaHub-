@@ -1,23 +1,29 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { useUser } from "@clerk/clerk-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { FeedCard, FeedCardSkeleton, type FeedItem } from "@/components/feed/FeedCard";
 import { FeedPreferencesDialog } from "@/components/feed/FeedPreferencesDialog";
+import { ReportDialog, type ReportTarget } from "@/components/safety/ReportDialog";
 import { useFeedPreferences } from "@/hooks/useFeedPreferences";
 import { useNotifications } from "@/hooks/useNotifications";
 import { useFeedRealtime } from "@/hooks/useFeedRealtime";
+import { useUserBlocks } from "@/hooks/useUserBlocks";
 import { FEED_MODULES, type FeedModuleKey } from "@/lib/feedModules";
 import { Bell, Inbox, Loader2 } from "lucide-react";
 
 const PAGE_SIZE = 12;
 
 export default function HomeFeed() {
+  const { user } = useUser();
   const { preferences, isLoading: prefsLoading } = useFeedPreferences();
   const { unreadCount, unreadByModule, isSignedIn } = useNotifications();
+  const { isBlocked, blockUser } = useUserBlocks();
   const [active, setActive] = useState<FeedModuleKey | "all">("all");
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
   useFeedRealtime();
 
   const enabled = preferences.enabled_modules;
@@ -44,7 +50,9 @@ export default function HomeFeed() {
       const from = pageParam as number;
       const { data, error } = await supabase
         .from("feed_items")
-        .select("id, module, kind, title, body, link, image_url, author_name, tags, created_at")
+        .select(
+          "id, module, kind, title, body, link, image_url, author_name, author_user_id, community_id, tags, created_at",
+        )
         .in("module", modulesToQuery)
         .eq("is_published", true)
         .order("created_at", { ascending: false })
@@ -54,7 +62,10 @@ export default function HomeFeed() {
     },
   });
 
-  const items = useMemo(() => data?.pages.flat() ?? [], [data]);
+  const items = useMemo(
+    () => (data?.pages.flat() ?? []).filter((item) => !isBlocked(item.author_user_id)),
+    [data, isBlocked],
+  );
 
   // Infinite scroll sentinel
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -159,7 +170,25 @@ export default function HomeFeed() {
         <>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {items.map((item) => (
-              <FeedCard key={item.id} item={item} />
+              <FeedCard
+                key={item.id}
+                item={item}
+                currentUserId={user?.id}
+                onReport={(targetItem) =>
+                  setReportTarget({
+                    targetType: "post",
+                    targetId: targetItem.id,
+                    targetUserId: targetItem.author_user_id ?? null,
+                    communityId: targetItem.community_id ?? null,
+                    label: targetItem.title,
+                  })
+                }
+                onBlockAuthor={(targetItem) => {
+                  if (targetItem.author_user_id) {
+                    void blockUser(targetItem.author_user_id, targetItem.author_name);
+                  }
+                }}
+              />
             ))}
           </div>
 
@@ -189,6 +218,13 @@ export default function HomeFeed() {
           </p>
         </div>
       )}
+
+      <ReportDialog
+        target={reportTarget}
+        onOpenChange={(open) => {
+          if (!open) setReportTarget(null);
+        }}
+      />
     </section>
   );
 }

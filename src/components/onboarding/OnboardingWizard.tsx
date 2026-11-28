@@ -69,7 +69,13 @@ export function OnboardingWizard() {
 
   // Prefill from existing profile
   useEffect(() => {
-    const p = profile.data as any;
+    const p = profile.data as {
+      user_type?: UserType | null;
+      country_id?: string | null;
+      state_id?: string | null;
+      district_id?: string | null;
+      city_id?: string | null;
+    } | null | undefined;
     if (!p) return;
     if (p.user_type) setUserType(p.user_type);
     setLocation({
@@ -88,7 +94,9 @@ export function OnboardingWizard() {
       if (pending && USER_TYPES.some((u) => u.key === pending)) {
         setUserType(pending);
       }
-    } catch {}
+    } catch {
+      /* ignore localStorage read errors */
+    }
   }, [userType]);
 
 
@@ -144,7 +152,10 @@ export function OnboardingWizard() {
       });
 
       if (isStudentType && institution) {
-        await (supabase.from("user_education") as any).insert({
+        const fromTable = supabase.from as unknown as (table: string) => {
+          insert: (row: Record<string, unknown>) => Promise<{ error: Error | null }>;
+        };
+        await fromTable("user_education").insert({
           user_id: user.id,
           institution_id: institution.id,
           degree: program || null,
@@ -155,7 +166,13 @@ export function OnboardingWizard() {
         });
       }
       if (isPro || isFaculty || isResearcher) {
-        await (supabase.from("professional_profile") as any).upsert({
+        const fromTable = supabase.from as unknown as (table: string) => {
+          upsert: (
+            row: Record<string, unknown>,
+            opts?: { onConflict?: string },
+          ) => Promise<{ error: Error | null }>;
+        };
+        await fromTable("professional_profile").upsert({
           user_id: user.id,
           current_company_id: isPro ? company?.id ?? null : null,
           designation: role || null,

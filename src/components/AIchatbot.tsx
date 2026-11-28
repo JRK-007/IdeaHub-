@@ -3,35 +3,22 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { MessageCircle, Send, X, Bot, User, Sparkles, RotateCcw, AlertCircle, Mic, MicOff, Volume2, VolumeX, ImagePlus } from 'lucide-react';
+import { MessageCircle, Send, X, Bot, User, Sparkles, RotateCcw, Mic, MicOff, Volume2, VolumeX, ImagePlus } from 'lucide-react';
 import { useToast } from '@/components/ui/use-toast';
-import { useUser } from '@clerk/clerk-react';
-import { useForm } from 'react-hook-form';
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
+import { useUser, useAuth } from '@clerk/clerk-react';
+import { Link } from 'react-router-dom';
 import { Separator } from '@/components/ui/separator';
-import DOMPurify from 'dompurify';
+import { sanitizeAiHtml } from '@/lib/sanitizeHtml';
 import { usePortalAccess } from '@/hooks/usePortalAccess';
 import { portalPersona } from '@/lib/portals';
 import { useVoiceChat } from '@/hooks/useVoiceChat';
+import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string;
-const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string;
+const SUPABASE_URL =
+  (import.meta.env.VITE_SUPABASE_URL as string | undefined) ||
+  'https://zqfbkmabjhckeyjrnprh.supabase.co';
+const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
 const CHAT_ENDPOINT = `${SUPABASE_URL}/functions/v1/ai-chatbot-with-search`;
-
-// Sanitize message text to prevent XSS attacks
-const sanitizeMessage = (text: string): string => {
-  // Apply markdown-like transformations first
-  let processed = text
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" class="text-primary underline hover:text-primary/80">$1</a>')
-    .replace(/\n/g, '<br/>');
-  
-  // Sanitize with DOMPurify to prevent XSS
-  return DOMPurify.sanitize(processed, {
-    ALLOWED_TAGS: ['a', 'br', 'b', 'i', 'em', 'strong', 'p', 'span'],
-    ALLOWED_ATTR: ['href', 'target', 'rel', 'class'],
-    ALLOWED_URI_REGEXP: /^(?:https?|mailto):/i, // Block javascript: URLs
-  });
-};
 
 interface Message {
   id: string;
@@ -40,13 +27,6 @@ interface Message {
   timestamp: Date;
   isBuiltIn?: boolean;
   imageUrl?: string;
-}
-
-interface RegistrationData {
-  name: string;
-  email: string;
-  age: string;
-  education: string;
 }
 
 const builtInQuestions = [
@@ -60,8 +40,8 @@ const builtInQuestions = [
 
 const AIChatbot = () => {
   const { user, isSignedIn, isLoaded } = useUser();
+  const { getToken } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
-  const [showRegistration, setShowRegistration] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -72,6 +52,7 @@ const AIChatbot = () => {
   const { toast } = useToast();
   const { portalKey, config: portalConfig } = usePortalAccess();
   const voice = useVoiceChat((text) => setInput(text));
+  const isOnline = useOnlineStatus();
 
   const handleImagePick = async (file?: File | null) => {
     if (!file) return;
@@ -91,15 +72,6 @@ const AIChatbot = () => {
     }).catch(() => null);
     if (dataUrl) setAttachedImage(dataUrl);
   };
-
-  const form = useForm<RegistrationData>({
-    defaultValues: {
-      name: '',
-      email: '',
-      age: '',
-      education: ''
-    }
-  });
 
   // Initialize messages based on user authentication status
   useEffect(() => {
@@ -124,12 +96,11 @@ const AIChatbot = () => {
     } else {
       const guestMessage: Message = {
         id: '1',
-        text: "Hello! I'm your IdeaHub+ AI Assistant. To provide you with personalized academic guidance and access all features, I'd like to know a bit about you. Please fill out the quick registration form below.",
+        text: "Hello! I'm your IdeaHub+ AI Assistant. Please sign in to your account to chat with the AI assistant.",
         sender: 'ai',
         timestamp: new Date()
       };
       setMessages([guestMessage]);
-      setShowRegistration(true);
     }
   }, [isSignedIn, user, isLoaded]);
 
@@ -150,34 +121,43 @@ const AIChatbot = () => {
     history: { role: 'user' | 'assistant'; content: string }[],
     imageDataUrl?: string | null,
   ): Promise<ChatResult> => {
-    // The chatbot edge function is public (verify_jwt=false). Always send the
-    // Supabase publishable key so the gateway accepts the request whether the
-    // user is signed in or not. Clerk JWTs are not valid Supabase JWTs and
-    // would cause 401 at the edge — do NOT send them here.
-    const authToken = SUPABASE_PUBLISHABLE_KEY;
+    const token = await getToken();
+    if (!isSignedIn || !token) {
+      return {
+        ok: false,
+        error: 'Authentication required. Please sign in to use the AI assistant.',
+        retryable: false,
+      };
+    }
 
-    const context = isSignedIn && user
-      ? `Signed-in user. Name: ${user.firstName || user.fullName || 'User'}. Email: ${user.primaryEmailAddress?.emailAddress ?? ''}`
-      : 'Guest user (not signed in).';
+    const context = user
+      ? `Signed-in user: ${user.firstName || user.fullName || 'User'}`.slice(0, 200)
+      : '';
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 45000);
 
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    };
+    if (SUPABASE_PUBLISHABLE_KEY) {
+      headers.apikey = SUPABASE_PUBLISHABLE_KEY;
+    }
+
     try {
       const response = await fetch(CHAT_ENDPOINT, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-          apikey: SUPABASE_PUBLISHABLE_KEY,
-          'x-user-id': user?.id ?? 'anonymous',
-        },
+        headers,
         body: JSON.stringify({
-          message: textToSend,
-          history,
+          message: textToSend.slice(0, 2000),
+          history: history.slice(-10).map((m) => ({
+            role: m.role,
+            content: m.content.slice(0, 2000),
+          })),
           context,
           imageDataUrl: imageDataUrl ?? null,
-          persona: portalPersona(portalKey),
+          persona: portalPersona(portalKey).slice(0, 500),
         }),
         signal: controller.signal,
       });
@@ -207,15 +187,15 @@ const AIChatbot = () => {
         const message =
           payload.error ||
           (response.status === 401 || response.status === 403
-            ? 'Authentication failed. Please sign in again.'
+            ? 'Authentication required. Please sign in again.'
             : response.status === 429
-              ? 'Rate limit exceeded. Please wait a moment.'
+              ? 'Daily chat limit reached. Please try again tomorrow.'
               : response.status === 402
                 ? 'AI service quota exceeded.'
                 : response.status >= 500
                   ? 'AI server is unavailable right now.'
                   : 'The AI assistant could not process your request.');
-        const retryable = response.status === 0 || response.status >= 500 || response.status === 429;
+        const retryable = response.status === 0 || response.status >= 500;
         return { ok: false, error: message, retryable };
       }
 
@@ -247,6 +227,14 @@ const AIChatbot = () => {
     const textToSend = messageText || input.trim();
     const image = attachedImage;
     if ((!textToSend && !image) || isLoading) return;
+    if (!isOnline) {
+      toast({
+        title: 'You are offline',
+        description: 'Reconnect to the internet to chat with the AI assistant.',
+        variant: 'destructive',
+      });
+      return;
+    }
     if (voice.listening) voice.stopListening();
 
     const userMessage: Message = {
@@ -263,13 +251,13 @@ const AIChatbot = () => {
     setIsLoading(true);
     setLastFailed(null);
 
-    // Build history from prior AI/user messages only (skip system/welcome).
+    // Build bounded history from prior AI/user messages only (skip system/welcome).
     const history = messages
       .filter((m) => m.sender === 'user' || m.sender === 'ai')
       .slice(-10)
       .map((m) => ({
         role: (m.sender === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
-        content: m.text,
+        content: m.text.slice(0, 2000),
       }));
 
     const firstAttempt = await callChatbot(textToSend, history, image);
@@ -328,22 +316,6 @@ const AIChatbot = () => {
     sendMessage(question);
   };
 
-  const handleRegistrationSubmit = (data: RegistrationData) => {
-    const registrationMessage: Message = {
-      id: Date.now().toString(),
-      text: `Thank you ${data.name}! I've noted your details. You can now ask me anything about your studies, career, or academic life. Here are some popular questions to get started:`,
-      sender: 'ai',
-      timestamp: new Date()
-    };
-
-    setMessages(prev => [...prev, registrationMessage]);
-    setShowRegistration(false);
-    toast({
-      title: "Registration Complete",
-      description: "Welcome to IdeaHub+! You can now chat with our AI assistant.",
-    });
-  };
-
   const handleKeyPress = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -357,7 +329,8 @@ const AIChatbot = () => {
       {!isOpen && (
         <Button
           onClick={() => setIsOpen(true)}
-          className="fixed bottom-6 right-6 z-50 h-14 w-14 rounded-full bg-primary hover:bg-primary/90 shadow-xl animate-pulse"
+          aria-label="Open AI assistant"
+          className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50 h-14 w-14 rounded-full bg-primary hover:bg-primary/90 shadow-xl"
           size="icon"
         >
           <MessageCircle className="h-6 w-6" />
@@ -366,21 +339,21 @@ const AIChatbot = () => {
 
       {/* Chat Window */}
       {isOpen && (
-        <Card className="fixed bottom-6 right-6 z-50 w-96 h-[580px] shadow-2xl border-2">
-          <CardHeader className="flex flex-row items-center justify-between pb-3 bg-gradient-to-r from-primary/5 to-primary/10">
-            <CardTitle className="flex flex-col gap-0.5">
-              <span className="flex items-center gap-2">
-                <Sparkles className="h-5 w-5 text-primary" />
-                IdeaHub+ AI Assistant
+        <Card className="fixed bottom-3 left-3 right-3 sm:left-auto sm:bottom-6 sm:right-6 z-50 w-auto sm:w-96 max-w-[calc(100vw-1.5rem)] h-[min(580px,calc(100dvh-5rem))] flex flex-col shadow-2xl border-2">
+          <CardHeader className="flex flex-row items-center justify-between gap-2 pb-3 bg-gradient-to-r from-primary/5 to-primary/10 shrink-0">
+            <CardTitle className="flex flex-col gap-0.5 min-w-0">
+              <span className="flex items-center gap-2 text-base sm:text-lg truncate">
+                <Sparkles className="h-5 w-5 text-primary shrink-0" />
+                <span className="truncate">IdeaHub+ AI Assistant</span>
               </span>
-              <span className="text-xs font-normal text-muted-foreground">{portalConfig.name} mode</span>
+              <span className="text-xs font-normal text-muted-foreground truncate">{portalConfig.name} mode</span>
             </CardTitle>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 shrink-0">
               {voice.ttsSupported && (
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-8 w-8"
+                  className="h-9 w-9"
                   aria-label={voice.voiceReplies ? 'Turn off spoken replies' : 'Turn on spoken replies'}
                   onClick={() => {
                     if (voice.voiceReplies) voice.stopSpeaking();
@@ -394,7 +367,7 @@ const AIChatbot = () => {
                 variant="ghost"
                 size="icon"
                 onClick={() => setIsOpen(false)}
-                className="h-8 w-8"
+                className="h-9 w-9"
                 aria-label="Close assistant"
               >
                 <X className="h-4 w-4" />
@@ -402,8 +375,8 @@ const AIChatbot = () => {
             </div>
           </CardHeader>
           
-          <CardContent className="p-0 flex flex-col h-[500px]">
-            <ScrollArea className="flex-1 p-4">
+          <CardContent className="p-0 flex flex-col flex-1 min-h-0">
+            <ScrollArea className="flex-1 p-3 sm:p-4">
               <div className="space-y-4">
                 {/* Messages */}
                 {messages.map((message) => (
@@ -417,7 +390,7 @@ const AIChatbot = () => {
                       <Bot className="h-6 w-6 text-primary mt-1 flex-shrink-0" />
                     )}
                     <div
-                      className={`max-w-[80%] p-3 rounded-lg ${
+                      className={`max-w-[82%] min-w-0 p-3 rounded-lg break-words [overflow-wrap:anywhere] ${
                         message.sender === 'user'
                           ? 'bg-primary text-primary-foreground ml-auto'
                           : message.sender === 'system'
@@ -433,9 +406,9 @@ const AIChatbot = () => {
                         />
                       )}
                       <div 
-                        className="text-sm whitespace-pre-wrap prose prose-sm max-w-none dark:prose-invert"
+                        className="text-sm whitespace-pre-wrap prose prose-sm max-w-none dark:prose-invert break-words [overflow-wrap:anywhere]"
                         dangerouslySetInnerHTML={{
-                          __html: sanitizeMessage(message.text)
+                          __html: sanitizeAiHtml(message.text)
                         }}
                       />
                       <span className="text-xs opacity-70 mt-1 block">
@@ -452,7 +425,7 @@ const AIChatbot = () => {
                 ))}
 
                 {/* Built-in Questions for signed-in users */}
-                {isSignedIn && !showRegistration && (
+                {isSignedIn && (
                   <div className="space-y-2">
                     <div className="text-xs text-muted-foreground text-center">
                       Quick Questions:
@@ -463,9 +436,9 @@ const AIChatbot = () => {
                           key={index}
                           variant="outline"
                           size="sm"
-                          className="text-xs p-2 h-auto text-left justify-start"
+                          className="text-xs p-2.5 h-auto whitespace-normal text-left justify-start"
                           onClick={() => handleBuiltInQuestion(question)}
-                          disabled={isLoading}
+                          disabled={isLoading || !isOnline}
                         >
                           {question}
                         </Button>
@@ -474,73 +447,15 @@ const AIChatbot = () => {
                   </div>
                 )}
 
-                {/* Registration Form for non-signed-in users */}
-                {!isSignedIn && showRegistration && (
-                  <div className="space-y-4 p-3 bg-muted/30 rounded-lg">
-                    <div className="text-sm font-medium">Quick Registration</div>
-                    <Form {...form}>
-                      <form onSubmit={form.handleSubmit(handleRegistrationSubmit)} className="space-y-3">
-                        <FormField
-                          control={form.control}
-                          name="name"
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel className="text-xs">Full Name</FormLabel>
-                              <FormControl>
-                                <Input placeholder="Enter your name" {...field} className="h-8" />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        
-                        <FormField
-                          control={form.control}
-                          name="email"
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel className="text-xs">Email ID</FormLabel>
-                              <FormControl>
-                                <Input type="email" placeholder="Enter your email" {...field} className="h-8" />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        
-                        <FormField
-                          control={form.control}
-                          name="age"
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel className="text-xs">Age</FormLabel>
-                              <FormControl>
-                                <Input placeholder="Enter your age" {...field} className="h-8" />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        
-                        <FormField
-                          control={form.control}
-                          name="education"
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel className="text-xs">Current Education Background</FormLabel>
-                              <FormControl>
-                                <Input placeholder="e.g., High School, Bachelor's in CS" {...field} className="h-8" />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        
-                        <Button type="submit" className="w-full h-8 text-xs">
-                          Complete Registration
-                        </Button>
-                      </form>
-                    </Form>
+                {/* Sign-in prompt for signed-out users */}
+                {!isSignedIn && (
+                  <div className="space-y-3 p-4 bg-muted/40 rounded-lg border border-border/60 text-center">
+                    <p className="text-sm text-muted-foreground">
+                      Sign in to chat with the IdeaHub+ AI assistant (20 requests/day).
+                    </p>
+                    <Link to="/sign-in">
+                      <Button className="w-full h-9 text-xs">Sign in to continue</Button>
+                    </Link>
                   </div>
                 )}
 
@@ -577,8 +492,8 @@ const AIChatbot = () => {
               <div ref={messagesEndRef} />
             </ScrollArea>
             
-            {/* Input Section - Only show for signed-in users or after registration */}
-            {(isSignedIn || !showRegistration) && (
+            {/* Input Section - Only show for signed-in users */}
+            {isSignedIn && (
               <>
                 <Separator />
                 <div className="p-4 space-y-2">
@@ -629,8 +544,9 @@ const AIChatbot = () => {
                     )}
                     <Input
                       value={input}
-                      onChange={(e) => setInput(e.target.value)}
+                      onChange={(e) => setInput(e.target.value.slice(0, 2000))}
                       onKeyPress={handleKeyPress}
+                      maxLength={2000}
                       placeholder={voice.listening ? 'Listening…' : 'Ask, speak, or attach a photo…'}
                       disabled={isLoading}
                       className="flex-1"

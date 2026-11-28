@@ -14,6 +14,45 @@ export type Database = {
   }
   public: {
     Tables: {
+      badge_definitions: {
+        Row: {
+          action_metric: string
+          active: boolean
+          bonus_coins: number
+          category: string
+          created_at: string
+          description: string
+          key: string
+          sort_order: number
+          threshold: number
+          title: string
+        }
+        Insert: {
+          action_metric: string
+          active?: boolean
+          bonus_coins?: number
+          category: string
+          created_at?: string
+          description: string
+          key: string
+          sort_order?: number
+          threshold: number
+          title: string
+        }
+        Update: {
+          action_metric?: string
+          active?: boolean
+          bonus_coins?: number
+          category?: string
+          created_at?: string
+          description?: string
+          key?: string
+          sort_order?: number
+          threshold?: number
+          title?: string
+        }
+        Relationships: []
+      }
       boards: {
         Row: {
           created_at: string
@@ -48,6 +87,128 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      career_roadmap_progress: {
+        Row: {
+          completed_at: string
+          roadmap_id: string
+          step_id: string
+          user_id: string
+        }
+        Insert: {
+          completed_at?: string
+          roadmap_id: string
+          step_id: string
+          user_id: string
+        }
+        Update: {
+          completed_at?: string
+          roadmap_id?: string
+          step_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "career_roadmap_progress_roadmap_id_fkey"
+            columns: ["roadmap_id"]
+            isOneToOne: false
+            referencedRelation: "career_roadmaps"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "career_roadmap_progress_step_id_fkey"
+            columns: ["step_id"]
+            isOneToOne: false
+            referencedRelation: "career_roadmap_steps"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      career_roadmap_steps: {
+        Row: {
+          created_at: string
+          description: string
+          estimated_hours: number | null
+          id: string
+          position: number
+          resource_label: string | null
+          resource_url: string | null
+          roadmap_id: string
+          title: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          description: string
+          estimated_hours?: number | null
+          id?: string
+          position: number
+          resource_label?: string | null
+          resource_url?: string | null
+          roadmap_id: string
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          description?: string
+          estimated_hours?: number | null
+          id?: string
+          position?: number
+          resource_label?: string | null
+          resource_url?: string | null
+          roadmap_id?: string
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "career_roadmap_steps_roadmap_id_fkey"
+            columns: ["roadmap_id"]
+            isOneToOne: false
+            referencedRelation: "career_roadmaps"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      career_roadmaps: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          estimated_weeks: number | null
+          id: string
+          is_published: boolean
+          level: string
+          summary: string
+          title: string
+          track: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          estimated_weeks?: number | null
+          id?: string
+          is_published?: boolean
+          level: string
+          summary: string
+          title: string
+          track: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          estimated_weeks?: number | null
+          id?: string
+          is_published?: boolean
+          level?: string
+          summary?: string
+          title?: string
+          track?: string
+          updated_at?: string
+        }
+        Relationships: []
       }
       cities: {
         Row: {
@@ -138,6 +299,7 @@ export type Database = {
           guidelines: string | null
           id: string
           interest_category_id: string | null
+          is_hidden: boolean
           join_cost_coins: number
           member_count: number
           moderator_settings: Json
@@ -155,6 +317,7 @@ export type Database = {
           guidelines?: string | null
           id?: string
           interest_category_id?: string | null
+          is_hidden?: boolean
           join_cost_coins?: number
           member_count?: number
           moderator_settings?: Json
@@ -172,6 +335,7 @@ export type Database = {
           guidelines?: string | null
           id?: string
           interest_category_id?: string | null
+          is_hidden?: boolean
           join_cost_coins?: number
           member_count?: number
           moderator_settings?: Json
@@ -236,6 +400,7 @@ export type Database = {
           content: string
           created_at: string
           id: string
+          is_hidden: boolean
           likes_count: number
           media: Json
           post_type: string
@@ -249,6 +414,7 @@ export type Database = {
           content: string
           created_at?: string
           id?: string
+          is_hidden?: boolean
           likes_count?: number
           media?: Json
           post_type?: string
@@ -262,6 +428,7 @@ export type Database = {
           content?: string
           created_at?: string
           id?: string
+          is_hidden?: boolean
           likes_count?: number
           media?: Json
           post_type?: string
@@ -394,6 +561,68 @@ export type Database = {
         }
         Relationships: []
       }
+      content_reports: {
+        Row: {
+          community_id: string | null
+          created_at: string
+          details: string | null
+          id: string
+          reason: string
+          reporter_user_id: string
+          resolution_action: string | null
+          resolution_note: string | null
+          resolved_at: string | null
+          resolved_by: string | null
+          status: string
+          target_id: string
+          target_type: string
+          target_user_id: string | null
+          updated_at: string
+        }
+        Insert: {
+          community_id?: string | null
+          created_at?: string
+          details?: string | null
+          id?: string
+          reason: string
+          reporter_user_id: string
+          resolution_action?: string | null
+          resolution_note?: string | null
+          resolved_at?: string | null
+          resolved_by?: string | null
+          status?: string
+          target_id: string
+          target_type: string
+          target_user_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          community_id?: string | null
+          created_at?: string
+          details?: string | null
+          id?: string
+          reason?: string
+          reporter_user_id?: string
+          resolution_action?: string | null
+          resolution_note?: string | null
+          resolved_at?: string | null
+          resolved_by?: string | null
+          status?: string
+          target_id?: string
+          target_type?: string
+          target_user_id?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "content_reports_community_id_fkey"
+            columns: ["community_id"]
+            isOneToOne: false
+            referencedRelation: "communities"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       countries: {
         Row: {
           created_at: string
@@ -480,6 +709,7 @@ export type Database = {
           created_at: string
           id: string
           image_url: string | null
+          is_hidden: boolean
           is_published: boolean
           kind: string
           link: string | null
@@ -497,6 +727,7 @@ export type Database = {
           created_at?: string
           id?: string
           image_url?: string | null
+          is_hidden?: boolean
           is_published?: boolean
           kind?: string
           link?: string | null
@@ -514,6 +745,7 @@ export type Database = {
           created_at?: string
           id?: string
           image_url?: string | null
+          is_hidden?: boolean
           is_published?: boolean
           kind?: string
           link?: string | null
@@ -867,6 +1099,86 @@ export type Database = {
         }
         Relationships: []
       }
+      interview_question_lists: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          description: string
+          difficulty: string
+          id: string
+          is_published: boolean
+          role_track: string
+          title: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          description: string
+          difficulty: string
+          id?: string
+          is_published?: boolean
+          role_track: string
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          description?: string
+          difficulty?: string
+          id?: string
+          is_published?: boolean
+          role_track?: string
+          title?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      interview_questions: {
+        Row: {
+          created_at: string
+          id: string
+          key_points: string | null
+          list_id: string
+          position: number
+          prompt: string
+          question_type: string
+          sample_answer: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          key_points?: string | null
+          list_id: string
+          position: number
+          prompt: string
+          question_type: string
+          sample_answer: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          key_points?: string | null
+          list_id?: string
+          position?: number
+          prompt?: string
+          question_type?: string
+          sample_answer?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "interview_questions_list_id_fkey"
+            columns: ["list_id"]
+            isOneToOne: false
+            referencedRelation: "interview_question_lists"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       notifications: {
         Row: {
           body: string | null
@@ -968,6 +1280,61 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "institutions"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      post_comments: {
+        Row: {
+          community_id: string
+          content: string
+          created_at: string
+          id: string
+          is_hidden: boolean
+          post_id: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          community_id: string
+          content: string
+          created_at?: string
+          id?: string
+          is_hidden?: boolean
+          post_id: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          community_id?: string
+          content?: string
+          created_at?: string
+          id?: string
+          is_hidden?: boolean
+          post_id?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "post_comments_community_id_fkey"
+            columns: ["community_id"]
+            isOneToOne: false
+            referencedRelation: "communities"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "post_comments_post_id_fkey"
+            columns: ["post_id"]
+            isOneToOne: false
+            referencedRelation: "community_posts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "post_comments_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["user_id"]
           },
         ]
       }
@@ -1300,6 +1667,172 @@ export type Database = {
         }
         Relationships: []
       }
+      quiz_attempts: {
+        Row: {
+          answers: Json
+          coins_awarded: number
+          correct_count: number
+          created_at: string
+          duration_seconds: number | null
+          id: string
+          quiz_id: string
+          score_percent: number
+          total_questions: number
+          user_id: string
+        }
+        Insert: {
+          answers?: Json
+          coins_awarded?: number
+          correct_count: number
+          created_at?: string
+          duration_seconds?: number | null
+          id?: string
+          quiz_id: string
+          score_percent: number
+          total_questions: number
+          user_id: string
+        }
+        Update: {
+          answers?: Json
+          coins_awarded?: number
+          correct_count?: number
+          created_at?: string
+          duration_seconds?: number | null
+          id?: string
+          quiz_id?: string
+          score_percent?: number
+          total_questions?: number
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "quiz_attempts_quiz_id_fkey"
+            columns: ["quiz_id"]
+            isOneToOne: false
+            referencedRelation: "quizzes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      quiz_coin_awards: {
+        Row: {
+          attempt_id: string | null
+          awarded_at: string
+          coins_awarded: number
+          quiz_id: string
+          user_id: string
+        }
+        Insert: {
+          attempt_id?: string | null
+          awarded_at?: string
+          coins_awarded: number
+          quiz_id: string
+          user_id: string
+        }
+        Update: {
+          attempt_id?: string | null
+          awarded_at?: string
+          coins_awarded?: number
+          quiz_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "quiz_coin_awards_attempt_id_fkey"
+            columns: ["attempt_id"]
+            isOneToOne: false
+            referencedRelation: "quiz_attempts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "quiz_coin_awards_quiz_id_fkey"
+            columns: ["quiz_id"]
+            isOneToOne: false
+            referencedRelation: "quizzes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      quiz_questions: {
+        Row: {
+          created_at: string
+          id: string
+          options: Json
+          position: number
+          prompt: string
+          quiz_id: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          options: Json
+          position: number
+          prompt: string
+          quiz_id: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          options?: Json
+          position?: number
+          prompt?: string
+          quiz_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "quiz_questions_quiz_id_fkey"
+            columns: ["quiz_id"]
+            isOneToOne: false
+            referencedRelation: "quizzes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      quizzes: {
+        Row: {
+          category: string
+          created_at: string
+          created_by: string | null
+          description: string | null
+          difficulty: string
+          id: string
+          is_published: boolean
+          reward_coins: number
+          time_limit_seconds: number | null
+          title: string
+          updated_at: string
+        }
+        Insert: {
+          category: string
+          created_at?: string
+          created_by?: string | null
+          description?: string | null
+          difficulty: string
+          id?: string
+          is_published?: boolean
+          reward_coins?: number
+          time_limit_seconds?: number | null
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          category?: string
+          created_at?: string
+          created_by?: string | null
+          description?: string | null
+          difficulty?: string
+          id?: string
+          is_published?: boolean
+          reward_coins?: number
+          time_limit_seconds?: number | null
+          title?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       reward_claims: {
         Row: {
           claimed_at: string
@@ -1398,6 +1931,71 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "countries"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      study_materials: {
+        Row: {
+          category: string
+          confirmed_rights: boolean
+          confirmed_rights_at: string
+          created_at: string
+          description: string | null
+          download_count: number
+          file_name: string
+          file_size_bytes: number
+          id: string
+          is_hidden: boolean
+          material_type: string
+          mime_type: string
+          storage_path: string
+          title: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          category: string
+          confirmed_rights: boolean
+          confirmed_rights_at?: string
+          created_at?: string
+          description?: string | null
+          download_count?: number
+          file_name: string
+          file_size_bytes: number
+          id?: string
+          is_hidden?: boolean
+          material_type: string
+          mime_type?: string
+          storage_path: string
+          title: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          category?: string
+          confirmed_rights?: boolean
+          confirmed_rights_at?: string
+          created_at?: string
+          description?: string | null
+          download_count?: number
+          file_name?: string
+          file_size_bytes?: number
+          id?: string
+          is_hidden?: boolean
+          material_type?: string
+          mime_type?: string
+          storage_path?: string
+          title?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "study_materials_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["user_id"]
           },
         ]
       }
@@ -1749,6 +2347,117 @@ export type Database = {
         }
         Relationships: []
       }
+      user_blocks: {
+        Row: {
+          blocked_user_id: string
+          blocker_user_id: string
+          created_at: string
+        }
+        Insert: {
+          blocked_user_id: string
+          blocker_user_id: string
+          created_at?: string
+        }
+        Update: {
+          blocked_user_id?: string
+          blocker_user_id?: string
+          created_at?: string
+        }
+        Relationships: []
+      }
+      user_badges: {
+        Row: {
+          awarded_at: string
+          badge_key: string
+          bonus_coins_awarded: number
+          progress_value: number
+          transaction_id: string | null
+          user_id: string
+        }
+        Insert: {
+          awarded_at?: string
+          badge_key: string
+          bonus_coins_awarded?: number
+          progress_value?: number
+          transaction_id?: string | null
+          user_id: string
+        }
+        Update: {
+          awarded_at?: string
+          badge_key?: string
+          bonus_coins_awarded?: number
+          progress_value?: number
+          transaction_id?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "user_badges_badge_key_fkey"
+            columns: ["badge_key"]
+            isOneToOne: false
+            referencedRelation: "badge_definitions"
+            referencedColumns: ["key"]
+          },
+          {
+            foreignKeyName: "user_badges_transaction_id_fkey"
+            columns: ["transaction_id"]
+            isOneToOne: false
+            referencedRelation: "coin_transactions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      user_policy_acceptances: {
+        Row: {
+          accepted_at: string
+          policy_key: string
+          user_id: string
+          version: string
+        }
+        Insert: {
+          accepted_at?: string
+          policy_key: string
+          user_id: string
+          version: string
+        }
+        Update: {
+          accepted_at?: string
+          policy_key?: string
+          user_id?: string
+          version?: string
+        }
+        Relationships: []
+      }
+      user_suspensions: {
+        Row: {
+          active: boolean
+          created_at: string
+          reason: string
+          suspended_by: string
+          suspended_until: string | null
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          active?: boolean
+          created_at?: string
+          reason: string
+          suspended_by: string
+          suspended_until?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          active?: boolean
+          created_at?: string
+          reason?: string
+          suspended_by?: string
+          suspended_until?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
@@ -1773,9 +2482,47 @@ export type Database = {
       }
       clerk_user_id: { Args: never; Returns: string }
       community_role_rank: { Args: { _role: string }; Returns: number }
+      current_guidelines_version: { Args: never; Returns: string }
+      current_terms_version: { Args: never; Returns: string }
       deduct_coins_and_join_community: {
         Args: { p_coin_cost: number; p_community_id: string; p_user_id: string }
         Returns: Json
+      }
+      evaluate_user_badges: {
+        Args: { p_user_id: string }
+        Returns: Json
+      }
+      get_achievements_leaderboard: {
+        Args: { p_limit?: number; p_period?: string }
+        Returns: {
+          awards_count: number
+          badges_count: number
+          coins_earned: number
+          display_name: string
+          is_current_user: boolean
+          period_start: string
+          rank: number
+        }[]
+      }
+      get_quiz_leaderboard: {
+        Args: { p_limit?: number; p_quiz_id?: string | null }
+        Returns: {
+          avatar_url: string | null
+          avg_score_percent: number
+          best_duration_seconds: number | null
+          best_score_percent: number
+          coins_earned: number
+          display_name: string
+          last_attempt_at: string
+          quizzes_completed: number
+          rank: number
+          total_points: number
+          user_id: string
+        }[]
+      }
+      has_accepted_current_policies: {
+        Args: { p_user_id: string }
+        Returns: boolean
       }
       has_community_role: {
         Args: { _community_id: string; _min_role: string; _user_id: string }
@@ -1788,8 +2535,16 @@ export type Database = {
         }
         Returns: boolean
       }
+      is_blocked_between: {
+        Args: { p_user_a: string; p_user_b: string }
+        Returns: boolean
+      }
       is_community_member: {
         Args: { _community_id: string; _user_id: string }
+        Returns: boolean
+      }
+      is_user_suspended: {
+        Args: { p_user_id: string }
         Returns: boolean
       }
       mark_notifications_read: { Args: { p_ids?: string[] }; Returns: number }

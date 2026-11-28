@@ -6,6 +6,8 @@ import { useRef, useState } from "react";
 import { useToast } from "@/components/ui/use-toast";
 import type { SaveStatus } from "@/components/SectionSaveButton";
 import { StatusChip } from "@/components/profile/CoverImageSection";
+import { usePolicyAcceptance } from "@/hooks/usePolicyAcceptance";
+import { PolicyAcceptanceDialog } from "@/components/safety/PolicyAcceptanceDialog";
 
 const ProfileImageSection = () => {
   const { user } = useUser();
@@ -13,6 +15,14 @@ const ProfileImageSection = () => {
   const inputRef = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<SaveStatus>("idle");
   const savedTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const {
+    gateOpen,
+    setGateOpen,
+    pendingActionLabel,
+    acceptPolicies,
+    isAccepting,
+    requirePolicyAcceptance,
+  } = usePolicyAcceptance();
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -35,9 +45,16 @@ const ProfileImageSection = () => {
     } catch (err) {
       console.error("Profile image upload failed", err);
       setStatus("error");
+      const msg =
+        err && typeof err === "object"
+          ? ((err as { message?: string; hint?: string; details?: string }).message ??
+            (err as { hint?: string }).hint ??
+            (err as { details?: string }).details ??
+            String(err))
+          : String(err);
       toast({
         title: "Save failed",
-        description: (err as any)?.message || (err as any)?.hint || (err as any)?.details || String(err),
+        description: msg,
         variant: "destructive",
       });
     } finally {
@@ -84,7 +101,11 @@ const ProfileImageSection = () => {
             variant="secondary"
             size="icon"
             className="absolute bottom-2 right-2 rounded-full shadow-lg hover:scale-110 transition-transform"
-            onClick={() => inputRef.current?.click()}
+            onClick={() =>
+              void requirePolicyAcceptance("upload a profile image", () => {
+                inputRef.current?.click();
+              })
+            }
             disabled={status === "saving"}
           >
             <Camera className="w-4 h-4" />
@@ -108,7 +129,11 @@ const ProfileImageSection = () => {
           <Button
             variant="outline"
             className="gap-2 hover:scale-105 transition-transform"
-            onClick={() => inputRef.current?.click()}
+            onClick={() =>
+              void requirePolicyAcceptance("upload a profile image", () => {
+                inputRef.current?.click();
+              })
+            }
             disabled={status === "saving"}
           >
             <Upload className="w-4 h-4" />
@@ -116,6 +141,13 @@ const ProfileImageSection = () => {
           </Button>
         </div>
       </div>
+      <PolicyAcceptanceDialog
+        open={gateOpen}
+        onOpenChange={setGateOpen}
+        actionLabel={pendingActionLabel}
+        isSubmitting={isAccepting}
+        onAccept={acceptPolicies}
+      />
     </Card>
   );
 };

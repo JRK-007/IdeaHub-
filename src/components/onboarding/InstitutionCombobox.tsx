@@ -226,10 +226,10 @@ function RequestDialog({
       return;
     }
     setSaving(true);
-    const { error } = await (supabase.from("institution_requests") as any).insert({
+    const { error } = await supabase.from("institution_requests" as never).insert({
       requested_by: userId,
       payload: { name, city, website, type_key: typeKey, notes },
-    });
+    } as never);
     setSaving(false);
     if (error) {
       toast.error(error.message);

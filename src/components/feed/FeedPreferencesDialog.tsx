@@ -41,10 +41,10 @@ export function FeedPreferencesDialog({ trigger }: { trigger?: React.ReactNode }
       await save.mutateAsync({ enabled_modules: enabled, notify_modules: notify });
       toast({ title: "Feed preferences saved" });
       setOpen(false);
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast({
         title: "Could not save preferences",
-        description: err?.message ?? String(err),
+        description: err instanceof Error ? err.message : String(err),
         variant: "destructive",
       });
     }

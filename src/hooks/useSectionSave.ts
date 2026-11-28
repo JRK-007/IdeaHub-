@@ -18,8 +18,11 @@ export function useSectionSave<T>(
   opts?: { label?: string; isEqual?: (a: T, b: T) => boolean },
 ) {
   const label = opts?.label ?? "Section";
-  const isEqual =
-    opts?.isEqual ?? ((a: T, b: T) => JSON.stringify(a) === JSON.stringify(b));
+  const customIsEqual = opts?.isEqual;
+  const isEqual = useMemo(
+    () => customIsEqual ?? ((a: T, b: T) => JSON.stringify(a) === JSON.stringify(b)),
+    [customIsEqual],
+  );
 
   const { toast } = useToast();
   const [value, setValueRaw] = useState<T>(initial);
@@ -43,15 +46,19 @@ export function useSectionSave<T>(
         savedTimeoutRef.current = setTimeout(() => {
           setStatus((prev) => (prev === "saved" ? "idle" : prev));
         }, 3000);
-      } catch (err: any) {
+      } catch (err: unknown) {
         console.error(`${label} save failed`, err);
         setStatus("error");
+        const errObj =
+          typeof err === "object" && err !== null
+            ? (err as { message?: string; error_description?: string; hint?: string; details?: string })
+            : null;
         const description =
-          err?.message ||
-          err?.error_description ||
-          err?.hint ||
-          err?.details ||
-          (typeof err === "string" ? err : JSON.stringify(err));
+          errObj?.message ||
+          errObj?.error_description ||
+          errObj?.hint ||
+          errObj?.details ||
+          (err instanceof Error ? err.message : typeof err === "string" ? err : JSON.stringify(err));
         toast({
           title: `Failed to save ${label}`,
           description,

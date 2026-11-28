@@ -22,14 +22,19 @@ const GoalSettings = ({ goalId, onClose }: GoalSettingsProps) => {
   const [saving, setSaving] = useState(false);
 
   const handleSave = async () => {
+    if (!user?.id) return;
     setSaving(true);
     try {
       // Save user notification preferences
-      const { error } = await supabase.from("profiles").upsert({
-        user_id: user?.id,
-        email: user?.emailAddresses?.[0]?.emailAddress,
-        // Store phone number in a custom field (requires migration)
-      });
+      const { error } = await supabase
+        .from("profiles")
+        .upsert(
+          {
+            user_id: user.id,
+            phone: phoneNumber.trim() || null,
+          },
+          { onConflict: "user_id" },
+        );
 
       if (error) throw error;
 

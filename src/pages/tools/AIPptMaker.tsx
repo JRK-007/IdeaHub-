@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useAuth } from "@clerk/clerk-react";
+import { Link } from "react-router-dom";
 import Header from "@/components/Header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,10 +11,14 @@ import { Slider } from "@/components/ui/slider";
 import { useToast } from "@/hooks/use-toast";
 import { usePortalAccess } from "@/hooks/usePortalAccess";
 import { portalPersona } from "@/lib/portals";
-import { Loader2, Presentation, Download, Sparkles } from "lucide-react";
+import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { Loader2, Presentation, Download, Sparkles, WifiOff, AlertCircle } from "lucide-react";
 
-const ENDPOINT = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/ai-ppt-maker`;
-const PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string;
+const SUPABASE_URL =
+  (import.meta.env.VITE_SUPABASE_URL as string | undefined) ||
+  "https://zqfbkmabjhckeyjrnprh.supabase.co";
+const ENDPOINT = `${SUPABASE_URL}/functions/v1/ai-ppt-maker`;
+const PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
 
 interface Slide {
   title: string;
@@ -27,42 +33,72 @@ interface Deck {
 
 export default function AIPptMaker() {
   const { toast } = useToast();
+  const { getToken, isSignedIn } = useAuth();
   const { portalKey, config } = usePortalAccess();
+  const isOnline = useOnlineStatus();
   const [topic, setTopic] = useState("");
   const [audience, setAudience] = useState("");
   const [slideCount, setSlideCount] = useState(8);
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [deck, setDeck] = useState<Deck | null>(null);
 
   const generate = async () => {
     if (!topic.trim() || loading) return;
+    if (!isOnline) {
+      setErrorMsg("You are offline. Reconnect to the internet to generate slide decks.");
+      return;
+    }
+    const token = await getToken();
+    if (!isSignedIn || !token) {
+      toast({
+        title: "Sign in required",
+        description: "Please sign in to generate slide decks.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     setLoading(true);
+    setErrorMsg(null);
     setDeck(null);
     try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      };
+      if (PUBLISHABLE_KEY) {
+        headers.apikey = PUBLISHABLE_KEY;
+      }
+
       const res = await fetch(ENDPOINT, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${PUBLISHABLE_KEY}`,
-          apikey: PUBLISHABLE_KEY,
-        },
+        headers,
         body: JSON.stringify({
-          topic: topic.trim(),
+          topic: topic.trim().slice(0, 500),
           slideCount,
-          audience: audience.trim() || config.name,
-          persona: portalPersona(portalKey),
+          audience: (audience.trim() || config.name).slice(0, 120),
+          persona: portalPersona(portalKey).slice(0, 400),
         }),
       });
       const payload = await res.json().catch(() => ({}));
       if (!res.ok || payload.success === false) {
-        throw new Error(payload.error || "Could not generate the deck.");
+        const fallback =
+          res.status === 401
+            ? "Authentication required. Please sign in again."
+            : res.status === 429
+              ? "Daily slide deck limit reached (3/day). Please try again tomorrow."
+              : "Could not generate the deck.";
+        throw new Error(payload.error || fallback);
       }
       setDeck(payload.deck as Deck);
     } catch (err) {
+      const message = err instanceof Error ? err.message : "Something went wrong.";
+      setErrorMsg(message);
       toast({
         title: "AI PPT Maker",
-        description: err instanceof Error ? err.message : "Something went wrong.",
+        description: message,
         variant: "destructive",
       });
     } finally {
@@ -115,16 +151,39 @@ export default function AIPptMaker() {
       <Header />
       <main className="container mx-auto px-4 py-8 max-w-5xl space-y-8">
         <header className="space-y-2">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-primary/10 flex items-center justify-center">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="w-11 h-11 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
               <Presentation className="w-6 h-6 text-primary" />
             </div>
-            <h1 className="text-2xl font-bold">AI PPT Maker</h1>
+            <h1 className="text-2xl font-bold break-words">AI PPT Maker</h1>
           </div>
           <p className="text-muted-foreground">
             Generates a deck tuned to your {config.name.toLowerCase()} — then exports a real .pptx file.
           </p>
         </header>
+
+        {!isOnline && (
+          <Card className="border-amber-500/40 bg-amber-500/10">
+            <CardContent className="p-4 flex items-center gap-3 text-sm">
+              <WifiOff className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>You are offline. Reconnect to generate new slide decks.</span>
+            </CardContent>
+          </Card>
+        )}
+
+        {errorMsg && (
+          <Card className="border-destructive/40 bg-destructive/5">
+            <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3 text-sm">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <AlertCircle className="w-4 h-4 shrink-0 text-destructive mt-0.5" />
+                <span className="text-destructive break-words">{errorMsg}</span>
+              </div>
+              <Button variant="outline" size="sm" onClick={() => void generate()} disabled={!isOnline || loading || !topic.trim()}>
+                Retry
+              </Button>
+            </CardContent>
+          </Card>
+        )}
 
         <Card>
           <CardHeader>
@@ -137,7 +196,8 @@ export default function AIPptMaker() {
               <Textarea
                 id="topic"
                 value={topic}
-                onChange={(e) => setTopic(e.target.value)}
+                onChange={(e) => setTopic(e.target.value.slice(0, 500))}
+                maxLength={500}
                 placeholder="e.g. Introduction to Graph Neural Networks for a 2nd-year CS class"
                 rows={3}
               />
@@ -148,7 +208,8 @@ export default function AIPptMaker() {
                 <Input
                   id="audience"
                   value={audience}
-                  onChange={(e) => setAudience(e.target.value)}
+                  onChange={(e) => setAudience(e.target.value.slice(0, 120))}
+                  maxLength={120}
                   placeholder="Final-year students, faculty panel, investors…"
                 />
               </div>
@@ -165,39 +226,45 @@ export default function AIPptMaker() {
                 />
               </div>
             </div>
-            <Button onClick={generate} disabled={loading || !topic.trim()} className="gap-2">
-              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-              {loading ? "Building your deck…" : "Generate deck"}
-            </Button>
+            {isSignedIn ? (
+              <Button onClick={generate} disabled={loading || !topic.trim() || !isOnline} className="w-full sm:w-auto gap-2">
+                {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                {loading ? "Building your deck…" : "Generate deck"}
+              </Button>
+            ) : (
+              <Link to="/sign-in">
+                <Button variant="outline" className="w-full sm:w-auto">Sign in to generate decks (3/day)</Button>
+              </Link>
+            )}
           </CardContent>
         </Card>
 
         {deck && (
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-xl font-semibold">{deck.title}</h2>
-                {deck.subtitle && <p className="text-muted-foreground">{deck.subtitle}</p>}
+              <div className="min-w-0 flex-1">
+                <h2 className="text-xl font-semibold break-words">{deck.title}</h2>
+                {deck.subtitle && <p className="text-muted-foreground break-words">{deck.subtitle}</p>}
               </div>
-              <Button onClick={exportPptx} disabled={exporting} variant="outline" className="gap-2">
+              <Button onClick={exportPptx} disabled={exporting} variant="outline" className="gap-2 w-full sm:w-auto">
                 {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                 Export .pptx
               </Button>
             </div>
             <div className="grid gap-4 md:grid-cols-2">
               {deck.slides.map((s, i) => (
-                <Card key={`${s.title}-${i}`} className="border-border/60">
+                <Card key={`${s.title}-${i}`} className="border-border/60 min-w-0">
                   <CardHeader className="pb-2">
                     <CardDescription>Slide {i + 1}</CardDescription>
-                    <CardTitle className="text-base">{s.title}</CardTitle>
+                    <CardTitle className="text-base break-words">{s.title}</CardTitle>
                   </CardHeader>
                   <CardContent className="space-y-3">
-                    <ul className="list-disc pl-5 space-y-1 text-sm text-muted-foreground">
+                    <ul className="list-disc pl-5 space-y-1 text-sm text-muted-foreground break-words">
                       {s.bullets.map((b, j) => (
                         <li key={j}>{b}</li>
                       ))}
                     </ul>
-                    {s.notes && <p className="text-xs text-muted-foreground/80 italic">Speaker note: {s.notes}</p>}
+                    {s.notes && <p className="text-xs text-muted-foreground/80 italic break-words">Speaker note: {s.notes}</p>}
                   </CardContent>
                 </Card>
               ))}

@@ -67,6 +67,9 @@ export function useNotifications() {
     unreadCount,
     unreadByModule,
     isLoading: query.isLoading,
+    isError: query.isError,
+    error: query.error,
+    refetch: query.refetch,
 
     isSignedIn: !!userId,
     markRead,

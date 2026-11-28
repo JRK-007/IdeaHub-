@@ -175,12 +175,14 @@ const Tools = () => {
                         </CardHeader>
                         <CardContent>
                           <Button
+                            asChild
                             variant="outline"
                             className="w-full gap-2"
-                            onClick={() => window.open(tool.url, "_blank")}
                           >
-                            Visit Tool
-                            <ExternalLink className="w-4 h-4" />
+                            <a href={tool.url} target="_blank" rel="noopener noreferrer">
+                              Visit Tool
+                              <ExternalLink className="w-4 h-4" />
+                            </a>
                           </Button>
                         </CardContent>
                       </Card>

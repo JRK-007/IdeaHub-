@@ -96,7 +96,7 @@ var list_communities_default = defineTool3({
   },
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   handler: async ({ search, limit }) => {
-    let q = anonClient3().from("communities").select("id, name, description, category, member_count").order("member_count", { ascending: false }).limit(limit ?? 25);
+    let q = anonClient3().from("communities").select("id, name, description, category, member_count").eq("is_hidden", false).order("member_count", { ascending: false }).limit(limit ?? 25);
     if (search) q = q.ilike("name", `%${search}%`);
     const { data, error } = await q;
     if (error) {

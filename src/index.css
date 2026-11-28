@@ -45,6 +45,32 @@
     0 0 0 1px hsl(var(--primary) / 0.1);
 }
 
+/* Disable heavy 3D CSS transforms/animations on mobile viewports & reduced motion */
+@media (max-width: 767px), (prefers-reduced-motion: reduce) {
+  .hover-lift,
+  .card-3d {
+    transform: none !important;
+    transform-style: flat !important;
+    perspective: none !important;
+  }
+
+  .hover-lift:hover,
+  .card-3d:hover {
+    transform: none !important;
+  }
+
+  .floating-3d {
+    animation: none !important;
+  }
+
+  .sparkle-hover:hover::before,
+  .sparkle-hover:hover::after {
+    animation: none !important;
+    width: 0 !important;
+    height: 0 !important;
+  }
+}
+
 /* Definition of the design system. All colors, gradients, fonts, etc should be defined here. 
 All colors MUST be HSL.
 */
@@ -207,6 +233,11 @@ All colors MUST be HSL.
     @apply border-border;
   }
 
+  html,
+  body {
+    overflow-x: clip;
+  }
+
   body {
     @apply bg-background text-foreground;
     font-family: 'Inter', 'Segoe UI', 'Roboto', 'Helvetica Neue', sans-serif;
@@ -215,15 +246,18 @@ All colors MUST be HSL.
   }
 
   h1 {
-    @apply text-4xl font-bold;
+    @apply text-3xl sm:text-4xl font-bold;
+    overflow-wrap: anywhere;
   }
 
   h2 {
-    @apply text-3xl font-semibold;
+    @apply text-2xl sm:text-3xl font-semibold;
+    overflow-wrap: anywhere;
   }
 
   h3 {
-    @apply text-2xl font-semibold;
+    @apply text-xl sm:text-2xl font-semibold;
+    overflow-wrap: anywhere;
   }
 
   p, label, input, button {

@@ -4,6 +4,9 @@ import { ClerkProvider } from "@clerk/clerk-react";
 import App from "./App";
 import "./index.css";
 import "./i18n/config";
+import { registerSW } from "virtual:pwa-register";
+
+registerSW({ immediate: true });
 
 const PUBLISHABLE_KEY = "pk_test_bWFnbmV0aWMtYmFzaWxpc2stMTIuY2xlcmsuYWNjb3VudHMuZGV2JA";
 

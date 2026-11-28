@@ -13,6 +13,7 @@ import {
   Globe
 } from "lucide-react";
 import { motion } from "framer-motion";
+import { Link } from "react-router-dom";
 import LogoLoop from "./LogoLoop";
 
 const Footer = () => {
@@ -58,21 +59,21 @@ const Footer = () => {
           <div className="space-y-4">
             <h3 className="font-semibold text-lg">Quick Links</h3>
             <nav className="space-y-2">
-              <a href="#" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
+              <Link to="/explore" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
                 Explore Interests
-              </a>
-              <a href="#" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
+              </Link>
+              <Link to="/my-communities" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
                 Study Groups
-              </a>
-              <a href="#" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
+              </Link>
+              <Link to="/study-materials" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
                 Study Materials
-              </a>
-              <a href="#" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
+              </Link>
+              <Link to="/career" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
                 Career Guidance
-              </a>
-              <a href="#" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
-                Quizzes & Goals
-              </a>
+              </Link>
+              <Link to="/goals" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
+                Quizzes &amp; Goals
+              </Link>
             </nav>
           </div>
           
@@ -80,24 +81,21 @@ const Footer = () => {
           <div className="space-y-4">
             <h3 className="font-semibold text-lg">Support</h3>
             <nav className="space-y-2">
-              <a href="#" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
-                Help Center
-              </a>
-              <a href="#" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
-                Safety Guidelines
-              </a>
-              <a href="#" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
-                Community Rules
-              </a>
-              <a href="#" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
+              <Link to="/safe-community" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
+                Terms &amp; Safety Guidelines
+              </Link>
+              <Link to="/privacy" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
                 Privacy Policy
-              </a>
-              <a href="#" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
-                Terms of Service
-              </a>
-              <a href="/about-founders" className="block text-sm text-muted-foreground hover:text-primary transition-colors font-medium">
+              </Link>
+              <Link to="/delete-account" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
+                Delete Account
+              </Link>
+              <Link to="/settings" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
+                Account Settings
+              </Link>
+              <Link to="/about-founders" className="block text-sm text-muted-foreground hover:text-primary transition-colors font-medium">
                 About the Founder
-              </a>
+              </Link>
             </nav>
           </div>
           
@@ -178,17 +176,20 @@ const Footer = () => {
 
         {/* Bottom Section */}
         <div className="border-t border-muted pt-8">
-          <div className="flex flex-col md:flex-row justify-between items-center gap-4">
+          <div className="flex flex-col md:flex-row justify-between items-center gap-4 text-center md:text-left">
             <div className="text-sm text-muted-foreground">
               © 2024 IdeaHub+. All rights reserved. Made with ❤️ for students worldwide.
             </div>
-            <div className="flex items-center gap-6 text-sm text-muted-foreground">
-              <div className="flex items-center gap-2">
-                <Mail className="w-4 h-4" />
-                support@ideahub.plus
-              </div>
-              <div className="flex items-center gap-2">
-                <Phone className="w-4 h-4" />
+            <div className="flex flex-wrap items-center justify-center md:justify-end gap-4 sm:gap-6 text-sm text-muted-foreground">
+              <a
+                href="mailto:ideahubplus@zohomail.in"
+                className="flex items-center gap-2 hover:text-primary transition-colors break-all"
+              >
+                <Mail className="w-4 h-4 shrink-0" />
+                ideahubplus@zohomail.in
+              </a>
+              <div className="flex items-center gap-2 shrink-0">
+                <Phone className="w-4 h-4 shrink-0" />
                 +1 (555) 123-4567
               </div>
             </div>

@@ -25,6 +25,7 @@ export default defineTool({
     let q = anonClient()
       .from("communities")
       .select("id, name, description, category, member_count")
+      .eq("is_hidden", false)
       .order("member_count", { ascending: false })
       .limit(limit ?? 25);
     if (search) q = q.ilike("name", `%${search}%`);

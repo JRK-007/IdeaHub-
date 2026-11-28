@@ -17,6 +17,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/components/ui/use-toast';
 import { supabase } from '@/integrations/supabase/client';
+import type { Json } from '@/integrations/supabase/types';
 import { Settings, Palette, Shield, FileText } from 'lucide-react';
 
 const settingsSchema = z.object({
@@ -45,11 +46,14 @@ interface CommunitySettingsDialogProps {
     join_cost_coins: number;
     theme_color: string;
     guidelines?: string;
-    contributor_settings?: any;
-    moderator_settings?: any;
+    contributor_settings?: Json | null;
+    moderator_settings?: Json | null;
   };
   onSuccess: () => void;
 }
+
+const asRecord = (val: Json | null | undefined): Record<string, unknown> =>
+  val && typeof val === 'object' && !Array.isArray(val) ? (val as Record<string, unknown>) : {};
 
 const CommunitySettingsDialog = ({ 
   open, 
@@ -59,6 +63,9 @@ const CommunitySettingsDialog = ({
 }: CommunitySettingsDialogProps) => {
   const { toast } = useToast();
   const [loading, setLoading] = useState(false);
+
+  const contrib = asRecord(community.contributor_settings);
+  const mod = asRecord(community.moderator_settings);
 
   const {
     register,
@@ -74,12 +81,12 @@ const CommunitySettingsDialog = ({
       join_cost_coins: community.join_cost_coins,
       theme_color: community.theme_color || '#3B82F6',
       guidelines: community.guidelines || '',
-      contributor_can_post: community.contributor_settings?.can_post ?? true,
-      contributor_can_comment: community.contributor_settings?.can_comment ?? true,
-      contributor_requires_approval: community.contributor_settings?.requires_approval ?? false,
-      moderator_can_delete_posts: community.moderator_settings?.can_delete_posts ?? true,
-      moderator_can_ban_users: community.moderator_settings?.can_ban_users ?? true,
-      moderator_can_edit_guidelines: community.moderator_settings?.can_edit_guidelines ?? false,
+      contributor_can_post: typeof contrib.can_post === 'boolean' ? contrib.can_post : true,
+      contributor_can_comment: typeof contrib.can_comment === 'boolean' ? contrib.can_comment : true,
+      contributor_requires_approval: typeof contrib.requires_approval === 'boolean' ? contrib.requires_approval : false,
+      moderator_can_delete_posts: typeof mod.can_delete_posts === 'boolean' ? mod.can_delete_posts : true,
+      moderator_can_ban_users: typeof mod.can_ban_users === 'boolean' ? mod.can_ban_users : true,
+      moderator_can_edit_guidelines: typeof mod.can_edit_guidelines === 'boolean' ? mod.can_edit_guidelines : false,
     },
   });
 
@@ -140,7 +147,7 @@ const CommunitySettingsDialog = ({
 
         <form onSubmit={handleSubmit(onSubmit)}>
           <Tabs defaultValue="general" className="w-full">
-            <TabsList className="grid w-full grid-cols-4">
+            <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 h-auto gap-1 p-1">
               <TabsTrigger value="general">
                 <Settings className="w-4 h-4 mr-1" />
                 General

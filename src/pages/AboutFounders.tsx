@@ -36,16 +36,16 @@ const AboutFounders = () => {
             </p>
           </div>
 
-          <Card className="p-8 bg-card/50 backdrop-blur-sm border-border/50 hover:shadow-glow transition-all duration-500">
-            <div className="flex flex-col md:flex-row gap-8 items-center">
-              <div className="w-48 h-48 rounded-full overflow-hidden border-4 border-primary shadow-glow flex-shrink-0">
+          <Card className="p-5 sm:p-8 bg-card/50 backdrop-blur-sm border-border/50 hover:shadow-glow transition-all duration-500">
+            <div className="flex flex-col md:flex-row gap-6 sm:gap-8 items-center">
+              <div className="w-32 h-32 sm:w-48 sm:h-48 rounded-full overflow-hidden border-4 border-primary shadow-glow flex-shrink-0">
                 <div className="w-full h-full bg-gradient-primary flex items-center justify-center">
-                  <span className="text-6xl font-bold text-primary-foreground">RK</span>
+                  <span className="text-4xl sm:text-6xl font-bold text-primary-foreground">RK</span>
                 </div>
               </div>
 
-              <div className="flex-1 text-center md:text-left">
-                <h2 className="text-3xl font-bold mb-2 text-foreground">Rahul Krishna J</h2>
+              <div className="flex-1 min-w-0 text-center md:text-left">
+                <h2 className="text-2xl sm:text-3xl font-bold mb-2 text-foreground">Rahul Krishna J</h2>
                 <p className="text-primary font-semibold mb-4">Founder & CEO</p>
                 
                 <p className="text-muted-foreground mb-4 leading-relaxed">
@@ -54,7 +54,7 @@ const AboutFounders = () => {
 
                 <div className="text-muted-foreground mb-4 leading-relaxed">
                   <p className="font-semibold mb-2 text-foreground">Currently exploring:</p>
-                  <ul className="space-y-1 ml-4">
+                  <ul className="space-y-1 sm:ml-4 text-left">
                     <li>• 🧠 AI & Generative AI (Azure, Prompt Engineering)</li>
                     <li>• 💻 VLSI & Digital System Design</li>
                     <li>• 🌐 Full-Stack Web Development</li>
@@ -65,7 +65,7 @@ const AboutFounders = () => {
 
                 <div className="text-muted-foreground mb-6 leading-relaxed">
                   <p className="font-semibold mb-2 text-foreground">🎯 Key Areas of Interest:</p>
-                  <ul className="space-y-1 ml-4">
+                  <ul className="space-y-1 sm:ml-4 text-left">
                     <li>• Defense Technologies</li>
                     <li>• VLSI</li>
                     <li>• Analog Mixed-Signal Circuit Design</li>
@@ -78,59 +78,65 @@ const AboutFounders = () => {
                 </p>
 
                 <div className="flex flex-wrap gap-3 justify-center md:justify-start">
-                  <Button 
-                    variant="outline" 
+                  <Button
+                    asChild
+                    variant="outline"
                     size="icon"
                     className="hover:scale-110 transition-transform duration-300 hover:border-primary hover:text-primary"
-                    onClick={() => window.open('mailto:rahulkrishnaj@zohomail.in', '_blank')}
-                    title="Email"
                   >
-                    <Mail className="w-5 h-5" />
+                    <a href="mailto:rahulkrishnaj@zohomail.in" title="Email" aria-label="Email Rahul Krishna J">
+                      <Mail className="w-5 h-5" />
+                    </a>
                   </Button>
-                  <Button 
-                    variant="outline" 
+                  <Button
+                    asChild
+                    variant="outline"
                     size="icon"
                     className="sparkle-hover hover:scale-110 transition-transform duration-300 hover:border-primary hover:text-primary"
-                    onClick={() => window.open('https://jrk-007.github.io/myportfolio/', '_blank')}
-                    title="Portfolio"
                   >
-                    <Globe className="w-5 h-5" />
+                    <a href="https://jrk-007.github.io/myportfolio/" target="_blank" rel="noopener noreferrer" title="Portfolio" aria-label="Visit Portfolio">
+                      <Globe className="w-5 h-5" />
+                    </a>
                   </Button>
-                  <Button 
-                    variant="outline" 
+                  <Button
+                    asChild
+                    variant="outline"
                     size="icon"
                     className="hover:scale-110 transition-transform duration-300 hover:border-primary hover:text-primary"
-                    onClick={() => window.open('https://linkedin.com/in/rahul-krishna-j', '_blank')}
-                    title="LinkedIn"
                   >
-                    <Linkedin className="w-5 h-5" />
+                    <a href="https://linkedin.com/in/rahul-krishna-j" target="_blank" rel="noopener noreferrer" title="LinkedIn" aria-label="Connect on LinkedIn">
+                      <Linkedin className="w-5 h-5" />
+                    </a>
                   </Button>
-                  <Button 
-                    variant="outline" 
+                  <Button
+                    asChild
+                    variant="outline"
                     size="icon"
                     className="sparkle-hover hover:scale-110 transition-transform duration-300 hover:border-primary hover:text-primary"
-                    onClick={() => window.open('https://x.com/JRK__007', '_blank')}
-                    title="Twitter/X"
                   >
-                    <Twitter className="w-5 h-5" />
+                    <a href="https://x.com/JRK__007" target="_blank" rel="noopener noreferrer" title="Twitter/X" aria-label="Follow on X">
+                      <Twitter className="w-5 h-5" />
+                    </a>
                   </Button>
-                  <Button 
-                    variant="outline" 
+                  <Button
+                    asChild
+                    variant="outline"
                     size="icon"
                     className="sparkle-hover hover:scale-110 transition-transform duration-300 hover:border-primary hover:text-primary"
-                    onClick={() => window.open('https://rkandblogs.blogspot.com', '_blank')}
-                    title="Blog"
                   >
-                    <BookOpen className="w-5 h-5" />
+                    <a href="https://rkandblogs.blogspot.com" target="_blank" rel="noopener noreferrer" title="Blog" aria-label="Read Blog">
+                      <BookOpen className="w-5 h-5" />
+                    </a>
                   </Button>
-                  <Button 
-                    variant="outline" 
+                  <Button
+                    asChild
+                    variant="outline"
                     size="icon"
                     className="sparkle-hover hover:scale-110 transition-transform duration-300 hover:border-primary hover:text-primary"
-                    onClick={() => window.open('https://www.instagram.com/jrk007_/', '_blank')}
-                    title="Instagram"
                   >
-                    <Instagram className="w-5 h-5" />
+                    <a href="https://www.instagram.com/jrk007_/" target="_blank" rel="noopener noreferrer" title="Instagram" aria-label="Follow on Instagram">
+                      <Instagram className="w-5 h-5" />
+                    </a>
                   </Button>
                 </div>
               </div>

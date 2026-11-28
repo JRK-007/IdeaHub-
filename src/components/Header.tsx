@@ -1,11 +1,10 @@
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { useUser, SignedIn, SignedOut, UserButton } from "@clerk/clerk-react";
+import { SignedIn, SignedOut, UserButton } from "@clerk/clerk-react";
 import { useTranslation } from "react-i18next";
-import { 
-  Search, 
-  Bell, 
-  User, 
+import {
+  Search,
+  Bell,
   Menu,
   BookOpen,
   Users,
@@ -14,12 +13,15 @@ import {
   Moon,
   Sun,
   Monitor,
-  Target
+  Target,
+  Compass,
 } from "lucide-react";
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTheme } from "@/components/theme-provider";
+import { useNotifications } from "@/hooks/useNotifications";
+import { PWAInstallButton } from "@/components/PWAInstallButton";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -29,78 +31,83 @@ import {
 
 const Header = () => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const navigate = useNavigate();
   const { theme, setTheme } = useTheme();
   const { t } = useTranslation();
+  const { unreadCount } = useNotifications();
+
+  const closeMenu = () => setIsMenuOpen(false);
 
   return (
     <header className="sticky top-0 z-50 w-full border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-      <div className="container mx-auto px-4">
-        <div className="flex h-16 items-center justify-between">
+      <div className="container mx-auto px-3 sm:px-4">
+        <div className="flex h-16 items-center justify-between gap-2">
           {/* Logo */}
-          <Link to="/" className="flex items-center gap-2 group">
-            <motion.div 
-              whileHover={{ rotate: 360 }}
-              transition={{ duration: 0.5 }}
-              className="w-8 h-8 bg-gradient-primary rounded-lg flex items-center justify-center"
-            >
+          <Link to="/" className="flex items-center gap-2 group min-w-0 shrink">
+            <div className="w-8 h-8 shrink-0 bg-gradient-primary rounded-lg flex items-center justify-center">
               <BookOpen className="w-5 h-5 text-white" />
-            </motion.div>
-            <span className="font-bold text-xl bg-gradient-primary bg-clip-text text-transparent group-hover:scale-105 transition-transform">
+            </div>
+            <span className="font-bold text-lg sm:text-xl bg-gradient-primary bg-clip-text text-transparent truncate">
               IdeaHub+
             </span>
           </Link>
-          
+
           {/* Navigation - Desktop */}
-          <nav className="hidden md:flex items-center gap-2">
+          <nav className="hidden md:flex items-center gap-2" aria-label="Main navigation">
             <Link to="/">
-              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground dark:text-foreground font-semibold">
+              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold">
                 Home
               </Button>
             </Link>
             <Link to="/explore">
-              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground dark:text-foreground font-semibold">
+              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold">
                 Explore
               </Button>
             </Link>
             <Link to="/my-communities">
-              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground dark:text-foreground font-semibold">
+              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold">
                 My Groups
               </Button>
             </Link>
             <Link to="/goals">
-              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground dark:text-foreground font-semibold">
-                {t('header.goals')}
+              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold">
+                {t("header.goals")}
               </Button>
             </Link>
             <Link to="/tools">
-              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground dark:text-foreground font-semibold">
+              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold">
                 AI Tools
               </Button>
             </Link>
             <Link to="/portal">
-              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground dark:text-foreground font-semibold">
+              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold">
                 My Portal
               </Button>
             </Link>
           </nav>
-          
+
           {/* Search */}
-          <div className="hidden md:flex items-center bg-muted rounded-lg px-3 py-2 w-64 border border-border">
-            <Search className="w-4 h-4 text-muted-foreground mr-2" />
+          <div className="hidden lg:flex items-center bg-muted rounded-lg px-3 py-2 w-60 border border-border">
+            <Search className="w-4 h-4 text-muted-foreground mr-2 shrink-0" />
             <input
               type="text"
+              aria-label="Search interests or groups"
               placeholder="Search interests, groups..."
-              className="bg-transparent text-sm outline-none flex-1 text-foreground dark:text-foreground placeholder:text-muted-foreground"
+              className="bg-transparent text-sm outline-none flex-1 min-w-0 text-foreground placeholder:text-muted-foreground"
             />
           </div>
-          
+
           {/* Actions */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            <PWAInstallButton className="hidden sm:inline-flex" />
             {/* Theme Toggle */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="hover:scale-110 transition-transform">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Change color theme"
+                  className="h-10 w-10"
+                >
                   {theme === "light" ? (
                     <Sun className="w-5 h-5" />
                   ) : theme === "dark" ? (
@@ -125,118 +132,162 @@ const Header = () => {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            
+
             <SignedIn>
               {/* Notifications */}
-              <motion.div whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.95 }}>
-                <Button variant="ghost" size="icon" className="relative">
-                  <motion.div animate={{ rotate: [0, 10, -10, 0] }} transition={{ duration: 0.5, repeat: Infinity, repeatDelay: 3 }}>
-                    <Bell className="w-5 h-5" />
-                  </motion.div>
-                  <motion.div
-                    initial={{ scale: 0 }}
-                    animate={{ scale: 1 }}
-                    transition={{ type: "spring", stiffness: 500 }}
-                  >
-                    <Badge className="absolute -top-1 -right-1 w-5 h-5 p-0 flex items-center justify-center text-xs bg-destructive animate-pulse">
-                      3
+              <Link to="/notifications" aria-label="Notifications">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="relative h-10 w-10"
+                  aria-label={
+                    unreadCount > 0
+                      ? `Notifications (${unreadCount} unread)`
+                      : "Notifications"
+                  }
+                >
+                  <Bell className="w-5 h-5" />
+                  {unreadCount > 0 && (
+                    <Badge className="absolute -top-1 -right-1 min-w-5 h-5 px-1 flex items-center justify-center text-xs bg-destructive">
+                      {unreadCount > 99 ? "99+" : unreadCount}
                     </Badge>
-                  </motion.div>
+                  )}
                 </Button>
-              </motion.div>
-              
+              </Link>
+
+              {/* Settings (desktop quick link; on mobile it lives inside menu) */}
+              <Link to="/settings" aria-label="Settings" className="hidden sm:inline-flex">
+                <Button variant="ghost" size="icon" aria-label="Settings" className="h-10 w-10">
+                  <Settings className="w-5 h-5" />
+                </Button>
+              </Link>
+
               {/* User Button from Clerk */}
-              <UserButton 
+              <UserButton
                 appearance={{
                   elements: {
-                    avatarBox: "w-10 h-10"
-                  }
+                    avatarBox: "w-9 h-9 sm:w-10 sm:h-10",
+                  },
                 }}
                 userProfileMode="navigation"
                 userProfileUrl="/profile"
               />
             </SignedIn>
-            
+
             <SignedOut>
               {/* Login/Signup - Desktop */}
               <div className="hidden md:flex items-center gap-2">
                 <Link to="/sign-in">
-                  <Button variant="ghost" className="hover:scale-110 transition-transform text-foreground dark:text-foreground font-semibold">Login</Button>
+                  <Button variant="ghost" className="text-foreground font-semibold">
+                    Login
+                  </Button>
                 </Link>
                 <Link to="/sign-up">
-                  <Button className="hover:scale-110 transition-transform bg-primary hover:bg-primary/90 text-white font-bold shadow-md hover:shadow-glow">Sign Up</Button>
+                  <Button className="bg-primary hover:bg-primary/90 text-white font-bold shadow-md hover:shadow-glow">
+                    Sign Up
+                  </Button>
                 </Link>
               </div>
             </SignedOut>
-            
+
             {/* Mobile Menu */}
-            <Button 
-              variant="ghost" 
-              size="icon" 
-              className="md:hidden"
+            <Button
+              variant="ghost"
+              size="icon"
+              className="md:hidden h-10 w-10"
+              aria-label={isMenuOpen ? "Close menu" : "Open menu"}
+              aria-expanded={isMenuOpen}
               onClick={() => setIsMenuOpen(!isMenuOpen)}
             >
               <Menu className="w-5 h-5" />
             </Button>
           </div>
         </div>
-        
+
         {/* Mobile Menu */}
         <AnimatePresence>
           {isMenuOpen && (
-            <motion.div 
+            <motion.div
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: "auto" }}
               exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.3 }}
+              transition={{ duration: 0.2 }}
               className="md:hidden py-4 border-t overflow-hidden"
             >
-              <nav className="space-y-2">
-              <Link to="/" className="block">
-                <Button variant="ghost" size="sm" className="w-full justify-start hover:bg-primary/10 text-foreground dark:text-foreground font-medium">
-                  <BookOpen className="w-4 h-4 mr-2" />
-                  Home
-                </Button>
-              </Link>
-              <Link to="/explore" className="block">
-                <Button variant="ghost" size="sm" className="w-full justify-start hover:bg-primary/10 text-foreground dark:text-foreground font-medium">
-                  <BookOpen className="w-4 h-4 mr-2" />
-                  Explore
-                </Button>
-              </Link>
-              <Link to="/my-communities" className="block">
-                <Button variant="ghost" size="sm" className="w-full justify-start hover:bg-primary/10 text-foreground dark:text-foreground font-medium">
-                  <Users className="w-4 h-4 mr-2" />
-                  My Groups
-                </Button>
-              </Link>
-              <Link to="/goals" className="block">
-                <Button variant="ghost" size="sm" className="w-full justify-start hover:bg-primary/10 text-foreground dark:text-foreground font-medium">
-                  <Target className="w-4 h-4 mr-2" />
-                  {t('header.goals')}
-                </Button>
-              </Link>
-              <Link to="/portal" className="block">
-                <Button variant="ghost" className="w-full justify-start">My Portal</Button>
-              </Link>
-              <Link to="/tools" className="block">
-                <Button variant="ghost" size="sm" className="w-full justify-start hover:bg-primary/10 text-foreground dark:text-foreground font-medium">
-                  <Trophy className="w-4 h-4 mr-2" />
-                  AI Tools
-                </Button>
-              </Link>
-              
-              <SignedOut>
-                <div className="flex items-center gap-2 pt-3 border-t">
-                  <Link to="/sign-in" className="flex-1">
-                    <Button variant="ghost" className="w-full text-foreground dark:text-foreground font-medium">Login</Button>
+              <nav className="space-y-1.5" aria-label="Mobile navigation">
+                <Link to="/" className="block" onClick={closeMenu}>
+                  <Button variant="ghost" size="sm" className="w-full justify-start min-h-[44px] font-medium">
+                    <BookOpen className="w-4 h-4 mr-2" />
+                    Home
+                  </Button>
+                </Link>
+                <Link to="/explore" className="block" onClick={closeMenu}>
+                  <Button variant="ghost" size="sm" className="w-full justify-start min-h-[44px] font-medium">
+                    <Compass className="w-4 h-4 mr-2" />
+                    Explore
+                  </Button>
+                </Link>
+                <Link to="/my-communities" className="block" onClick={closeMenu}>
+                  <Button variant="ghost" size="sm" className="w-full justify-start min-h-[44px] font-medium">
+                    <Users className="w-4 h-4 mr-2" />
+                    My Groups
+                  </Button>
+                </Link>
+                <Link to="/goals" className="block" onClick={closeMenu}>
+                  <Button variant="ghost" size="sm" className="w-full justify-start min-h-[44px] font-medium">
+                    <Target className="w-4 h-4 mr-2" />
+                    {t("header.goals")}
+                  </Button>
+                </Link>
+                <Link to="/portal" className="block" onClick={closeMenu}>
+                  <Button variant="ghost" size="sm" className="w-full justify-start min-h-[44px] font-medium">
+                    My Portal
+                  </Button>
+                </Link>
+                <Link to="/tools" className="block" onClick={closeMenu}>
+                  <Button variant="ghost" size="sm" className="w-full justify-start min-h-[44px] font-medium">
+                    <Trophy className="w-4 h-4 mr-2" />
+                    AI Tools
+                  </Button>
+                </Link>
+                <SignedIn>
+                  <Link to="/notifications" className="block" onClick={closeMenu}>
+                    <Button variant="ghost" size="sm" className="w-full justify-start min-h-[44px] font-medium">
+                      <Bell className="w-4 h-4 mr-2" />
+                      Notifications
+                      {unreadCount > 0 && (
+                        <Badge className="ml-auto bg-destructive text-destructive-foreground">
+                          {unreadCount}
+                        </Badge>
+                      )}
+                    </Button>
                   </Link>
-                  <Link to="/sign-up" className="flex-1">
-                    <Button className="w-full bg-primary hover:bg-primary/90 text-white font-bold">Sign Up</Button>
+                  <Link to="/settings" className="block" onClick={closeMenu}>
+                    <Button variant="ghost" size="sm" className="w-full justify-start min-h-[44px] font-medium">
+                      <Settings className="w-4 h-4 mr-2" />
+                      Settings
+                    </Button>
                   </Link>
+                </SignedIn>
+
+                <SignedOut>
+                  <div className="flex flex-wrap items-center gap-2 pt-3 border-t">
+                    <Link to="/sign-in" className="flex-1 min-w-[120px]" onClick={closeMenu}>
+                      <Button variant="ghost" className="w-full min-h-[44px] font-medium">
+                        Login
+                      </Button>
+                    </Link>
+                    <Link to="/sign-up" className="flex-1 min-w-[120px]" onClick={closeMenu}>
+                      <Button className="w-full min-h-[44px] bg-primary hover:bg-primary/90 text-white font-bold">
+                        Sign Up
+                      </Button>
+                    </Link>
+                  </div>
+                </SignedOut>
+                <div className="pt-1">
+                  <PWAInstallButton variant="outline" fullWidth />
                 </div>
-              </SignedOut>
-            </nav>
+              </nav>
             </motion.div>
           )}
         </AnimatePresence>

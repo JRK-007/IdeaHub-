@@ -25,7 +25,11 @@ export const ROLE_OPTIONS: RoleOption[] = [
 export const PENDING_ROLE_KEY = "ideahub:pending_user_type";
 
 export function persistPendingRole(role: UserType) {
-  try { localStorage.setItem(PENDING_ROLE_KEY, role); } catch {}
+  try {
+    localStorage.setItem(PENDING_ROLE_KEY, role);
+  } catch {
+    // Ignore storage access errors in restricted contexts
+  }
 }
 
 export function RoleChooser({ mode }: { mode: "sign-in" | "sign-up" }) {

@@ -5,6 +5,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/components/ui/use-toast";
 import { useEffect, useRef, useState } from "react";
 import type { SaveStatus } from "@/components/SectionSaveButton";
+import { usePolicyAcceptance } from "@/hooks/usePolicyAcceptance";
+import { PolicyAcceptanceDialog } from "@/components/safety/PolicyAcceptanceDialog";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -19,6 +21,14 @@ const CoverImageSection = ({ userId, initialPath }: Props) => {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [status, setStatus] = useState<SaveStatus>("idle");
   const savedTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const {
+    gateOpen,
+    setGateOpen,
+    pendingActionLabel,
+    acceptPolicies,
+    isAccepting,
+    requirePolicyAcceptance,
+  } = usePolicyAcceptance();
 
   useEffect(() => {
     let cancelled = false;
@@ -73,9 +83,16 @@ const CoverImageSection = ({ userId, initialPath }: Props) => {
     } catch (err) {
       console.error("Cover upload failed", err);
       setStatus("error");
+      const msg =
+        err && typeof err === "object"
+          ? ((err as { message?: string; hint?: string; details?: string }).message ??
+            (err as { hint?: string }).hint ??
+            (err as { details?: string }).details ??
+            String(err))
+          : String(err);
       toast({
         title: "Save failed",
-        description: (err as any)?.message || (err as any)?.hint || (err as any)?.details || String(err),
+        description: msg,
         variant: "destructive",
       });
     } finally {
@@ -96,9 +113,10 @@ const CoverImageSection = ({ userId, initialPath }: Props) => {
     } catch (err) {
       console.error("Cover remove failed", err);
       setStatus("error");
+      const msg = err instanceof Error ? err.message : String(err);
       toast({
         title: "Save failed",
-        description: (err as any)?.message || String(err),
+        description: msg,
         variant: "destructive",
       });
     }
@@ -140,7 +158,11 @@ const CoverImageSection = ({ userId, initialPath }: Props) => {
         <Button
           type="button"
           variant="outline"
-          onClick={() => inputRef.current?.click()}
+          onClick={() =>
+            void requirePolicyAcceptance("upload a cover image", () => {
+              inputRef.current?.click();
+            })
+          }
           disabled={status === "saving"}
           className="gap-2"
         >
@@ -163,6 +185,13 @@ const CoverImageSection = ({ userId, initialPath }: Props) => {
           </Button>
         )}
       </div>
+      <PolicyAcceptanceDialog
+        open={gateOpen}
+        onOpenChange={setGateOpen}
+        actionLabel={pendingActionLabel}
+        isSubmitting={isAccepting}
+        onAccept={acceptPolicies}
+      />
     </Card>
   );
 };

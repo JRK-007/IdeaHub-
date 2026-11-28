@@ -9,9 +9,12 @@ import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/components/ui/use-toast';
 import { useUser } from '@clerk/clerk-react';
 import { supabase } from '@/integrations/supabase/client';
-import { Users, Crown, Settings, Plus, Trash2 } from 'lucide-react';
+import { Users, Crown, Settings, Plus, Trash2, Flag } from 'lucide-react';
 import CommunitySettingsDialog from '@/components/CommunitySettingsDialog';
 import CreateCommunityDialog from '@/components/CreateCommunityDialog';
+import { ReportDialog, type ReportTarget } from '@/components/safety/ReportDialog';
+import { useUserBlocks } from '@/hooks/useUserBlocks';
+import type { Json } from '@/integrations/supabase/types';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -32,32 +35,42 @@ interface Community {
   theme_color: string;
   join_cost_coins: number;
   guidelines?: string;
-  contributor_settings?: any;
-  moderator_settings?: any;
+  contributor_settings?: Json;
+  moderator_settings?: Json;
   role: string;
 }
 
 const MyCommunities = () => {
-  const { user } = useUser();
+  const { user, isLoaded } = useUser();
   const { toast } = useToast();
+  const { isBlocked } = useUserBlocks();
   const [communities, setCommunities] = useState<Community[]>([]);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [selectedCommunity, setSelectedCommunity] = useState<Community | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [communityToDelete, setCommunityToDelete] = useState<Community | null>(null);
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
 
   useEffect(() => {
+    if (!isLoaded) return;
     if (user) {
-      fetchMyCommunities();
+      void fetchMyCommunities();
+    } else {
+      setCommunities([]);
+      setFetchError(null);
+      setLoading(false);
     }
-  }, [user]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoaded, user?.id]);
 
   const fetchMyCommunities = async () => {
     if (!user) return;
     
     setLoading(true);
+    setFetchError(null);
     try {
       // Fetch communities where user is a member with their role
       const { data: memberData, error: memberError } = await supabase
@@ -85,9 +98,12 @@ const MyCommunities = () => {
         })) || [];
 
         setCommunities(communitiesWithRoles);
+      } else {
+        setCommunities([]);
       }
     } catch {
       console.error('Error fetching communities');
+      setFetchError('Failed to load your communities. Please check your connection and try again.');
       toast({
         title: "Error",
         description: "Failed to load communities. Please try again.",
@@ -172,7 +188,7 @@ const MyCommunities = () => {
     );
   };
 
-  if (loading) {
+  if (!isLoaded || loading) {
     return (
       <div className="min-h-screen relative">
         <Background3D />
@@ -186,6 +202,33 @@ const MyCommunities = () => {
     );
   }
 
+  if (!user) {
+    return (
+      <div className="min-h-screen relative flex flex-col">
+        <Background3D />
+        <Header />
+        <main className="container mx-auto px-4 py-12 flex-1 flex items-center justify-center">
+          <Card className="p-6 sm:p-10 max-w-md w-full text-center bg-card/50 backdrop-blur-sm space-y-4">
+            <Users className="w-12 h-12 mx-auto text-muted-foreground" />
+            <h1 className="text-2xl font-bold">My Communities</h1>
+            <p className="text-sm text-muted-foreground">
+              Sign in to view and manage the communities you belong to.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
+              <Link to="/sign-in">
+                <Button className="w-full sm:w-auto">Sign In</Button>
+              </Link>
+              <Link to="/explore">
+                <Button variant="outline" className="w-full sm:w-auto">Explore Communities</Button>
+              </Link>
+            </div>
+          </Card>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen relative">
       <Background3D />
@@ -194,38 +237,44 @@ const MyCommunities = () => {
       <main className="container mx-auto px-4 py-8">
         <div className="max-w-6xl mx-auto">
           {/* Header */}
-          <div className="flex items-center justify-between mb-8">
-            <div>
-              <h1 className="text-4xl font-bold mb-2">My Communities</h1>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
+            <div className="min-w-0">
+              <h1 className="text-3xl sm:text-4xl font-bold mb-2">My Communities</h1>
               <p className="text-muted-foreground">
                 Manage and explore your communities
               </p>
             </div>
             <Button 
               onClick={() => setCreateOpen(true)}
-              className="hover:scale-110 transition-transform"
+              className="w-full sm:w-auto hover:scale-105 transition-transform shrink-0"
             >
               <Plus className="w-4 h-4 mr-2" />
               Create Community
             </Button>
           </div>
 
-          {/* Communities Grid */}
-          {communities.length === 0 ? (
-            <Card className="p-12 text-center bg-card/50 backdrop-blur-sm">
+          {fetchError ? (
+            <Card className="p-6 sm:p-10 text-center bg-card/50 backdrop-blur-sm border-destructive/40 space-y-4">
+              <p className="text-sm text-destructive font-medium">{fetchError}</p>
+              <Button variant="outline" onClick={() => void fetchMyCommunities()}>
+                Try Again
+              </Button>
+            </Card>
+          ) : communities.length === 0 ? (
+            <Card className="p-6 sm:p-12 text-center bg-card/50 backdrop-blur-sm">
               <div className="max-w-md mx-auto">
                 <Users className="w-16 h-16 mx-auto mb-4 text-muted-foreground" />
                 <h2 className="text-2xl font-semibold mb-2">No Communities Yet</h2>
                 <p className="text-muted-foreground mb-6">
                   Start by creating a community or explore existing ones
                 </p>
-                <div className="flex gap-3 justify-center">
-                  <Button onClick={() => setCreateOpen(true)} className="hover:scale-110 transition-transform">
+                <div className="flex flex-col sm:flex-row gap-3 justify-center">
+                  <Button onClick={() => setCreateOpen(true)} className="w-full sm:w-auto">
                     <Plus className="w-4 h-4 mr-2" />
                     Create Community
                   </Button>
                   <Link to="/explore">
-                    <Button variant="outline" className="hover:scale-110 transition-transform">
+                    <Button variant="outline" className="w-full sm:w-auto">
                       Explore Communities
                     </Button>
                   </Link>
@@ -234,24 +283,26 @@ const MyCommunities = () => {
             </Card>
           ) : (
             <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {communities.map((community) => {
+              {communities
+                .filter((c) => !isBlocked(c.admin_user_id))
+                .map((community) => {
                 const isAdmin = community.admin_user_id === user?.id;
                 return (
                   <Card 
                     key={community.id} 
-                    className="p-6 hover:shadow-glow transition-all duration-300 bg-card/50 backdrop-blur-sm border-2"
+                    className="p-5 sm:p-6 hover:shadow-glow transition-all duration-300 bg-card/50 backdrop-blur-sm border-2 min-w-0"
                     style={{ borderColor: `${community.theme_color}20` }}
                   >
-                    <div className="flex items-start justify-between mb-4">
-                      <div className="flex-1">
+                    <div className="flex items-start justify-between gap-2 mb-4">
+                      <div className="flex-1 min-w-0">
                         <Link to={`/community/${community.id}`}>
-                          <h3 className="font-bold text-lg mb-1 hover:text-primary transition-colors">
+                          <h3 className="font-bold text-lg mb-1 hover:text-primary transition-colors break-words">
                             {community.name}
                           </h3>
                         </Link>
                         {getRoleBadge(community.role, isAdmin)}
                       </div>
-                      {isAdmin && (
+                      {isAdmin ? (
                         <div className="flex gap-1">
                           <Button
                             size="icon"
@@ -273,6 +324,25 @@ const MyCommunities = () => {
                             <Trash2 className="w-4 h-4" />
                           </Button>
                         </div>
+                      ) : (
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          title={`Report ${community.name}`}
+                          aria-label={`Report ${community.name}`}
+                          onClick={() =>
+                            setReportTarget({
+                              targetType: 'community',
+                              targetId: community.id,
+                              targetUserId: community.admin_user_id,
+                              communityId: community.id,
+                              label: community.name,
+                            })
+                          }
+                          className="text-muted-foreground hover:text-destructive"
+                        >
+                          <Flag className="w-4 h-4" />
+                        </Button>
                       )}
                     </div>
                     
@@ -334,6 +404,13 @@ const MyCommunities = () => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <ReportDialog
+        target={reportTarget}
+        onOpenChange={(open) => {
+          if (!open) setReportTarget(null);
+        }}
+      />
     </div>
   );
 };

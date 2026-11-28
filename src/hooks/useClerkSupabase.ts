@@ -1,7 +1,9 @@
 import { useAuth } from '@clerk/clerk-react';
 import { useCallback } from 'react';
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string;
+const SUPABASE_URL =
+  (import.meta.env.VITE_SUPABASE_URL as string | undefined) ||
+  "https://zqfbkmabjhckeyjrnprh.supabase.co";
 
 /**
  * Hook to invoke Supabase edge functions with Clerk JWT authentication.

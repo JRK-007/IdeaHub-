@@ -7,17 +7,24 @@ import { useToast } from "@/components/ui/use-toast";
 import { useClerkSupabase } from "@/hooks/useClerkSupabase";
 import { useQueryClient } from "@tanstack/react-query";
 
+type ResumeChanges = {
+  experience?: { added?: number; updated?: number };
+  education?: { added?: number; updated?: number };
+  skills_added?: number;
+  links_added?: number;
+};
+
 type HistoryRow = {
   id: string;
   user_id: string;
   file_name: string | null;
   resume_url: string | null;
-  parsed_data: any;
-  applied_data: any;
-  choices: any;
-  changes: any;
-  snapshot_before: any;
-  validation_warnings: any[];
+  parsed_data: Record<string, unknown>;
+  applied_data: Record<string, unknown>;
+  choices: Record<string, unknown>;
+  changes: ResumeChanges;
+  snapshot_before: Record<string, unknown> | null;
+  validation_warnings: unknown[];
   coins_awarded: number;
   status: string;
   created_at: string;
@@ -39,7 +46,8 @@ export function ResumeImportHistory({
 
   const load = async () => {
     setLoading(true);
-    const { data, error } = await (supabase.from("resume_import_history") as any)
+    const { data, error } = await supabase
+      .from("resume_import_history" as never)
       .select("*")
       .eq("user_id", userId)
       .order("created_at", { ascending: false })
@@ -49,7 +57,7 @@ export function ResumeImportHistory({
       console.error(error);
       return;
     }
-    setRows((data ?? []) as HistoryRow[]);
+    setRows((data ?? []) as unknown as HistoryRow[]);
   };
 
   useEffect(() => {
@@ -69,8 +77,12 @@ export function ResumeImportHistory({
       onProfileChanged?.();
       queryClient.invalidateQueries();
       load();
-    } catch (e: any) {
-      toast({ title: "Could not re-apply", description: e?.message, variant: "destructive" });
+    } catch (e: unknown) {
+      toast({
+        title: "Could not re-apply",
+        description: e instanceof Error ? e.message : String(e),
+        variant: "destructive",
+      });
     } finally {
       setActingId(null);
     }
@@ -100,19 +112,27 @@ export function ResumeImportHistory({
       ]) {
         if (k in snap) patch[k] = snap[k];
       }
-      const { error } = await (supabase.from("profiles") as any).update(patch).eq("user_id", userId);
+      const { error } = await supabase
+        .from("profiles")
+        .update(patch as never)
+        .eq("user_id", userId);
       if (error) throw error;
 
-      await (supabase.from("resume_import_history") as any)
-        .update({ status: "rolled_back" })
+      await supabase
+        .from("resume_import_history" as never)
+        .update({ status: "rolled_back" } as never)
         .eq("id", row.id);
 
       toast({ title: "Profile rolled back", description: "Restored to state before this import." });
       onProfileChanged?.();
       queryClient.invalidateQueries();
       load();
-    } catch (e: any) {
-      toast({ title: "Rollback failed", description: e?.message, variant: "destructive" });
+    } catch (e: unknown) {
+      toast({
+        title: "Rollback failed",
+        description: e instanceof Error ? e.message : String(e),
+        variant: "destructive",
+      });
     } finally {
       setActingId(null);
     }
