@@ -147,7 +147,7 @@ export default function StudyMaterials() {
 
       const uploaderIds = Array.from(new Set(list.map((item) => item.user_id)));
       const { data: profiles } = await supabase
-        .from("profiles")
+        .from("public_profiles")
         .select("user_id, display_name")
         .in("user_id", uploaderIds);
 

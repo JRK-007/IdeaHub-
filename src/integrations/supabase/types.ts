@@ -378,6 +378,13 @@ export type Database = {
         }
         Relationships: [
           {
+            foreignKeyName: "community_members_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "public_profiles"
+            referencedColumns: ["user_id"]
+          },
+          {
             foreignKeyName: "community_members_community_id_fkey"
             columns: ["community_id"]
             isOneToOne: false
@@ -437,6 +444,13 @@ export type Database = {
           user_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "community_posts_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "public_profiles"
+            referencedColumns: ["user_id"]
+          },
           {
             foreignKeyName: "community_posts_community_id_fkey"
             columns: ["community_id"]
@@ -1315,6 +1329,13 @@ export type Database = {
           user_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "post_comments_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "public_profiles"
+            referencedColumns: ["user_id"]
+          },
           {
             foreignKeyName: "post_comments_community_id_fkey"
             columns: ["community_id"]
@@ -2460,7 +2481,14 @@ export type Database = {
       }
     }
     Views: {
-      [_ in never]: never
+      public_profiles: {
+        Row: {
+          avatar_url: string | null
+          display_name: string | null
+          user_id: string
+        }
+        Relationships: []
+      }
     }
     Functions: {
       award_coins: {

@@ -283,7 +283,7 @@ const Community = () => {
         .select(
           `
           *,
-          profiles (display_name, avatar_url)
+          profiles:public_profiles (display_name, avatar_url)
         `,
         )
         .eq('community_id', id)
@@ -320,7 +320,7 @@ const Community = () => {
           user_id,
           role,
           joined_at,
-          profiles (display_name, avatar_url)
+          profiles:public_profiles (display_name, avatar_url)
         `,
         )
         .eq('community_id', id)
@@ -346,7 +346,7 @@ const Community = () => {
           user_id,
           content,
           created_at,
-          profiles (display_name, avatar_url)
+          profiles:public_profiles (display_name, avatar_url)
         `,
         )
         .eq('post_id', postId)
