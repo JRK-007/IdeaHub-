@@ -1485,6 +1485,12 @@ export type Database = {
           },
         ]
       }
+      post_reactions: {
+        Row: { created_at: string; emoji: string; post_id: string; user_id: string }
+        Insert: { created_at?: string; emoji: string; post_id: string; user_id: string }
+        Update: { created_at?: string; emoji?: string; post_id?: string; user_id?: string }
+        Relationships: []
+      }
       profiles: {
         Row: {
           about_me: string | null
@@ -2483,8 +2489,10 @@ export type Database = {
     Views: {
       public_profiles: {
         Row: {
+          about_me: string | null
           avatar_url: string | null
           display_name: string | null
+          expertise: string[] | null
           user_id: string
         }
         Relationships: []

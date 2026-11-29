@@ -37,6 +37,7 @@ const StudyMaterials = lazy(() => import("./pages/StudyMaterials"));
 const Notifications = lazy(() => import("./pages/Notifications"));
 const Achievements = lazy(() => import("./pages/Achievements"));
 const Career = lazy(() => import("./pages/Career"));
+const UserProfile = lazy(() => import("./pages/UserProfile"));
 const Portal = lazy(() => import("./pages/Portal"));
 const AIPptMaker = lazy(() => import("./pages/tools/AIPptMaker"));
 const Settings = lazy(() => import("./pages/Settings"));
@@ -166,6 +167,7 @@ const AnimatedRoutes = () => {
             <Route path="/goals" element={<Goals />} />
             <Route path="/tools" element={<Tools />} />
             <Route path="/my-communities" element={<MyCommunities />} />
+            <Route path="/user/:userId" element={<UserProfile />} />
             <Route path="/about-founders" element={<AboutFounders />} />
             <Route path="/safe-community" element={<SafeCommunity />} />
             <Route path="/terms" element={<SafeCommunity />} />

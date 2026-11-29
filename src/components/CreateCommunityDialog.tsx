@@ -209,11 +209,16 @@ const CreateCommunityDialog = ({ children, onCommunityCreated, open: controlledO
       setFormData({ name: '', description: '', interestCategoryId: '', purpose: '', join_cost_coins: 25 });
       handleOpenChange(false);
       onCommunityCreated?.();
-    } catch {
+    } catch (err) {
       console.error('Error creating community');
+      const failure = err as { code?: string; message?: string };
       toast({
         title: "Error",
-        description: "Failed to create community. Please try again.",
+        // 23514 is raised by the database's name/description quality check.
+        description:
+          failure?.code === '23514' && failure.message
+            ? failure.message
+            : "Failed to create community. Please try again.",
         variant: "destructive",
       });
     } finally {

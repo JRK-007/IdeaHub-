@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import Header from '@/components/Header';
 import Background3D from '@/components/Background3D';
 import Footer from '@/components/Footer';
 import AIchatbot from '@/components/AIchatbot';
+import { PostReactions } from '@/components/PostReactions';
 import CommunitySettingsDialog from '@/components/CommunitySettingsDialog';
 import { PolicyAcceptanceDialog } from '@/components/safety/PolicyAcceptanceDialog';
 import { ReportDialog, type ReportTarget } from '@/components/safety/ReportDialog';
@@ -48,7 +49,6 @@ import {
   Edit3,
   Flag,
   Hash,
-  Heart,
   Image as ImageIcon,
   Loader2,
   MessageSquare,
@@ -1064,10 +1064,7 @@ const Community = () => {
 
                             {/* Post action bar */}
                             <div className="flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
-                              <span className="flex items-center gap-1">
-                                <Heart className="h-4 w-4" />
-                                {post.likes_count}
-                              </span>
+                              <PostReactions postId={post.id} text={post.content} disabled={!canDiscuss} />
                               <button
                                 type="button"
                                 disabled={!canDiscuss}
@@ -1313,20 +1310,18 @@ const Community = () => {
                         },
                         {
                           roleKey: 'member',
-                          label: 'Members',
+                          label: 'Followers',
                           icon: <Users className="w-4 h-4 text-muted-foreground" />,
                         },
                       ] as const
                     )
-                      // Regular members see only who runs the community.
-                      .filter(({ roleKey }) => canModerate || roleKey === 'admin' || roleKey === 'moderator')
                       .map(({ roleKey, label, icon }) => {
                       const list = visibleMembers.filter((m) =>
                         roleKey === 'member'
                           ? m.role === 'member' || m.role === 'follower'
                           : m.role === roleKey,
                       );
-                      if (list.length === 0 && roleKey !== 'member') return null;
+                      if (list.length === 0 && roleKey === 'contributor') return null;
 
                       return (
                         <div key={roleKey}>
@@ -1335,7 +1330,8 @@ const Community = () => {
                             {label} ({list.length})
                           </h4>
                           <div className="space-y-2">
-                            {list.slice(0, 6).map((member) => {
+                            {list.length === 0 && <p className="text-xs text-muted-foreground">None yet</p>}
+                            {list.map((member) => {
                               const mName = member.profiles?.display_name || 'Member';
                               const isSelf = member.user_id === user?.id;
                               return (
@@ -1350,7 +1346,7 @@ const Community = () => {
                                         {mName[0] || 'U'}
                                       </AvatarFallback>
                                     </Avatar>
-                                    <p className="text-xs truncate">{mName}</p>
+                                    <Link to={`/user/${member.user_id}`} className="text-xs truncate hover:underline">{mName}</Link>
                                   </div>
                                   {user && !isSelf && (
                                     <div className="flex items-center gap-1 shrink-0">

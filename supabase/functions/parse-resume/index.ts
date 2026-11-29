@@ -121,6 +121,35 @@ const SCHEMA = {
   additionalProperties: false,
 };
 
+// Strict structured output needs every property listed in `required`;
+// fields that were optional are allowed to be null instead.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function toStrict(node: any): any {
+  if (node?.type === 'array') return { ...node, items: toStrict(node.items) };
+  if (node?.type !== 'object' || !node.properties) return node;
+  const wasRequired = new Set<string>(node.required ?? []);
+  const properties = Object.fromEntries(
+    Object.entries(node.properties).map(([key, value]) => {
+      const child = toStrict(value);
+      if (wasRequired.has(key)) return [key, child];
+      return [key, { anyOf: [child, { type: 'null' }] }];
+    }),
+  );
+  return { ...node, properties, required: Object.keys(properties), additionalProperties: false };
+}
+
+// Remove the nulls again so the app sees the same shape as before.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function dropNulls(value: any): any {
+  if (Array.isArray(value)) return value.filter((v) => v !== null).map(dropNulls);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).filter(([, v]) => v !== null).map(([k, v]) => [k, dropNulls(v)]),
+    );
+  }
+  return value;
+}
+
 async function extractDocxText(buf: Uint8Array): Promise<string> {
   const zip = await JSZip.loadAsync(buf);
   const doc = zip.file('word/document.xml');
@@ -168,7 +197,7 @@ async function callModel(messages: ChatMessage[]): Promise<ParsedResumeResult> {
       messages,
       response_format: {
         type: 'json_schema',
-        json_schema: { name: 'resume', strict: true, schema: SCHEMA },
+        json_schema: { name: 'resume', strict: true, schema: toStrict(SCHEMA) },
       },
     }),
   });
@@ -179,7 +208,7 @@ async function callModel(messages: ChatMessage[]): Promise<ParsedResumeResult> {
   const j = await res.json();
   const content = j?.choices?.[0]?.message?.content;
   if (!content) throw new Error('Empty AI response');
-  return JSON.parse(content) as ParsedResumeResult;
+  return dropNulls(JSON.parse(content)) as ParsedResumeResult;
 }
 
 Deno.serve(async (req) => {

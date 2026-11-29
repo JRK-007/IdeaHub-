@@ -41,6 +41,8 @@ export const AUTH_COLORS = {
 } as const;
 
 export const authAppearance = {
+  // Full-width, labelled buttons so every provider is readable on the dark card.
+  options: { socialButtonsVariant: "blockButton" as const },
   elements: {
     rootBox: "w-full",
     card: "bg-transparent shadow-none w-full p-0",
