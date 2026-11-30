@@ -75,34 +75,39 @@ const JoinCommunityDialog = ({ community, onJoined, children }: JoinCommunityDia
 
     setLoading(true);
     try {
-      // Use atomic database function to prevent race conditions
-      // This function locks the row, validates balance, and performs both
-      // coin deduction and membership insertion in a single transaction
-      const { data, error } = await supabase
-        .rpc('deduct_coins_and_join_community', {
-          p_user_id: user.id,
-          p_community_id: community.id,
-          p_coin_cost: community.join_cost_coins
-        });
+      // Server-side atomic join: derives user from clerk_user_id(), reads
+      // join_cost_coins from communities, deducts coins, and inserts role 'member'.
+      const { data, error } = await supabase.rpc('join_community', {
+        p_community_id: community.id,
+      });
 
       if (error) {
         console.error('RPC error:', error);
         throw error;
       }
 
-      // Cast the response to the expected type
-      const result = data as { success: boolean; error?: string; remaining_coins?: number } | null;
+      const result = data as {
+        success: boolean;
+        error?: string;
+        cost_paid?: number;
+        remaining_coins?: number;
+      } | null;
 
-      // Check the result from the atomic function
       if (!result || !result.success) {
         const errorMessage = result?.error || 'Failed to join community';
-        
+
         if (errorMessage === 'Already a member') {
           toast({
             title: "Already Joined",
             description: "You're already a member of this community!",
           });
-        } else if (errorMessage === 'Insufficient coins') {
+          setOpen(false);
+          onJoined?.();
+          return;
+        }
+
+        if (errorMessage === 'Insufficient coins') {
+          await fetchUserCoins();
           toast({
             title: "Insufficient Coins",
             description: `You need ${community.join_cost_coins} coins to join this community.`,
@@ -119,14 +124,17 @@ const JoinCommunityDialog = ({ community, onJoined, children }: JoinCommunityDia
         return;
       }
 
-      // Update local coin state with the remaining coins from the atomic operation
-      if (result.remaining_coins !== undefined) {
+      if (typeof result.remaining_coins === 'number') {
         setUserCoins(result.remaining_coins);
       }
 
+      const paid = typeof result.cost_paid === 'number' ? result.cost_paid : community.join_cost_coins;
       toast({
         title: "Welcome!",
-        description: `You've successfully joined ${community.name}. ${community.join_cost_coins} coins have been deducted.`,
+        description:
+          paid > 0
+            ? `You've successfully joined ${community.name}. ${paid} coins have been deducted.`
+            : `You've successfully joined ${community.name}.`,
       });
 
       setOpen(false);

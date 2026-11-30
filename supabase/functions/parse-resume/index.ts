@@ -1,15 +1,18 @@
 // Parse a resume PDF or DOCX and return structured JSON.
 // For PDFs we pass the file directly to the multimodal model (transparent OCR
 // for image-based PDFs). For DOCX we extract the text first.
-import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { verifyClerkToken } from '../_shared/auth.ts';
+import { buildAppCorsHeaders } from '../_shared/cors.ts';
+import { consumeAiQuota } from '../_shared/aiQuota.ts';
 import JSZip from 'https://esm.sh/jszip@3.10.1';
 import { toLinks } from '../_shared/profileShape.ts';
 import { extractPdfLinks, linksFromRelationships } from '../_shared/documentLinks.ts';
 
 const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
-const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
-const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
+const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+const MAX_BODY_BYTES = 15_000_000;
 
 const SYSTEM_PROMPT = `You are a resume parser. Extract structured data from the resume. Be thorough but only include information actually present. Classify each skill into one of these categories when possible: Programming Language, Framework, Library, Software Tool, Embedded Systems, Artificial Intelligence, Web Development, Mobile Development, Data Science, Cybersecurity, Cloud, DevOps, Design, Hardware, VLSI, Robotics, Finance, Business, Marketing, Product Management, Soft Skill, Other. Infer a single primary_domain (e.g. Embedded Systems, AI, Web Development, Finance). Suggest recommended_tools (list of tool names for the domain) and recommended_communities (list of community topic names). Put every web address and profile link in the links field (LinkedIn, GitHub, portfolio, social media, coding profiles), including ones written without https://. Never invent an address from a name or handle. Fill about_me from the summary, profile or objective section when there is one. Return ONLY JSON matching the schema.`;
 
@@ -223,7 +226,11 @@ async function callModel(messages: ChatMessage[]): Promise<ParsedResumeResult> {
 }
 
 Deno.serve(async (req) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  const { allowed: originAllowed, headers: corsHeaders } = buildAppCorsHeaders(req);
+
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { status: originAllowed ? 204 : 403, headers: corsHeaders });
+  }
 
   const respond = (status: number, body: Record<string, unknown>) =>
     new Response(JSON.stringify(body), {
@@ -231,19 +238,50 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
 
+  if (!originAllowed) {
+    return respond(403, { success: false, error: 'Origin not allowed.' });
+  }
+  if (req.method !== 'POST') {
+    return respond(405, { success: false, error: 'Method not allowed.' });
+  }
+
   try {
-    if (!LOVABLE_API_KEY) return respond(500, { success: false, error: 'AI not configured' });
+    if (!LOVABLE_API_KEY || !SUPABASE_URL || !SERVICE_ROLE) {
+      return respond(500, { success: false, error: 'AI service is not configured.' });
+    }
 
     let userId: string;
     try {
       userId = await verifyClerkToken(req.headers.get('Authorization'));
-    } catch (e) {
-      return respond(401, { success: false, error: (e as Error).message });
+    } catch {
+      return respond(401, {
+        success: false,
+        error: 'Authentication required. Please sign in to parse your resume.',
+      });
     }
 
-    const body = await req.json();
+    const contentLength = Number(req.headers.get('content-length') || '0');
+    if (contentLength > MAX_BODY_BYTES) {
+      return respond(413, { success: false, error: 'Resume payload is too large (max 10 MB file).' });
+    }
+
+    const rawBody = await req.text();
+    if (new TextEncoder().encode(rawBody).length > MAX_BODY_BYTES) {
+      return respond(413, { success: false, error: 'Resume payload is too large (max 10 MB file).' });
+    }
+
+    let body: Record<string, unknown> | null = null;
+    try {
+      const parsedJson = rawBody ? JSON.parse(rawBody) : null;
+      if (parsedJson && typeof parsedJson === 'object' && !Array.isArray(parsedJson)) {
+        body = parsedJson as Record<string, unknown>;
+      }
+    } catch {
+      return respond(400, { success: false, error: 'Invalid JSON in request body.' });
+    }
+
     const { fileBase64, fileName, mimeType, resumePath } = body ?? {};
-    if (!fileBase64 || !fileName) {
+    if (typeof fileBase64 !== 'string' || !fileBase64 || typeof fileName !== 'string' || !fileName) {
       return respond(400, { success: false, error: 'fileBase64 and fileName required' });
     }
 
@@ -261,6 +299,26 @@ Deno.serve(async (req) => {
       return respond(400, {
         success: false,
         error: 'Legacy .doc format is not supported. Please upload a .docx or PDF.',
+      });
+    }
+
+    // Enforce per-user daily resume parse limit in database
+    const supa = createClient(SUPABASE_URL, SERVICE_ROLE, {
+      auth: { persistSession: false },
+    });
+    const quotaCheck = await consumeAiQuota(supa, userId, 'resume_parse');
+    if (!quotaCheck.ok) {
+      return respond(quotaCheck.status, {
+        success: false,
+        error: quotaCheck.error,
+        ...(quotaCheck.quota
+          ? {
+              quota: quotaCheck.quota,
+              limit: quotaCheck.quota.limit,
+              remaining: quotaCheck.quota.remaining,
+              resetAt: quotaCheck.quota.resetAt,
+            }
+          : {}),
       });
     }
 
@@ -366,9 +424,15 @@ Deno.serve(async (req) => {
 
     await updateLog({ status: 'success', extracted: parsed, used_ocr: usedOcr });
 
-    return respond(200, { success: true, data: parsed, log_id: logId, used_ocr: usedOcr });
+    return respond(200, {
+      success: true,
+      data: parsed,
+      log_id: logId,
+      used_ocr: usedOcr,
+      quota: quotaCheck.quota,
+    });
   } catch (err) {
-    console.error('parse-resume error', err);
-    return respond(500, { success: false, error: (err as Error).message ?? 'Server error' });
+    console.error('parse-resume error', err instanceof Error ? err.message : err);
+    return respond(500, { success: false, error: 'Failed to parse resume. Please try again.' });
   }
 });

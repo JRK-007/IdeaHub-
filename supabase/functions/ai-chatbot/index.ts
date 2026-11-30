@@ -2,8 +2,8 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { verifyClerkToken } from "../_shared/auth.ts";
 import { buildAppCorsHeaders } from "../_shared/cors.ts";
+import { consumeAiQuota } from "../_shared/aiQuota.ts";
 
-const CHAT_DAILY_LIMIT = 20;
 const MAX_BODY_BYTES = 32_768;
 const MAX_MESSAGE_CHARS = 1000;
 const MAX_CONTEXT_CHARS = 500;
@@ -167,36 +167,26 @@ serve(async (req) => {
     );
   }
 
-  // Enforce per-user daily chat limit (20/day) in database
+  // Enforce per-user daily chat limit in database
   const supa = createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false },
   });
-  const { data: quota, error: quotaError } = await supa.rpc("consume_ai_daily_quota", {
-    p_user_id: userId,
-    p_feature: "chat",
-    p_limit: CHAT_DAILY_LIMIT,
-  });
-
-  if (quotaError) {
-    console.error("[ai-chatbot] Quota check error:", quotaError.message);
-    return jsonResponse(
-      { success: false, error: "Could not verify usage limit. Please try again." },
-      500,
-      corsHeaders,
-    );
-  }
-
-  const quotaResult = quota as { allowed?: boolean; limit?: number; reset_at?: string } | null;
-  if (!quotaResult?.allowed) {
+  const quotaCheck = await consumeAiQuota(supa, userId, "chat");
+  if (!quotaCheck.ok) {
     return jsonResponse(
       {
         success: false,
-        error: `Daily chat limit reached (${CHAT_DAILY_LIMIT}/${CHAT_DAILY_LIMIT} messages used today). Your limit resets tomorrow.`,
-        limit: CHAT_DAILY_LIMIT,
-        remaining: 0,
-        resetAt: quotaResult?.reset_at ?? null,
+        error: quotaCheck.error,
+        ...(quotaCheck.quota
+          ? {
+              quota: quotaCheck.quota,
+              limit: quotaCheck.quota.limit,
+              remaining: quotaCheck.quota.remaining,
+              resetAt: quotaCheck.quota.resetAt,
+            }
+          : {}),
       },
-      429,
+      quotaCheck.status,
       corsHeaders,
     );
   }
@@ -256,7 +246,7 @@ ${validation.context ? `Additional context: ${validation.context}` : ""}`.trim()
       );
     }
 
-    return jsonResponse({ response: aiResponse, success: true }, 200, corsHeaders);
+    return jsonResponse({ response: aiResponse, success: true, quota: quotaCheck.quota }, 200, corsHeaders);
   } catch (err) {
     console.error("[ai-chatbot] Unexpected error:", err instanceof Error ? err.message : err);
     return jsonResponse(

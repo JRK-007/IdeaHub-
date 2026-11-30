@@ -14,6 +14,36 @@ export type Database = {
   }
   public: {
     Tables: {
+      ai_daily_usage: {
+        Row: {
+          created_at: string
+          feature: string
+          id: string
+          request_count: number
+          updated_at: string
+          usage_date: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          feature: string
+          id?: string
+          request_count?: number
+          updated_at?: string
+          usage_date?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          feature?: string
+          id?: string
+          request_count?: number
+          updated_at?: string
+          usage_date?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       badge_definitions: {
         Row: {
           action_metric: string
@@ -713,6 +743,48 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      external_resources: {
+        Row: {
+          active: boolean
+          audience: string
+          created_at: string
+          created_by: string | null
+          description: string
+          id: string
+          kind: string
+          title: string
+          topic_keywords: string[]
+          updated_at: string
+          url: string
+        }
+        Insert: {
+          active?: boolean
+          audience?: string
+          created_at?: string
+          created_by?: string | null
+          description: string
+          id?: string
+          kind: string
+          title: string
+          topic_keywords?: string[]
+          updated_at?: string
+          url: string
+        }
+        Update: {
+          active?: boolean
+          audience?: string
+          created_at?: string
+          created_by?: string | null
+          description?: string
+          id?: string
+          kind?: string
+          title?: string
+          topic_keywords?: string[]
+          updated_at?: string
+          url?: string
+        }
+        Relationships: []
       }
       feed_items: {
         Row: {
@@ -2520,8 +2592,8 @@ export type Database = {
       community_role_rank: { Args: { _role: string }; Returns: number }
       current_guidelines_version: { Args: never; Returns: string }
       current_terms_version: { Args: never; Returns: string }
-      deduct_coins_and_join_community: {
-        Args: { p_coin_cost: number; p_community_id: string; p_user_id: string }
+      join_community: {
+        Args: { p_community_id: string }
         Returns: Json
       }
       evaluate_user_badges: {
@@ -2577,6 +2649,10 @@ export type Database = {
       }
       is_community_member: {
         Args: { _community_id: string; _user_id: string }
+        Returns: boolean
+      }
+      is_school_student: {
+        Args: { _user_id: string }
         Returns: boolean
       }
       is_user_suspended: {

@@ -2,8 +2,8 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { verifyClerkToken } from "../_shared/auth.ts";
 import { buildAppCorsHeaders } from "../_shared/cors.ts";
+import { consumeAiQuota } from "../_shared/aiQuota.ts";
 
-const SLIDES_DAILY_LIMIT = 3;
 const MAX_BODY_BYTES = 16_384;
 const MAX_TOPIC_CHARS = 500;
 const MAX_AUDIENCE_CHARS = 120;
@@ -108,36 +108,26 @@ serve(async (req) => {
     return json({ success: false, error: "AI service is not configured." }, 500, cors);
   }
 
-  // Enforce per-user daily slide deck limit (3/day) in database
+  // Enforce per-user daily slide deck limit in database
   const supa = createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false },
   });
-  const { data: quota, error: quotaError } = await supa.rpc("consume_ai_daily_quota", {
-    p_user_id: userId,
-    p_feature: "slides",
-    p_limit: SLIDES_DAILY_LIMIT,
-  });
-
-  if (quotaError) {
-    console.error(`[${fn}] Quota check error:`, quotaError.message);
-    return json(
-      { success: false, error: "Could not verify usage limit. Please try again." },
-      500,
-      cors,
-    );
-  }
-
-  const quotaResult = quota as { allowed?: boolean; reset_at?: string } | null;
-  if (!quotaResult?.allowed) {
+  const quotaCheck = await consumeAiQuota(supa, userId, "slides");
+  if (!quotaCheck.ok) {
     return json(
       {
         success: false,
-        error: `Daily slide deck limit reached (${SLIDES_DAILY_LIMIT}/${SLIDES_DAILY_LIMIT} decks generated today). Your limit resets tomorrow.`,
-        limit: SLIDES_DAILY_LIMIT,
-        remaining: 0,
-        resetAt: quotaResult?.reset_at ?? null,
+        error: quotaCheck.error,
+        ...(quotaCheck.quota
+          ? {
+              quota: quotaCheck.quota,
+              limit: quotaCheck.quota.limit,
+              remaining: quotaCheck.quota.remaining,
+              resetAt: quotaCheck.quota.resetAt,
+            }
+          : {}),
       },
-      429,
+      quotaCheck.status,
       cors,
     );
   }
@@ -226,6 +216,7 @@ ${persona ? `- Audience context: ${persona}` : ""}`;
           subtitle: typeof d.subtitle === "string" ? d.subtitle : "",
           slides,
         },
+        quota: quotaCheck.quota,
       },
       200,
       cors,

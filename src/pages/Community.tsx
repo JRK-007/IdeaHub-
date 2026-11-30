@@ -6,6 +6,7 @@ import Footer from '@/components/Footer';
 import AIchatbot from '@/components/AIchatbot';
 import { PostReactions } from '@/components/PostReactions';
 import CommunitySettingsDialog from '@/components/CommunitySettingsDialog';
+import JoinCommunityDialog from '@/components/JoinCommunityDialog';
 import { PolicyAcceptanceDialog } from '@/components/safety/PolicyAcceptanceDialog';
 import { ReportDialog, type ReportTarget } from '@/components/safety/ReportDialog';
 import { usePolicyAcceptance } from '@/hooks/usePolicyAcceptance';
@@ -621,7 +622,11 @@ const Community = () => {
   };
 
   const joinCommunity = async () => {
-    if (!user || !id) return;
+    if (!id) return;
+    if (!user) {
+      navigate('/sign-in');
+      return;
+    }
     if (isSuspended) {
       toast({
         title: 'Account suspended',
@@ -632,35 +637,41 @@ const Community = () => {
     }
 
     try {
-      const { error: profileError } = await supabase
-        .from('profiles')
-        .select('user_id')
-        .eq('user_id', user.id)
-        .single();
-
-      if (profileError && profileError.code === 'PGRST116') {
-        const { error: createProfileError } = await supabase.from('profiles').insert({
-          user_id: user.id,
-          display_name: user.fullName || user.firstName || 'User',
-          avatar_url: user.imageUrl,
-        });
-        if (createProfileError) throw createProfileError;
-      }
-
-      const { error } = await supabase.from('community_members').insert({
-        community_id: id,
-        user_id: user.id,
-        role: 'member',
+      const { data, error } = await supabase.rpc('join_community', {
+        p_community_id: id,
       });
 
       if (error) throw error;
+
+      const result = data as {
+        success?: boolean;
+        error?: string;
+        cost_paid?: number;
+      } | null;
+
+      if (!result?.success) {
+        const msg = result?.error || 'Failed to join community.';
+        if (msg === 'Already a member') {
+          await fetchCommunityData();
+          return;
+        }
+        toast({
+          title: msg === 'Insufficient coins' ? 'Insufficient Coins' : 'Unable to join',
+          description: msg,
+          variant: 'destructive',
+        });
+        return;
+      }
 
       setIsMember(true);
       setUserRole('member');
       await fetchCommunityData();
       toast({
         title: 'Welcome!',
-        description: "You've successfully joined the community.",
+        description:
+          result.cost_paid && result.cost_paid > 0
+            ? `You've successfully joined the community (${result.cost_paid} coins deducted).`
+            : "You've successfully joined the community.",
       });
     } catch {
       toast({
@@ -812,10 +823,33 @@ const Community = () => {
                 )}
 
                 {!isMember ? (
-                  <Button onClick={joinCommunity} disabled={isSuspended}>
-                    <UserPlus className="h-4 w-4 mr-2" />
-                    Join Community
-                  </Button>
+                  !user ? (
+                    <Button asChild>
+                      <Link to="/sign-in">
+                        <UserPlus className="h-4 w-4 mr-2" />
+                        Sign in to Join
+                      </Link>
+                    </Button>
+                  ) : community.join_cost_coins > 0 && !isSuspended ? (
+                    <JoinCommunityDialog
+                      community={{
+                        id: community.id,
+                        name: community.name,
+                        join_cost_coins: community.join_cost_coins,
+                      }}
+                      onJoined={() => void fetchCommunityData()}
+                    >
+                      <Button>
+                        <UserPlus className="h-4 w-4 mr-2" />
+                        Join ({community.join_cost_coins} coins)
+                      </Button>
+                    </JoinCommunityDialog>
+                  ) : (
+                    <Button onClick={joinCommunity} disabled={isSuspended}>
+                      <UserPlus className="h-4 w-4 mr-2" />
+                      Join Community
+                    </Button>
+                  )
                 ) : (
                   <>
                     {canAdmin && (
@@ -859,10 +893,33 @@ const Community = () => {
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <Button onClick={joinCommunity} disabled={isSuspended} className="w-full">
-                  <UserPlus className="h-4 w-4 mr-2" />
-                  Join {community.name}
-                </Button>
+                {!user ? (
+                  <Button asChild className="w-full">
+                    <Link to="/sign-in">
+                      <UserPlus className="h-4 w-4 mr-2" />
+                      Sign in to Join {community.name}
+                    </Link>
+                  </Button>
+                ) : community.join_cost_coins > 0 && !isSuspended ? (
+                  <JoinCommunityDialog
+                    community={{
+                      id: community.id,
+                      name: community.name,
+                      join_cost_coins: community.join_cost_coins,
+                    }}
+                    onJoined={() => void fetchCommunityData()}
+                  >
+                    <Button className="w-full">
+                      <UserPlus className="h-4 w-4 mr-2" />
+                      Join {community.name} ({community.join_cost_coins} coins)
+                    </Button>
+                  </JoinCommunityDialog>
+                ) : (
+                  <Button onClick={joinCommunity} disabled={isSuspended} className="w-full">
+                    <UserPlus className="h-4 w-4 mr-2" />
+                    Join {community.name}
+                  </Button>
+                )}
               </CardContent>
             </Card>
           ) : (

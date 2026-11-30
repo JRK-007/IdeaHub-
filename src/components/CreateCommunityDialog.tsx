@@ -194,8 +194,9 @@ const CreateCommunityDialog = ({ children, onCommunityCreated, open: controlledO
         categoryId = data;
       }
 
-      // Create the community
-      const { data: community, error: communityError } = await supabase
+      // Create the community; trg_communities_add_creator_admin adds the creator
+      // as an 'admin' in community_members atomically on the server.
+      const { error: communityError } = await supabase
         .from('communities')
         .insert({
           name: formData.name,
@@ -205,21 +206,10 @@ const CreateCommunityDialog = ({ children, onCommunityCreated, open: controlledO
           admin_user_id: user.id,
           join_cost_coins: formData.join_cost_coins,
         })
-        .select()
+        .select('id')
         .single();
 
       if (communityError) throw communityError;
-
-      // Add creator as admin member
-      const { error: memberError } = await supabase
-        .from('community_members')
-        .insert({
-          community_id: community.id,
-          user_id: user.id,
-          role: 'admin',
-        });
-
-      if (memberError) throw memberError;
 
       toast({
         title: "Community Created!",

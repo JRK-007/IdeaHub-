@@ -13,6 +13,8 @@ import { useToast } from "@/hooks/use-toast";
 import { usePortalAccess } from "@/hooks/usePortalAccess";
 import { portalPersona } from "@/lib/portals";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { useAiQuota } from "@/hooks/useAiQuota";
+import type { AiQuotaStatus } from "../../../supabase/functions/_shared/aiLimits.ts";
 import { Loader2, Presentation, Download, Sparkles, WifiOff, AlertCircle } from "lucide-react";
 
 const SUPABASE_URL =
@@ -37,6 +39,7 @@ export default function AIPptMaker() {
   const { getToken, isSignedIn } = useAuth();
   const { portalKey, config } = usePortalAccess();
   const isOnline = useOnlineStatus();
+  const slidesQuota = useAiQuota("slides");
   const [topic, setTopic] = useState("");
   const [audience, setAudience] = useState("");
   const [slideCount, setSlideCount] = useState(8);
@@ -56,6 +59,15 @@ export default function AIPptMaker() {
       toast({
         title: "Sign in required",
         description: "Please sign in to generate slide decks.",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (slidesQuota.isLimitReached) {
+      setErrorMsg(slidesQuota.limitMessage);
+      toast({
+        title: "Daily limit reached",
+        description: slidesQuota.limitMessage,
         variant: "destructive",
       });
       return;
@@ -83,13 +95,23 @@ export default function AIPptMaker() {
           persona: portalPersona(portalKey).slice(0, 400),
         }),
       });
-      const payload = await res.json().catch(() => ({}));
+      const payload = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        deck?: Deck;
+        error?: string;
+        quota?: Partial<AiQuotaStatus>;
+      };
+      if (payload.quota) {
+        slidesQuota.applyServerQuota(payload.quota);
+      } else if (res.status === 429) {
+        slidesQuota.markLimitReached();
+      }
       if (!res.ok || payload.success === false) {
         const fallback =
           res.status === 401
             ? "Authentication required. Please sign in again."
             : res.status === 429
-              ? "Daily slide deck limit reached (3/day). Please try again tomorrow."
+              ? slidesQuota.limitMessage
               : "Could not generate the deck.";
         throw new Error(payload.error || fallback);
       }
@@ -187,9 +209,16 @@ export default function AIPptMaker() {
         )}
 
         <Card>
-          <CardHeader>
-            <CardTitle className="text-lg">Describe your presentation</CardTitle>
-            <CardDescription>Topic, audience and length. Everything else is handled for you.</CardDescription>
+          <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <CardTitle className="text-lg">Describe your presentation</CardTitle>
+              <CardDescription>Topic, audience and length. Everything else is handled for you.</CardDescription>
+            </div>
+            {isSignedIn && (
+              <span className="text-xs font-medium text-muted-foreground">
+                {slidesQuota.remaining} of {slidesQuota.limit} slide decks left today
+              </span>
+            )}
           </CardHeader>
           <CardContent className="space-y-5">
             <div className="space-y-2">
@@ -228,13 +257,26 @@ export default function AIPptMaker() {
               </div>
             </div>
             {isSignedIn ? (
-              <Button onClick={generate} disabled={loading || !topic.trim() || !isOnline} className="w-full sm:w-auto gap-2">
-                {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                {loading ? "Building your deck…" : "Generate deck"}
-              </Button>
+              <div className="space-y-3">
+                {slidesQuota.isLimitReached && (
+                  <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
+                    {slidesQuota.limitMessage}
+                  </div>
+                )}
+                <Button
+                  onClick={generate}
+                  disabled={loading || !topic.trim() || !isOnline || slidesQuota.isLimitReached}
+                  className="w-full sm:w-auto gap-2"
+                >
+                  {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                  {loading ? "Building your deck…" : "Generate deck"}
+                </Button>
+              </div>
             ) : (
               <Link to="/sign-in">
-                <Button variant="outline" className="w-full sm:w-auto">Sign in to generate decks (3/day)</Button>
+                <Button variant="outline" className="w-full sm:w-auto">
+                  Sign in to generate decks ({slidesQuota.limit}/day)
+                </Button>
               </Link>
             )}
           </CardContent>

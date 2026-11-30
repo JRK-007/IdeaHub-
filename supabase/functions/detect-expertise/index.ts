@@ -1,52 +1,101 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { verifyClerkToken } from "../_shared/auth.ts";
 import { buildAppCorsHeaders } from "../_shared/cors.ts";
+import { consumeAiQuota } from "../_shared/aiQuota.ts";
+
+const json = (
+  body: Record<string, unknown>,
+  status: number,
+  corsHeaders: Record<string, string>,
+) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
 
 serve(async (req) => {
-  const corsHeaders = buildAppCorsHeaders(req).headers;
+  const { allowed: originAllowed, headers: corsHeaders } = buildAppCorsHeaders(req);
 
   if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: corsHeaders });
+    return new Response(null, { status: originAllowed ? 204 : 403, headers: corsHeaders });
+  }
+
+  if (!originAllowed) {
+    return json({ success: false, error: 'Origin not allowed.' }, 403, corsHeaders);
+  }
+
+  if (req.method !== 'POST') {
+    return json({ success: false, error: 'Method not allowed.' }, 405, corsHeaders);
   }
 
   try {
-    // Get authorization header and verify the token
-    const authHeader = req.headers.get('Authorization');
-    
     // Securely verify the Clerk JWT token with signature validation
+    let userId: string;
     try {
-      await verifyClerkToken(authHeader);
+      userId = await verifyClerkToken(req.headers.get('Authorization'));
     } catch (error) {
       console.log('Authentication failed:', error instanceof Error ? error.message : 'Unknown error');
-      return new Response(
-        JSON.stringify({ error: 'Authentication failed' }),
-        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      return json(
+        { success: false, error: 'Authentication required. Please sign in.' },
+        401,
+        corsHeaders,
       );
     }
 
-    const { background } = await req.json();
+    let body: Record<string, unknown> | null = null;
+    try {
+      const parsed = await req.json();
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>;
+      }
+    } catch {
+      return json({ success: false, error: 'Invalid JSON body.' }, 400, corsHeaders);
+    }
+
+    const background = body?.background;
 
     // Input validation
-    if (!background || typeof background !== 'string') {
-      return new Response(
-        JSON.stringify({ error: 'Background text is required' }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
+    if (!background || typeof background !== 'string' || !background.trim()) {
+      return json({ success: false, error: 'Background text is required' }, 400, corsHeaders);
     }
 
     if (background.length > 1000) {
-      return new Response(
-        JSON.stringify({ error: 'Background text too long (max 1000 characters)' }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      return json(
+        { success: false, error: 'Background text too long (max 1000 characters)' },
+        400,
+        corsHeaders,
       );
     }
 
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
-    if (!LOVABLE_API_KEY) {
-      console.error("LOVABLE_API_KEY not configured");
-      return new Response(
-        JSON.stringify({ error: 'AI service not configured' }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    if (!supabaseUrl || !serviceRoleKey || !LOVABLE_API_KEY) {
+      console.error("detect-expertise missing required server configuration");
+      return json({ success: false, error: 'AI service not configured' }, 500, corsHeaders);
+    }
+
+    const supa = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false },
+    });
+    const quotaCheck = await consumeAiQuota(supa, userId, 'expertise');
+    if (!quotaCheck.ok) {
+      return json(
+        {
+          success: false,
+          error: quotaCheck.error,
+          ...(quotaCheck.quota
+            ? {
+                quota: quotaCheck.quota,
+                limit: quotaCheck.quota.limit,
+                remaining: quotaCheck.quota.remaining,
+                resetAt: quotaCheck.quota.resetAt,
+              }
+            : {}),
+        },
+        quotaCheck.status,
+        corsHeaders,
       );
     }
 
@@ -119,15 +168,13 @@ Examples:
       .filter((s: unknown) => typeof s === 'string')
       .slice(0, 10);
 
-    return new Response(
-      JSON.stringify({ suggestions }),
-      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    return json(
+      { success: true, suggestions, quota: quotaCheck.quota },
+      200,
+      corsHeaders,
     );
   } catch (error) {
-    console.error("detect-expertise error");
-    return new Response(
-      JSON.stringify({ error: 'Internal server error' }),
-      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-    );
+    console.error("detect-expertise error:", error instanceof Error ? error.message : error);
+    return json({ success: false, error: 'Internal server error' }, 500, corsHeaders);
   }
 });

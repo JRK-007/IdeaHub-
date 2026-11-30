@@ -47,9 +47,12 @@ import { ProfileBadges } from "@/components/badges/ProfileBadges";
 import { toEducation, toExperience, toLinks } from "../../supabase/functions/_shared/profileShape";
 import { usePolicyAcceptance } from "@/hooks/usePolicyAcceptance";
 import { PolicyAcceptanceDialog } from "@/components/safety/PolicyAcceptanceDialog";
+import { useAiQuota } from "@/hooks/useAiQuota";
+import type { AiQuotaStatus } from "../../supabase/functions/_shared/aiLimits.ts";
 
 interface ExpertiseResponse {
   suggestions: string[];
+  quota?: Partial<AiQuotaStatus>;
 }
 
 interface ProfileLoaded {
@@ -113,6 +116,10 @@ const Profile = () => {
   const [lastResumePath, setLastResumePath] = useState<string | null>(null);
   const [lastResumeFileName, setLastResumeFileName] = useState<string | null>(null);
   const [importSteps, setImportSteps] = useState<ImportStep[] | null>(null);
+  const resumeQuota = useAiQuota("resume_parse");
+  const expertiseQuota = useAiQuota("expertise");
+  const [resumeLimitError, setResumeLimitError] = useState<string | null>(null);
+  const [expertiseLimitError, setExpertiseLimitError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isLoaded && !user) {
@@ -263,6 +270,16 @@ const Profile = () => {
       setResumeVerified(false);
       setLastResumePath(path);
       setLastResumeFileName(file.name);
+      if (resumeQuota.isLimitReached) {
+        setResumeLimitError(resumeQuota.limitMessage);
+        toast({
+          title: "Resume uploaded (AI scan limit reached)",
+          description: resumeQuota.limitMessage,
+          variant: "destructive",
+        });
+        return;
+      }
+
       toast({
         title: "✓ Resume uploaded",
         description: "Parsing your resume with AI...",
@@ -270,6 +287,7 @@ const Profile = () => {
 
       // Kick off AI parsing
       setParsingResume(true);
+      setResumeLimitError(null);
       try {
         const fileBase64 = await new Promise<string>((resolve, reject) => {
           const r = new FileReader();
@@ -286,6 +304,7 @@ const Profile = () => {
           data?: ParsedResume;
           error?: string;
           used_ocr?: boolean;
+          quota?: Partial<AiQuotaStatus>;
         }>("parse-resume", {
           body: {
             fileBase64,
@@ -295,8 +314,19 @@ const Profile = () => {
           },
         });
 
+        if (data?.quota) {
+          resumeQuota.applyServerQuota(data.quota);
+        }
+
         if (error || !data?.success || !data.data) {
-          throw new Error(error?.message || data?.error || "Failed to parse resume");
+          const errMessage = error?.message || data?.error || "Failed to parse resume";
+          if (errMessage.toLowerCase().includes("daily limit reached")) {
+            resumeQuota.markLimitReached();
+            setResumeLimitError(errMessage);
+          } else {
+            void resumeQuota.refresh();
+          }
+          throw new Error(errMessage);
         }
 
         setParsedResume(data.data);
@@ -482,6 +512,10 @@ const Profile = () => {
         setAiSuggestions([]);
         return;
       }
+      if (expertiseQuota.isLimitReached) {
+        setExpertiseLimitError(expertiseQuota.limitMessage);
+        return;
+      }
       setLoadingSuggestions(true);
       try {
         const { data, error } = await invokeFunction<ExpertiseResponse>(
@@ -490,7 +524,20 @@ const Profile = () => {
             body: { background },
           },
         );
-        if (!error && data) {
+        if (data?.quota) {
+          expertiseQuota.applyServerQuota(data.quota);
+          setExpertiseLimitError(null);
+        }
+        if (error) {
+          if (error.message.toLowerCase().includes("daily limit reached")) {
+            expertiseQuota.markLimitReached();
+            setExpertiseLimitError(error.message);
+          } else {
+            void expertiseQuota.refresh();
+          }
+          return;
+        }
+        if (data) {
           const newSuggestions = (data.suggestions || []).filter(
             (s: string) => !profileData.expertise.includes(s),
           );
@@ -502,7 +549,15 @@ const Profile = () => {
         setLoadingSuggestions(false);
       }
     }, 1000),
-    [profileData.expertise, invokeFunction],
+    [
+      profileData.expertise,
+      invokeFunction,
+      expertiseQuota.isLimitReached,
+      expertiseQuota.limitMessage,
+      expertiseQuota.applyServerQuota,
+      expertiseQuota.markLimitReached,
+      expertiseQuota.refresh,
+    ],
   );
 
   const markDirty = (data: { background: string; expertise: string[] }) => {
@@ -624,10 +679,21 @@ const Profile = () => {
                   className="min-h-[120px] bg-background text-foreground"
                   maxLength={1000}
                 />
-                <span className="text-xs text-muted-foreground">
-                  {profileData.background.length}/1000
-                </span>
+                <div className="flex flex-wrap items-center justify-between gap-2 mt-1">
+                  <span className="text-xs text-muted-foreground">
+                    {profileData.background.length}/1000
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {expertiseQuota.remaining}/{expertiseQuota.limit} AI suggestion checks left today
+                  </span>
+                </div>
               </div>
+
+              {(expertiseQuota.isLimitReached || expertiseLimitError) && (
+                <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                  {expertiseLimitError || expertiseQuota.limitMessage}
+                </div>
+              )}
 
               {(loadingSuggestions || aiSuggestions.length > 0) && (
                 <div className="p-4 rounded-lg bg-primary/5 border border-primary/20">
@@ -767,10 +833,20 @@ const Profile = () => {
                   </Badge>
                 ))}
             </h2>
-            <p className="text-sm text-muted-foreground mb-4">
-              Upload your resume (PDF or DOCX, max 10MB). It fills your profile
-              automatically. Check the details after upload.
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <p className="text-sm text-muted-foreground">
+                Upload your resume (PDF or DOCX, max 10MB). It fills your profile
+                automatically. Check the details after upload.
+              </p>
+              <span className="text-xs font-medium text-muted-foreground">
+                {resumeQuota.remaining}/{resumeQuota.limit} AI resume scans left today
+              </span>
+            </div>
+            {(resumeQuota.isLimitReached || resumeLimitError) && (
+              <div className="mb-4 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
+                {resumeLimitError || resumeQuota.limitMessage} You can still store your file and edit sections manually.
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-3">
               <input
                 ref={resumeInputRef}

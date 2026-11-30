@@ -2,8 +2,8 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { verifyClerkToken } from "../_shared/auth.ts";
 import { buildAppCorsHeaders } from "../_shared/cors.ts";
+import { consumeAiQuota } from "../_shared/aiQuota.ts";
 
-const CHAT_DAILY_LIMIT = 20;
 const MAX_BODY_BYTES = 7_500_000;
 const MAX_MESSAGE_CHARS = 2000;
 const MAX_CONTEXT_CHARS = 500;
@@ -195,36 +195,26 @@ serve(async (req) => {
     );
   }
 
-  // Enforce per-user daily chat limit (20/day) in database
+  // Enforce per-user daily chat limit in database
   const supa = createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false },
   });
-  const { data: quota, error: quotaError } = await supa.rpc("consume_ai_daily_quota", {
-    p_user_id: userId,
-    p_feature: "chat",
-    p_limit: CHAT_DAILY_LIMIT,
-  });
-
-  if (quotaError) {
-    console.error(`[${fn}] Quota check error:`, quotaError.message);
-    return jsonResponse(
-      { success: false, error: "Could not verify usage limit. Please try again." },
-      500,
-      cors,
-    );
-  }
-
-  const quotaResult = quota as { allowed?: boolean; reset_at?: string } | null;
-  if (!quotaResult?.allowed) {
+  const quotaCheck = await consumeAiQuota(supa, userId, "chat");
+  if (!quotaCheck.ok) {
     return jsonResponse(
       {
         success: false,
-        error: `Daily chat limit reached (${CHAT_DAILY_LIMIT}/${CHAT_DAILY_LIMIT} messages used today). Your limit resets tomorrow.`,
-        limit: CHAT_DAILY_LIMIT,
-        remaining: 0,
-        resetAt: quotaResult?.reset_at ?? null,
+        error: quotaCheck.error,
+        ...(quotaCheck.quota
+          ? {
+              quota: quotaCheck.quota,
+              limit: quotaCheck.quota.limit,
+              remaining: quotaCheck.quota.remaining,
+              resetAt: quotaCheck.quota.resetAt,
+            }
+          : {}),
       },
-      429,
+      quotaCheck.status,
       cors,
     );
   }
@@ -341,7 +331,7 @@ ${validation.context ? `\nContext about the user: ${validation.context}` : ""}`.
       );
     }
 
-    return jsonResponse({ success: true, message: answer }, 200, cors);
+    return jsonResponse({ success: true, message: answer, quota: quotaCheck.quota }, 200, cors);
   } catch (err) {
     console.error(
       `[${fn}] Unexpected error:`,

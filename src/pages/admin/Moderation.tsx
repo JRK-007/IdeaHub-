@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Navigate } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { useUser } from "@clerk/react";
 import { supabase } from "@/integrations/supabase/client";
 import { useClerkSupabase } from "@/hooks/useClerkSupabase";
@@ -34,6 +34,7 @@ import {
   Eye,
   EyeOff,
   Flag,
+  Globe,
   Loader2,
   RefreshCw,
   ShieldAlert,
@@ -295,10 +296,18 @@ export default function ModerationPage() {
               </p>
             </div>
           </div>
-          <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
-            <RefreshCw className={`mr-1.5 h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" asChild>
+              <Link to="/admin/external-resources">
+                <Globe className="mr-1.5 h-4 w-4" />
+                External Links
+              </Link>
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
+              <RefreshCw className={`mr-1.5 h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+              Refresh
+            </Button>
+          </div>
         </div>
 
         <Tabs defaultValue="reports">

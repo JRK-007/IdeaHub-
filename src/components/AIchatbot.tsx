@@ -13,6 +13,8 @@ import { usePortalAccess } from '@/hooks/usePortalAccess';
 import { portalPersona } from '@/lib/portals';
 import { useVoiceChat } from '@/hooks/useVoiceChat';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
+import { useAiQuota } from '@/hooks/useAiQuota';
+import type { AiQuotaStatus } from '../../supabase/functions/_shared/aiLimits.ts';
 
 const SUPABASE_URL =
   (import.meta.env.VITE_SUPABASE_URL as string | undefined) ||
@@ -53,6 +55,14 @@ const AIChatbot = () => {
   const { portalKey, config: portalConfig } = usePortalAccess();
   const voice = useVoiceChat((text) => setInput(text));
   const isOnline = useOnlineStatus();
+  const chatQuota = useAiQuota('chat');
+  const { refresh: refreshChatQuota } = chatQuota;
+
+  useEffect(() => {
+    if (isOpen && isSignedIn) {
+      void refreshChatQuota();
+    }
+  }, [isOpen, isSignedIn, refreshChatQuota]);
 
   const handleImagePick = async (file?: File | null) => {
     if (!file) return;
@@ -163,7 +173,12 @@ const AIChatbot = () => {
       });
 
       const raw = await response.text();
-      let payload: { success?: boolean; message?: string; error?: string } = {};
+      let payload: {
+        success?: boolean;
+        message?: string;
+        error?: string;
+        quota?: Partial<AiQuotaStatus>;
+      } = {};
       try {
         payload = raw ? JSON.parse(raw) : {};
       } catch (parseErr) {
@@ -179,6 +194,12 @@ const AIChatbot = () => {
         };
       }
 
+      if (payload.quota) {
+        chatQuota.applyServerQuota(payload.quota);
+      } else if (response.status === 429) {
+        chatQuota.markLimitReached();
+      }
+
       if (!response.ok || payload.success === false) {
         console.error('[AIchatbot] Edge function error', {
           status: response.status,
@@ -189,7 +210,7 @@ const AIChatbot = () => {
           (response.status === 401 || response.status === 403
             ? 'Authentication required. Please sign in again.'
             : response.status === 429
-              ? 'Daily chat limit reached. Please try again tomorrow.'
+              ? chatQuota.limitMessage
               : response.status === 402
                 ? 'AI service quota exceeded.'
                 : response.status >= 500
@@ -231,6 +252,14 @@ const AIChatbot = () => {
       toast({
         title: 'You are offline',
         description: 'Reconnect to the internet to chat with the AI assistant.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    if (isSignedIn && chatQuota.isLimitReached) {
+      toast({
+        title: 'Daily limit reached',
+        description: chatQuota.limitMessage,
         variant: 'destructive',
       });
       return;
@@ -346,7 +375,10 @@ const AIChatbot = () => {
                 <Sparkles className="h-5 w-5 text-primary shrink-0" />
                 <span className="truncate">IdeaHub+ AI Assistant</span>
               </span>
-              <span className="text-xs font-normal text-muted-foreground truncate">{portalConfig.name} mode</span>
+              <span className="text-xs font-normal text-muted-foreground truncate">
+                {portalConfig.name} mode
+                {isSignedIn ? ` · ${chatQuota.remaining}/${chatQuota.limit} left today` : ''}
+              </span>
             </CardTitle>
             <div className="flex items-center gap-1 shrink-0">
               {voice.ttsSupported && (
@@ -438,7 +470,7 @@ const AIChatbot = () => {
                           size="sm"
                           className="text-xs p-2.5 h-auto whitespace-normal text-left justify-start"
                           onClick={() => handleBuiltInQuestion(question)}
-                          disabled={isLoading || !isOnline}
+                          disabled={isLoading || !isOnline || chatQuota.isLimitReached}
                         >
                           {question}
                         </Button>
@@ -451,7 +483,7 @@ const AIChatbot = () => {
                 {!isSignedIn && (
                   <div className="space-y-3 p-4 bg-muted/40 rounded-lg border border-border/60 text-center">
                     <p className="text-sm text-muted-foreground">
-                      Sign in to chat with the IdeaHub+ AI assistant (20 requests/day).
+                      Sign in to chat with the IdeaHub+ AI assistant ({chatQuota.limit} messages/day).
                     </p>
                     <Link to="/sign-in">
                       <Button className="w-full h-9 text-xs">Sign in to continue</Button>
@@ -497,6 +529,11 @@ const AIChatbot = () => {
               <>
                 <Separator />
                 <div className="p-4 space-y-2">
+                  {chatQuota.isLimitReached && (
+                    <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                      {chatQuota.limitMessage}
+                    </div>
+                  )}
                   {attachedImage && (
                     <div className="relative inline-block">
                       <img src={attachedImage} alt="Selected attachment preview" className="h-16 rounded-md border border-border" />
@@ -526,7 +563,7 @@ const AIChatbot = () => {
                       variant="outline"
                       size="icon"
                       onClick={() => fileInputRef.current?.click()}
-                      disabled={isLoading}
+                      disabled={isLoading || chatQuota.isLimitReached}
                       aria-label="Attach an image"
                     >
                       <ImagePlus className="h-4 w-4" />
@@ -536,7 +573,7 @@ const AIChatbot = () => {
                         variant={voice.listening ? 'default' : 'outline'}
                         size="icon"
                         onClick={voice.toggleListening}
-                        disabled={isLoading}
+                        disabled={isLoading || chatQuota.isLimitReached}
                         aria-label={voice.listening ? 'Stop dictation' : 'Speak your question'}
                       >
                         {voice.listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
@@ -547,13 +584,19 @@ const AIChatbot = () => {
                       onChange={(e) => setInput(e.target.value.slice(0, 2000))}
                       onKeyPress={handleKeyPress}
                       maxLength={2000}
-                      placeholder={voice.listening ? 'Listening…' : 'Ask, speak, or attach a photo…'}
-                      disabled={isLoading}
+                      placeholder={
+                        chatQuota.isLimitReached
+                          ? 'Daily limit reached — resets tomorrow'
+                          : voice.listening
+                            ? 'Listening…'
+                            : 'Ask, speak, or attach a photo…'
+                      }
+                      disabled={isLoading || chatQuota.isLimitReached}
                       className="flex-1"
                     />
                     <Button
                       onClick={() => sendMessage()}
-                      disabled={(!input.trim() && !attachedImage) || isLoading}
+                      disabled={(!input.trim() && !attachedImage) || isLoading || chatQuota.isLimitReached}
                       size="icon"
                       aria-label="Send message"
                     >
