@@ -17,6 +17,7 @@ import scienceTechImage from "@/assets/science-tech.jpg";
 import artsCreativityImage from "@/assets/arts-creativity.jpg";
 import sportsFitnessImage from "@/assets/sports-fitness.jpg";
 import { motion } from "framer-motion";
+import { Link } from "react-router-dom";
 
 const interests = [
   {
@@ -25,8 +26,7 @@ const interests = [
     description: "Explore STEM fields, coding, AI, and scientific research",
     image: scienceTechImage,
     icon: Microscope,
-    members: "2.5K students",
-    color: "bg-gradient-info",
+color: "bg-gradient-info",
     tags: ["Physics", "Chemistry", "Programming", "AI"]
   },
   {
@@ -35,8 +35,7 @@ const interests = [
     description: "Express yourself through art, music, writing, and design",
     image: artsCreativityImage,
     icon: Palette,
-    members: "1.8K students",
-    color: "bg-gradient-primary",
+color: "bg-gradient-primary",
     tags: ["Drawing", "Music", "Writing", "Design"]
   },
   {
@@ -45,8 +44,7 @@ const interests = [
     description: "Stay active, compete, and build healthy habits",
     image: sportsFitnessImage,
     icon: Trophy,
-    members: "3.2K students",  
-    color: "bg-gradient-success",
+color: "bg-gradient-success",
     tags: ["Football", "Basketball", "Fitness", "Yoga"]
   },
   {
@@ -54,8 +52,7 @@ const interests = [
     title: "Business & Entrepreneurship",
     description: "Learn about startups, finance, and business strategy",
     icon: Globe,
-    members: "1.5K students",
-    color: "bg-orange-500",
+color: "bg-orange-500",
     tags: ["Startups", "Finance", "Marketing", "Leadership"]
   },
   {
@@ -63,8 +60,7 @@ const interests = [
     title: "Social Impact",
     description: "Make a difference through volunteering and social work",
     icon: Heart,
-    members: "900 students",
-    color: "bg-pink-500",
+color: "bg-pink-500",
     tags: ["Volunteering", "Environment", "Community", "NGO"]
   },
   {
@@ -72,8 +68,7 @@ const interests = [
     title: "Digital Media",
     description: "Create content, edit videos, and build your online presence",
     icon: Camera,
-    members: "2.1K students",
-    color: "bg-purple-500",
+color: "bg-purple-500",
     tags: ["Photography", "Video", "Social Media", "Podcasting"]
   }
 ];
@@ -113,11 +108,6 @@ const InterestCategories = () => {
                       className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-300"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent"></div>
-                    <div className="absolute top-4 right-4">
-                      <Badge variant="secondary" className="bg-white/90 text-foreground">
-                        {interest.members}
-                      </Badge>
-                    </div>
                   </div>
                 )}
                 
@@ -128,11 +118,6 @@ const InterestCategories = () => {
                     </div>
                     <CardTitle className="text-xl">{interest.title}</CardTitle>
                   </div>
-                  {!interest.image && (
-                    <Badge variant="secondary" className="w-fit">
-                      {interest.members}
-                    </Badge>
-                  )}
                   <CardDescription className="text-base">
                     {interest.description}
                   </CardDescription>
@@ -147,8 +132,8 @@ const InterestCategories = () => {
                     ))}
                   </div>
                   
-                  <Button className="w-full hover-lift hover:scale-105 transition-all" variant="outline">
-                    Join Community
+                  <Button asChild className="w-full" variant="outline">
+                    <Link to={`/explore?q=${encodeURIComponent(interest.tags[0])}`}>Find communities</Link>
                   </Button>
                 </CardContent>
               </Card>
@@ -164,8 +149,8 @@ const InterestCategories = () => {
           transition={{ duration: 0.6 }}
           className="text-center mt-12"
         >
-          <Button variant="glow" size="lg" className="hover-lift hover:scale-105 transition-all">
-            View All Categories
+          <Button asChild size="lg">
+            <Link to="/explore">View all communities</Link>
           </Button>
         </motion.div>
       </div>

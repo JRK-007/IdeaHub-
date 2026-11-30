@@ -45,6 +45,7 @@ export const authAppearance = {
   options: { socialButtonsVariant: "blockButton" as const },
   elements: {
     rootBox: "w-full",
+    cardBox: "w-full max-w-full shadow-none",
     card: "bg-transparent shadow-none w-full p-0",
     headerTitle: "hidden",
     headerSubtitle: "hidden",

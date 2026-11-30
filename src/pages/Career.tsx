@@ -385,8 +385,8 @@ export default function Career() {
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 font-medium text-foreground">
-                        <Clock className="h-3.5 w-3.5" />
-                        Uploaded · Pending verification
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Resume uploaded
                       </span>
                     )
                   ) : (

@@ -1,4 +1,5 @@
 import Header from "@/components/Header";
+import Footer from "@/components/Footer";
 import PortalDashboard from "@/components/portal/PortalDashboard";
 import { Show, RedirectToSignIn } from "@clerk/react";
 
@@ -14,6 +15,7 @@ export default function Portal() {
           <RedirectToSignIn />
         </Show>
       </main>
+      <Footer />
     </div>
   );
 }

@@ -1,17 +1,4 @@
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { 
-  BookOpen, 
-  Mail, 
-  Phone, 
-  MapPin,
-  Facebook,
-  Twitter,
-  Instagram,
-  Youtube,
-  Linkedin,
-  Globe
-} from "lucide-react";
+import { BookOpen, Mail, Twitter, Instagram, Linkedin, Globe } from "lucide-react";
 import { motion } from "framer-motion";
 import { Link } from "react-router-dom";
 import LogoLoop from "./LogoLoop";
@@ -35,44 +22,30 @@ const Footer = () => {
               </div>
               <span className="font-bold text-xl">IdeaHub+</span>
             </div>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm text-background/70">
               Empowering students to discover their passions, connect with peers, 
               and build the future through collaborative learning.
             </p>
-            <div className="flex space-x-3">
-              <Button variant="ghost" size="icon" className="text-background hover:text-primary hover:scale-110 transition-all">
-                <Facebook className="w-4 h-4" />
-              </Button>
-              <Button variant="ghost" size="icon" className="text-background hover:text-primary hover:scale-110 transition-all">
-                <Twitter className="w-4 h-4" />
-              </Button>
-              <Button variant="ghost" size="icon" className="text-background hover:text-primary hover:scale-110 transition-all">
-                <Instagram className="w-4 h-4" />
-              </Button>
-              <Button variant="ghost" size="icon" className="text-background hover:text-primary hover:scale-110 transition-all">
-                <Youtube className="w-4 h-4" />
-              </Button>
-            </div>
           </div>
           
           {/* Quick Links */}
           <div className="space-y-4">
             <h3 className="font-semibold text-lg">Quick Links</h3>
             <nav className="space-y-2">
-              <Link to="/explore" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
+              <Link to="/explore" className="block text-sm text-background/70 hover:text-primary transition-colors">
                 Explore Interests
               </Link>
-              <Link to="/my-communities" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
+              <Link to="/my-communities" className="block text-sm text-background/70 hover:text-primary transition-colors">
                 Study Groups
               </Link>
-              <Link to="/study-materials" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
+              <Link to="/study-materials" className="block text-sm text-background/70 hover:text-primary transition-colors">
                 Study Materials
               </Link>
-              <Link to="/career" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
+              <Link to="/career" className="block text-sm text-background/70 hover:text-primary transition-colors">
                 Career Guidance
               </Link>
-              <Link to="/goals" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
-                Quizzes &amp; Goals
+              <Link to="/goals" className="block text-sm text-background/70 hover:text-primary transition-colors">
+                Goals
               </Link>
             </nav>
           </div>
@@ -81,40 +54,40 @@ const Footer = () => {
           <div className="space-y-4">
             <h3 className="font-semibold text-lg">Support</h3>
             <nav className="space-y-2">
-              <Link to="/safe-community" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
+              <Link to="/safe-community" className="block text-sm text-background/70 hover:text-primary transition-colors">
                 Terms &amp; Safety Guidelines
               </Link>
-              <Link to="/privacy" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
+              <Link to="/privacy" className="block text-sm text-background/70 hover:text-primary transition-colors">
                 Privacy Policy
               </Link>
-              <Link to="/delete-account" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
+              <Link to="/delete-account" className="block text-sm text-background/70 hover:text-primary transition-colors">
                 Delete Account
               </Link>
-              <Link to="/settings" className="block text-sm text-muted-foreground hover:text-primary transition-colors">
+              <Link to="/settings" className="block text-sm text-background/70 hover:text-primary transition-colors">
                 Account Settings
               </Link>
-              <Link to="/about-founders" className="block text-sm text-muted-foreground hover:text-primary transition-colors font-medium">
+              <Link to="/about-founders" className="block text-sm text-background/70 hover:text-primary transition-colors font-medium">
                 About the Founder
               </Link>
             </nav>
           </div>
           
-          {/* Newsletter */}
+          {/* Student tools */}
           <div className="space-y-4">
-            <h3 className="font-semibold text-lg">Stay Updated</h3>
-            <p className="text-sm text-muted-foreground">
-              Get the latest updates on new features, study materials, and community events.
-            </p>
-            <div className="space-y-2">
-              <Input 
-                type="email" 
-                placeholder="Enter your email"
-                className="bg-background text-foreground"
-              />
-              <Button variant="glow" className="w-full hover-lift hover:scale-105 transition-all">
-                Subscribe
-              </Button>
-            </div>
+            <h3 className="font-semibold text-lg">Student Tools</h3>
+            <nav className="space-y-2">
+              {[
+                { to: "/tools", label: "All AI & study tools" },
+                { to: "/tools/ppt-maker", label: "PPT Maker" },
+                { to: "/quizzes", label: "Quizzes" },
+                { to: "/goals", label: "Goals & Pomodoro" },
+                { to: "/achievements", label: "Achievements" },
+              ].map((item) => (
+                <Link key={item.to} to={item.to} className="block text-sm text-background/70 hover:text-primary transition-colors">
+                  {item.label}
+                </Link>
+              ))}
+            </nav>
           </div>
         </div>
         
@@ -122,7 +95,7 @@ const Footer = () => {
         <div className="border-t border-muted mt-12 pt-8 mb-8">
           <div className="text-center mb-6">
             <h3 className="font-semibold text-lg mb-2">Connect with the Founder</h3>
-            <p className="text-sm text-muted-foreground">Follow Rahul Krishna J's journey</p>
+            <p className="text-sm text-background/70">Follow Rahul Krishna J's journey</p>
           </div>
           <LogoLoop
             logos={[
@@ -169,7 +142,7 @@ const Footer = () => {
             gap={48}
             pauseOnHover={true}
             scaleOnHover={true}
-            fadeOut={true}
+            fadeOut={false}
             ariaLabel="Founder's social media links"
           />
         </div>
@@ -177,10 +150,10 @@ const Footer = () => {
         {/* Bottom Section */}
         <div className="border-t border-muted pt-8">
           <div className="flex flex-col md:flex-row justify-between items-center gap-4 text-center md:text-left">
-            <div className="text-sm text-muted-foreground">
-              © 2024 IdeaHub+. All rights reserved. Made with ❤️ for students worldwide.
+            <div className="text-sm text-background/70">
+              © {new Date().getFullYear()} IdeaHub+. All rights reserved. Made with ❤️ for students worldwide.
             </div>
-            <div className="flex flex-wrap items-center justify-center md:justify-end gap-4 sm:gap-6 text-sm text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-center md:justify-end gap-4 sm:gap-6 text-sm text-background/70">
               <a
                 href="mailto:ideahubplus@zohomail.in"
                 className="flex items-center gap-2 hover:text-primary transition-colors break-all"
@@ -188,10 +161,6 @@ const Footer = () => {
                 <Mail className="w-4 h-4 shrink-0" />
                 ideahubplus@zohomail.in
               </a>
-              <div className="flex items-center gap-2 shrink-0">
-                <Phone className="w-4 h-4 shrink-0" />
-                +1 (555) 123-4567
-              </div>
             </div>
           </div>
         </div>

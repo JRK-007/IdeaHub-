@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { motion } from "framer-motion";
 import Header from "@/components/Header";
+import Footer from "@/components/Footer";
 import Background3D from "@/components/Background3D";
 import {
   Brain,
@@ -116,6 +117,167 @@ const Tools = () => {
       category: "Research",
       url: "https://www.perplexity.ai",
     },
+    {
+      name: "NotebookLM",
+      description: "Ask questions about your own notes and PDFs",
+      icon: <Brain className="w-6 h-6" />,
+      category: "Research",
+      url: "https://notebooklm.google.com",
+    },
+    {
+      name: "Google Scholar",
+      description: "Search research papers and citations",
+      icon: <FileText className="w-6 h-6" />,
+      category: "Research",
+      url: "https://scholar.google.com",
+    },
+    {
+      name: "Zotero",
+      description: "Free reference and citation manager",
+      icon: <BookOpen className="w-6 h-6" />,
+      category: "Research",
+      url: "https://www.zotero.org",
+    },
+    {
+      name: "NCERT Textbooks",
+      description: "Official school textbooks, free to download (Class 1-12)",
+      icon: <BookOpen className="w-6 h-6" />,
+      category: "Free Books & Courses",
+      url: "https://ncert.nic.in/textbook.php",
+    },
+    {
+      name: "National Digital Library",
+      description: "Government of India library of books, notes and papers",
+      icon: <BookOpen className="w-6 h-6" />,
+      category: "Free Books & Courses",
+      url: "https://ndl.iitkgp.ac.in",
+    },
+    {
+      name: "NPTEL",
+      description: "Free IIT and IISc video courses and notes",
+      icon: <Video className="w-6 h-6" />,
+      category: "Free Books & Courses",
+      url: "https://nptel.ac.in",
+    },
+    {
+      name: "SWAYAM",
+      description: "Government of India online courses",
+      icon: <Video className="w-6 h-6" />,
+      category: "Free Books & Courses",
+      url: "https://swayam.gov.in",
+    },
+    {
+      name: "OpenStax",
+      description: "Free peer-reviewed college textbooks",
+      icon: <BookOpen className="w-6 h-6" />,
+      category: "Free Books & Courses",
+      url: "https://openstax.org",
+    },
+    {
+      name: "MIT OpenCourseWare",
+      description: "Lecture notes and exams from MIT courses",
+      icon: <FileText className="w-6 h-6" />,
+      category: "Free Books & Courses",
+      url: "https://ocw.mit.edu",
+    },
+    {
+      name: "Khan Academy",
+      description: "Free lessons and practice for school and college",
+      icon: <Video className="w-6 h-6" />,
+      category: "Free Books & Courses",
+      url: "https://www.khanacademy.org",
+    },
+    {
+      name: "Overleaf",
+      description: "Write reports and papers in LaTeX",
+      icon: <PenTool className="w-6 h-6" />,
+      category: "Writing",
+      url: "https://www.overleaf.com",
+    },
+    {
+      name: "GeoGebra",
+      description: "Graphs, geometry and algebra",
+      icon: <Calculator className="w-6 h-6" />,
+      category: "Math & Science",
+      url: "https://www.geogebra.org",
+    },
+    {
+      name: "Desmos",
+      description: "Online graphing calculator",
+      icon: <Calculator className="w-6 h-6" />,
+      category: "Math & Science",
+      url: "https://www.desmos.com/calculator",
+    },
+    {
+      name: "LeetCode",
+      description: "Coding interview practice",
+      icon: <Code className="w-6 h-6" />,
+      category: "Coding",
+      url: "https://leetcode.com",
+    },
+    {
+      name: "HackerRank",
+      description: "Coding practice and skill tests",
+      icon: <Code className="w-6 h-6" />,
+      category: "Coding",
+      url: "https://www.hackerrank.com",
+    },
+    {
+      name: "Google Colab",
+      description: "Run Python notebooks in the browser",
+      icon: <Code className="w-6 h-6" />,
+      category: "Coding",
+      url: "https://colab.research.google.com",
+    },
+    {
+      name: "Wokwi",
+      description: "Simulate Arduino, ESP32 and STM32 boards",
+      icon: <Code className="w-6 h-6" />,
+      category: "Electronics & Design",
+      url: "https://wokwi.com",
+    },
+    {
+      name: "Falstad Circuit Simulator",
+      description: "Interactive circuit simulation",
+      icon: <Calculator className="w-6 h-6" />,
+      category: "Electronics & Design",
+      url: "https://www.falstad.com/circuit/",
+    },
+    {
+      name: "Tinkercad",
+      description: "3D design and beginner circuits",
+      icon: <Image className="w-6 h-6" />,
+      category: "Electronics & Design",
+      url: "https://www.tinkercad.com",
+    },
+    {
+      name: "Anki",
+      description: "Spaced-repetition flashcards",
+      icon: <Brain className="w-6 h-6" />,
+      category: "Productivity",
+      url: "https://apps.ankiweb.net",
+    },
+    {
+      name: "Excalidraw",
+      description: "Quick diagrams and whiteboard",
+      icon: <PenTool className="w-6 h-6" />,
+      category: "Productivity",
+      url: "https://excalidraw.com",
+    },
+    {
+      name: "draw.io",
+      description: "Flowcharts and block diagrams",
+      icon: <PenTool className="w-6 h-6" />,
+      category: "Productivity",
+      url: "https://app.diagrams.net",
+    },
+    {
+      name: "Canva",
+      description: "Posters, slides and graphics",
+      icon: <Image className="w-6 h-6" />,
+      category: "Creative",
+      url: "https://www.canva.com",
+    },
   ];
 
   const categories = Array.from(new Set(aiTools.map((tool) => tool.category)));
@@ -134,10 +296,10 @@ const Tools = () => {
           {/* Header */}
           <div className="mb-8">
             <h1 className="text-4xl font-bold bg-gradient-primary bg-clip-text text-transparent mb-2">
-              AI Tools for Students
+              Student Tools
             </h1>
             <p className="text-muted-foreground text-lg">
-              Discover powerful AI tools to enhance your learning and productivity
+              AI assistants, free books and courses, and study tools. Links open the official sites.
             </p>
           </div>
 
@@ -155,7 +317,7 @@ const Tools = () => {
                       key={tool.name}
                       initial={{ opacity: 0, y: 20 }}
                       animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.3, delay: index * 0.1 }}
+                      transition={{ duration: 0.3, delay: Math.min(index, 5) * 0.05 }}
                     >
                       <Card className="hover-lift h-full">
                         <CardHeader>
@@ -193,6 +355,7 @@ const Tools = () => {
           ))}
         </motion.div>
       </main>
+      <Footer />
     </div>
   );
 };

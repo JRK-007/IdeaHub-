@@ -1,6 +1,5 @@
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Users, BookOpen, Target, MessageCircle } from "lucide-react";
+import { Users, BookOpen } from "lucide-react";
 import { Link } from "react-router-dom";
 import heroImage from "@/assets/hero-students.jpg";
 import { motion } from "framer-motion";
@@ -70,44 +69,6 @@ const Hero = () => {
           </Link>
         </motion.div>
         
-        {/* Stats Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 max-w-4xl mx-auto">
-          <motion.div
-            initial={{ opacity: 0, scale: 0.8, y: 20 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.8 }}
-          >
-            <Card className="glass-card card-3d floating-3d p-6 text-center hover:scale-105 transition-transform cursor-pointer bg-white/20 backdrop-blur-md border-white/30">
-              <Target className="w-8 h-8 mx-auto mb-3 text-yellow-300 drop-shadow-[0_2px_4px_rgba(0,0,0,0.3)]" />
-              <div className="text-2xl font-bold text-white">10K+</div>
-              <div className="text-sm text-white/90 font-semibold">Active Students</div>
-            </Card>
-          </motion.div>
-          
-          <motion.div
-            initial={{ opacity: 0, scale: 0.8, y: 20 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 1 }}
-          >
-            <Card className="glass-card card-3d floating-3d p-6 text-center hover:scale-105 transition-transform cursor-pointer bg-white/20 backdrop-blur-md border-white/30" style={{ animationDelay: '0.5s' }}>
-              <Users className="w-8 h-8 mx-auto mb-3 text-green-300 drop-shadow-[0_2px_4px_rgba(0,0,0,0.3)]" />
-              <div className="text-2xl font-bold text-white">500+</div>
-              <div className="text-sm text-white/90 font-semibold">Study Groups</div>
-            </Card>
-          </motion.div>
-          
-          <motion.div
-            initial={{ opacity: 0, scale: 0.8, y: 20 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 1.2 }}
-          >
-            <Card className="glass-card card-3d floating-3d p-6 text-center hover:scale-105 transition-transform cursor-pointer bg-white/20 backdrop-blur-md border-white/30" style={{ animationDelay: '1s' }}>
-              <MessageCircle className="w-8 h-8 mx-auto mb-3 text-blue-300 drop-shadow-[0_2px_4px_rgba(0,0,0,0.3)]" />
-              <div className="text-2xl font-bold text-white">50+</div>
-              <div className="text-sm text-white/90 font-semibold">Interest Categories</div>
-            </Card>
-          </motion.div>
-        </div>
       </div>
     </section>
   );

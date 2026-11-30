@@ -16,7 +16,6 @@ import {
   Loader2,
   FileText,
   CheckCircle2,
-  Clock,
 } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import Header from "@/components/Header";
@@ -44,6 +43,7 @@ import { ResumeReviewDialog, type ParsedResume } from "@/components/profile/Resu
 import { ResumeImportProgress, type ImportStep } from "@/components/profile/ResumeImportProgress";
 import { ResumeImportHistory } from "@/components/profile/ResumeImportHistory";
 import { VisibilitySection } from "@/components/profile/VisibilitySection";
+import { ProfileBadges } from "@/components/badges/ProfileBadges";
 import { toEducation, toExperience, toLinks } from "../../supabase/functions/_shared/profileShape";
 import { usePolicyAcceptance } from "@/hooks/usePolicyAcceptance";
 import { PolicyAcceptanceDialog } from "@/components/safety/PolicyAcceptanceDialog";
@@ -747,6 +747,10 @@ const Profile = () => {
             />
           )}
 
+          <Card className="p-6 bg-card/50 backdrop-blur-sm border-border/50">
+            <ProfileBadges userId={user.id} own />
+          </Card>
+
           {/* Resume Upload */}
           <Card id="resume" className="p-6 bg-card/50 backdrop-blur-sm border-border/50 scroll-mt-24">
             <h2 className="text-xl font-semibold mb-4 flex items-center gap-2 text-foreground">
@@ -759,13 +763,13 @@ const Profile = () => {
                   </Badge>
                 ) : (
                   <Badge variant="outline" className="ml-2">
-                    <Clock className="w-3 h-3 mr-1" /> Pending verification
+                    <CheckCircle2 className="w-3 h-3 mr-1" /> Uploaded
                   </Badge>
                 ))}
             </h2>
             <p className="text-sm text-muted-foreground mb-4">
-              Upload your resume (PDF or DOCX, max 10MB). It will be reviewed and
-              marked verified.
+              Upload your resume (PDF or DOCX, max 10MB). It fills your profile
+              automatically. Check the details after upload.
             </p>
             <div className="flex flex-wrap items-center gap-3">
               <input

@@ -8,7 +8,7 @@ import {
   Menu,
   BookOpen,
   Users,
-  Trophy,
+  ArrowLeft,
   Settings,
   Moon,
   Sun,
@@ -17,7 +17,7 @@ import {
   Compass,
 } from "lucide-react";
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTheme } from "@/components/theme-provider";
 import { useNotifications } from "@/hooks/useNotifications";
@@ -36,11 +36,24 @@ const Header = () => {
   const { unreadCount } = useNotifications();
 
   const closeMenu = () => setIsMenuOpen(false);
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  // `idx` is the position in this app's history; 0 means there is nothing to go back to.
+  const goBack = () => {
+    if ((window.history.state?.idx ?? 0) > 0) navigate(-1);
+    else navigate("/");
+  };
 
   return (
     <header className="sticky top-0 z-50 w-full border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
       <div className="container mx-auto px-3 sm:px-4">
         <div className="flex h-16 items-center justify-between gap-2">
+          {pathname !== "/" && (
+            <Button variant="ghost" size="icon" onClick={goBack} aria-label="Go back" title="Go back" className="h-10 w-10 shrink-0">
+              <ArrowLeft className="w-5 h-5" />
+            </Button>
+          )}
+
           {/* Logo */}
           <Link to="/" className="flex items-center gap-2 group min-w-0 shrink">
             <div className="w-8 h-8 shrink-0 bg-gradient-primary rounded-lg flex items-center justify-center">
@@ -73,11 +86,6 @@ const Header = () => {
                 {t("header.goals")}
               </Button>
             </Link>
-            <Link to="/tools">
-              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold">
-                AI Tools
-              </Button>
-            </Link>
             <Link to="/portal">
               <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold">
                 My Portal
@@ -86,15 +94,24 @@ const Header = () => {
           </nav>
 
           {/* Search */}
-          <div className="hidden lg:flex items-center bg-muted rounded-lg px-3 py-2 w-60 border border-border">
+          <form
+            role="search"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const q = String(new FormData(e.currentTarget).get("q") ?? "").trim();
+              navigate(q ? `/explore?q=${encodeURIComponent(q)}` : "/explore");
+            }}
+            className="hidden lg:flex items-center bg-muted rounded-lg px-3 py-2 w-60 border border-border"
+          >
             <Search className="w-4 h-4 text-muted-foreground mr-2 shrink-0" />
             <input
-              type="text"
+              type="search"
+              name="q"
               aria-label="Search interests or groups"
               placeholder="Search interests, groups..."
               className="bg-transparent text-sm outline-none flex-1 min-w-0 text-foreground placeholder:text-muted-foreground"
             />
-          </div>
+          </form>
 
           {/* Actions */}
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
@@ -242,12 +259,6 @@ const Header = () => {
                 <Link to="/portal" className="block" onClick={closeMenu}>
                   <Button variant="ghost" size="sm" className="w-full justify-start min-h-[44px] font-medium">
                     My Portal
-                  </Button>
-                </Link>
-                <Link to="/tools" className="block" onClick={closeMenu}>
-                  <Button variant="ghost" size="sm" className="w-full justify-start min-h-[44px] font-medium">
-                    <Trophy className="w-4 h-4 mr-2" />
-                    AI Tools
                   </Button>
                 </Link>
                 <Show when="signed-in">

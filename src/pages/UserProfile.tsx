@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { supabase } from '@/integrations/supabase/client';
+import { ProfileBadges } from '@/components/badges/ProfileBadges';
 import { toEducation, toExperience, toLinks } from '../../supabase/functions/_shared/profileShape';
 
 interface PublicProfile {
@@ -119,6 +120,7 @@ const UserProfile = () => {
                   ))}
                 </section>
               )}
+              <ProfileBadges userId={userId ?? ''} />
               {linkGroups.map((group) => (
                 <section key={group.title} className="space-y-1">
                   <h2 className="text-lg font-semibold">{group.title}</h2>

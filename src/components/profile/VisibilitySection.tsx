@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 
-// Must match the defaults in the public_profiles database view.
+// Must match the defaults in the public_profiles and public_badges database views.
 const OPTIONS = [
   { key: "about", label: "About me and background", shown: true },
   { key: "expertise", label: "Expertise tags", shown: true },
@@ -15,6 +15,7 @@ const OPTIONS = [
   { key: "education", label: "Education", shown: true },
   { key: "professional_links", label: "Professional links", shown: true },
   { key: "social_links", label: "Social links", shown: true },
+  { key: "badges", label: "Achievement badges", shown: true },
   { key: "location", label: "Location", shown: false },
 ] as const;
 

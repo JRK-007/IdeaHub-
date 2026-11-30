@@ -123,20 +123,6 @@ const AboutFounder = () => {
             </div>
           </Card>
 
-          <div className="grid md:grid-cols-3 gap-6 mt-8">
-            <Card className="p-6 text-center bg-card/50 backdrop-blur-sm border-border/50 hover:shadow-glow transition-all duration-300">
-              <div className="text-4xl font-bold text-primary mb-2">10K+</div>
-              <div className="text-muted-foreground">Students Empowered</div>
-            </Card>
-            <Card className="p-6 text-center bg-card/50 backdrop-blur-sm border-border/50 hover:shadow-glow transition-all duration-300">
-              <div className="text-4xl font-bold text-primary mb-2">500+</div>
-              <div className="text-muted-foreground">Communities Created</div>
-            </Card>
-            <Card className="p-6 text-center bg-card/50 backdrop-blur-sm border-border/50 hover:shadow-glow transition-all duration-300">
-              <div className="text-4xl font-bold text-primary mb-2">50+</div>
-              <div className="text-muted-foreground">Interest Categories</div>
-            </Card>
-          </div>
         </div>
       </div>
     </section>

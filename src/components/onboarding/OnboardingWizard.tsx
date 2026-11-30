@@ -20,6 +20,7 @@ import { InstitutionCombobox } from "./InstitutionCombobox";
 import { CompanyCombobox } from "./CompanyCombobox";
 import { VerificationBadge } from "./VerificationBadge";
 import { PENDING_ROLE_KEY } from "@/components/auth/RoleChooser";
+import { toLinks } from "../../../supabase/functions/_shared/profileShape";
 
 const STEPS = [
   { key: "type", title: "You are…", subtitle: "Pick the option that describes you today" },
@@ -152,27 +153,22 @@ export function OnboardingWizard() {
       });
 
       if (isStudentType && institution) {
-        const fromTable = supabase.from as unknown as (table: string) => {
-          insert: (row: Record<string, unknown>) => Promise<{ error: Error | null }>;
-        };
-        await fromTable("user_education").insert({
+        // Replace the current entry so that pressing Finish again does not duplicate it.
+        const removed = await supabase.from("user_education").delete().eq("user_id", user.id).eq("is_current", true);
+        if (removed.error) throw removed.error;
+        const added = await supabase.from("user_education").insert({
           user_id: user.id,
           institution_id: institution.id,
           degree: program || null,
           class: gradeYear || null,
           department: program || null,
-          graduation_year: endYear ? Number(endYear) : null,
+          graduation_year: /^\d{4}$/.test(endYear.trim()) ? Number(endYear) : null,
           is_current: true,
         });
+        if (added.error) throw added.error;
       }
       if (isPro || isFaculty || isResearcher) {
-        const fromTable = supabase.from as unknown as (table: string) => {
-          upsert: (
-            row: Record<string, unknown>,
-            opts?: { onConflict?: string },
-          ) => Promise<{ error: Error | null }>;
-        };
-        await fromTable("professional_profile").upsert({
+        const saved = await supabase.from("professional_profile").upsert({
           user_id: user.id,
           current_company_id: isPro ? company?.id ?? null : null,
           designation: role || null,
@@ -183,12 +179,23 @@ export function OnboardingWizard() {
           faculty_subject: isFaculty ? program || null : null,
           research_area: isResearcher ? program || null : null,
         }, { onConflict: "user_id" });
+        if (saved.error) throw saved.error;
+      }
+
+      // Show any links given here on the profile page as well.
+      const given = toLinks([linkedin, website].filter((url) => url.trim()).map((url) => ({ url })));
+      if (given.length) {
+        const current = await supabase.from("profiles").select("professional_links").eq("user_id", user.id).maybeSingle();
+        if (current.error) throw current.error;
+        await update.mutateAsync({
+          professional_links: toLinks([...toLinks(current.data?.professional_links), ...given]) as never,
+        });
       }
 
       toast.success("Welcome aboard!");
       navigate("/");
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : "Could not save your profile";
+      const msg = (e as { message?: string } | null)?.message || "Could not save your profile";
       toast.error(msg);
     } finally {
       setSubmitting(false);
@@ -346,11 +353,11 @@ export function OnboardingWizard() {
                     )}
                     <div className="grid gap-4 sm:grid-cols-2">
                       <div>
-                        <Label>LinkedIn</Label>
+                        <Label>LinkedIn (optional)</Label>
                         <Input value={linkedin} onChange={(e) => setLinkedin(e.target.value)} placeholder="https://linkedin.com/in/…" />
                       </div>
                       <div>
-                        <Label>Website / portfolio</Label>
+                        <Label>Website / portfolio (optional)</Label>
                         <Input value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://…" />
                       </div>
                     </div>

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useUser } from "@clerk/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { AchievementBadge } from "@/components/badges/AchievementBadge";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import CoinAnimation from "@/components/CoinAnimation";
@@ -15,13 +16,10 @@ import { useClerkSupabase } from "@/hooks/useClerkSupabase";
 import {
   Award,
   Calendar,
-  CheckCircle2,
   Coins,
   Flame,
   History,
-  Lock,
   RefreshCw,
-  Target,
   Trophy,
 } from "lucide-react";
 
@@ -608,22 +606,7 @@ export default function Achievements() {
                               {badge.title}
                             </h3>
                           </div>
-                          {badge.unlocked ? (
-                            <CheckCircle2
-                              className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
-                              aria-label="Unlocked"
-                            />
-                          ) : isSignedIn ? (
-                            <Target
-                              className="h-5 w-5 text-muted-foreground shrink-0 mt-0.5"
-                              aria-label="In progress"
-                            />
-                          ) : (
-                            <Lock
-                              className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5"
-                              aria-label="Sign in to track"
-                            />
-                          )}
+                          <AchievementBadge badgeKey={badge.key} title={badge.title} unlocked={badge.unlocked} size={56} />
                         </div>
 
                         <p className="text-sm text-muted-foreground leading-relaxed">

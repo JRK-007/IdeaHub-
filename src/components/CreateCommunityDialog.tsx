@@ -36,6 +36,8 @@ interface CreateCommunityDialogProps {
   onOpenChange?: (open: boolean) => void;
 }
 
+const NEW_CATEGORY = 'new';
+
 const CreateCommunityDialog = ({ children, onCommunityCreated, open: controlledOpen, onOpenChange }: CreateCommunityDialogProps) => {
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
@@ -55,6 +57,7 @@ const CreateCommunityDialog = ({ children, onCommunityCreated, open: controlledO
     purpose: '',
     join_cost_coins: 25,
   });
+  const [newCategory, setNewCategory] = useState('');
   const [userBackground, setUserBackground] = useState<string | null>(null);
   
   const { user } = useUser();
@@ -127,6 +130,11 @@ const CreateCommunityDialog = ({ children, onCommunityCreated, open: controlledO
       return;
     }
 
+    if (formData.interestCategoryId === NEW_CATEGORY && newCategory.trim().length < 2) {
+      toast({ title: "Validation Error", description: "Type a name for your new category.", variant: "destructive" });
+      return;
+    }
+
     // Validate input
     const validation = communitySchema.safeParse({
       name: formData.name,
@@ -174,6 +182,18 @@ const CreateCommunityDialog = ({ children, onCommunityCreated, open: controlledO
         if (createProfileError) throw createProfileError;
       }
 
+      let categoryId = formData.interestCategoryId;
+      if (categoryId === NEW_CATEGORY) {
+        // `add_interest_category` is newer than the generated database types.
+        const addCategory = supabase.rpc.bind(supabase) as unknown as (
+          fn: string,
+          args: Record<string, string>,
+        ) => Promise<{ data: string | null; error: { code?: string; message: string } | null }>;
+        const { data, error } = await addCategory('add_interest_category', { p_name: newCategory });
+        if (error || !data) throw error ?? new Error('Category was not created');
+        categoryId = data;
+      }
+
       // Create the community
       const { data: community, error: communityError } = await supabase
         .from('communities')
@@ -181,7 +201,7 @@ const CreateCommunityDialog = ({ children, onCommunityCreated, open: controlledO
           name: formData.name,
           description: formData.description,
           purpose: formData.purpose,
-          interest_category_id: formData.interestCategoryId,
+          interest_category_id: categoryId,
           admin_user_id: user.id,
           join_cost_coins: formData.join_cost_coins,
         })
@@ -207,6 +227,8 @@ const CreateCommunityDialog = ({ children, onCommunityCreated, open: controlledO
       });
 
       setFormData({ name: '', description: '', interestCategoryId: '', purpose: '', join_cost_coins: 25 });
+      setNewCategory('');
+      void fetchInterests();
       handleOpenChange(false);
       onCommunityCreated?.();
     } catch (err) {
@@ -236,7 +258,7 @@ const CreateCommunityDialog = ({ children, onCommunityCreated, open: controlledO
           </Button>
         )}
       </DialogTrigger>
-      <DialogContent className="sm:max-w-[500px]">
+      <DialogContent className="sm:max-w-[500px] max-h-[92dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Create New Community</DialogTitle>
           <DialogDescription>
@@ -269,6 +291,7 @@ const CreateCommunityDialog = ({ children, onCommunityCreated, open: controlledO
                 <SelectValue placeholder="Select an interest category" />
               </SelectTrigger>
               <SelectContent>
+                <SelectItem value={NEW_CATEGORY}>+ Create my own category</SelectItem>
                 {interests.map((interest) => (
                   <SelectItem key={interest.id} value={interest.id}>
                     {interest.name}
@@ -276,6 +299,17 @@ const CreateCommunityDialog = ({ children, onCommunityCreated, open: controlledO
                 ))}
               </SelectContent>
             </Select>
+            {formData.interestCategoryId === NEW_CATEGORY && (
+              <Input
+                className="mt-2"
+                aria-label="New category name"
+                placeholder="New category name, e.g. Robotics"
+                value={newCategory}
+                onChange={(e) => setNewCategory(e.target.value)}
+                maxLength={40}
+                autoFocus
+              />
+            )}
           </div>
 
           <div>

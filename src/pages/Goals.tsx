@@ -12,6 +12,7 @@ import { format } from "date-fns";
 import { motion } from "framer-motion";
 import { useToast } from "@/hooks/use-toast";
 import Header from "@/components/Header";
+import Footer from "@/components/Footer";
 import Background3D from "@/components/Background3D";
 import CreateGoalDialog from "@/components/CreateGoalDialog";
 import GoalCard from "@/components/GoalCard";
@@ -310,6 +311,7 @@ const Goals = () => {
           />
         </motion.div>
       </main>
+      <Footer />
     </div>
   );
 };

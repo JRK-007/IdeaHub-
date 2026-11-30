@@ -521,28 +521,44 @@ All colors MUST be HSL.
   color: #FFFFFF !important;
   border-color: rgba(255,255,255,0.20) !important;
 }
-/* Icons always render crisply and never blend */
-.auth-social-icon,
-.auth-page img[class*="cl-socialButtonsProviderIcon"],
-.auth-page svg[class*="cl-socialButtonsProviderIcon"] {
+/* Provider logos. Clerk paints them with background-image or a CSS mask,
+   so never override `background` on these elements. */
+.auth-page .cl-socialButtonsProviderIcon {
   width: 22px !important;
   height: 22px !important;
-  filter: none !important;
   opacity: 1 !important;
-  mix-blend-mode: normal !important;
+}
+.auth-page .cl-socialButtonsProviderIcon__github {
+  --cl-icon-fill: #FFFFFF;
+  background-color: #FFFFFF !important;
+}
+.auth-page .cl-socialButtonsProviderIcon__linkedin,
+.auth-page .cl-socialButtonsProviderIcon__linkedin_oidc {
+  filter: brightness(0) invert(1);
+}
+
+/* Keep Clerk's own box inside our card */
+.auth-page .cl-rootBox,
+.auth-page .cl-cardBox,
+.auth-page .cl-card {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+}
+.auth-page .cl-cardBox {
+  box-shadow: none !important;
+  border: 0 !important;
+  overflow: visible !important;
+}
+.auth-page .cl-card {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
   background: transparent !important;
+  box-shadow: none !important;
 }
-/* GitHub logo forced white when on the dark GitHub button */
-.auth-page .cl-socialButtonsBlockButton__github img,
-.auth-page .cl-socialButtonsBlockButton__github svg {
-  filter: brightness(0) invert(1) !important;
-}
-/* LinkedIn logo forced white on blue button */
-.auth-page .cl-socialButtonsBlockButton__linkedin img,
-.auth-page .cl-socialButtonsBlockButton__linkedin svg,
-.auth-page .cl-socialButtonsBlockButton__linkedin_oidc img,
-.auth-page .cl-socialButtonsBlockButton__linkedin_oidc svg {
-  filter: brightness(0) invert(1) !important;
+.auth-page .cl-footer {
+  background: transparent !important;
 }
 
 /* Icon buttons (show/hide password, etc.) */
@@ -550,7 +566,7 @@ All colors MUST be HSL.
 .auth-icon-btn:hover { color: #FFFFFF !important; }
 .auth-page .cl-formFieldInputShowPasswordIcon,
 .auth-page .cl-icon,
-.auth-page svg[class*="cl-"]:not([class*="cl-socialButtonsProviderIcon"]) {
+.auth-page svg[class*="cl-"] {
   color: #E5E7EB !important;
   filter: none !important;
   opacity: 1 !important;

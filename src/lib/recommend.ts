@@ -1,0 +1,60 @@
+/** Ranks communities against a member's interests. Pure text matching, no AI cost. */
+export interface RankableCommunity {
+  name: string;
+  description?: string | null;
+  category?: string | null;
+  member_count?: number | null;
+}
+
+// Common study interests and the built-in category they belong to.
+const RELATED: Record<string, string[]> = {
+  technology: ["embedded", "robotics", "programming", "coding", "software", "electronics", "iot", "vlsi", "ai", "machine learning", "data", "web", "cyber", "computer", "semiconductor"],
+  business: ["stock", "investment", "finance", "marketing", "startup", "entrepreneur", "trading", "management", "commerce"],
+  science: ["physics", "chemistry", "biology", "research", "astronomy"],
+  mathematics: ["maths", "math", "algebra", "calculus", "statistics", "aptitude"],
+  arts: ["design", "drawing", "painting", "photography"],
+  literature: ["writing", "poetry", "books", "reading"],
+  "health & fitness": ["fitness", "yoga", "sports", "nutrition", "health"],
+  languages: ["english", "tamil", "hindi", "german", "french", "japanese", "spanish"],
+};
+const IGNORE = new Set(["and", "the", "for", "with", "of", "in", "systems", "system", "engineering", "studies"]);
+
+const clean = (value: string) => ` ${value.toLowerCase().replace(/[^a-z0-9+#]+/g, " ").trim()} `;
+const has = (text: string, term: string) => text.includes(` ${term} `) || text.includes(` ${term}s `);
+
+export function matchCommunity(community: RankableCommunity, interests: string[]) {
+  const name = clean(community.name);
+  const body = clean(community.description ?? "");
+  const category = clean(community.category ?? "");
+  let score = 0;
+  const matched: string[] = [];
+  for (const interest of interests) {
+    const phrase = clean(interest).trim();
+    if (!phrase) continue;
+    let points = 0;
+    if (has(name, phrase)) points += 6;
+    if (has(category, phrase)) points += 5;
+    if (has(body, phrase)) points += 4;
+    if (!points) {
+      for (const word of phrase.split(" ")) {
+        if (word.length < 2 || IGNORE.has(word)) continue;
+        if (has(name, word) || has(category, word)) points += 3;
+        else if (has(body, word)) points += 2;
+      }
+    }
+    for (const [group, words] of Object.entries(RELATED)) {
+      if (clean(group) === category && words.some((w) => has(` ${phrase} `, w))) points += 1;
+    }
+    if (points) {
+      score += points;
+      matched.push(interest.trim());
+    }
+  }
+  return { score, matched };
+}
+
+export function rankCommunities<T extends RankableCommunity>(communities: T[], interests: string[]) {
+  return communities
+    .map((community) => ({ ...community, ...matchCommunity(community, interests) }))
+    .sort((a, b) => b.score - a.score || (b.member_count ?? 0) - (a.member_count ?? 0));
+}

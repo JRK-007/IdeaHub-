@@ -24,7 +24,7 @@ const CallToAction = () => {
             className="inline-flex items-center gap-2 bg-white/10 backdrop-blur-sm rounded-full px-6 py-2 mb-8"
           >
             <Sparkles className="w-5 h-5 text-yellow-300 animate-pulse" />
-            <span className="text-sm font-medium">Join thousands of students already growing</span>
+            <span className="text-sm font-medium">Learn, practise and grow together</span>
           </motion.div>
           
           <motion.h2 
