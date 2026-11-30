@@ -4,12 +4,14 @@
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { verifyClerkToken } from '../_shared/auth.ts';
 import JSZip from 'https://esm.sh/jszip@3.10.1';
+import { toLinks } from '../_shared/profileShape.ts';
+import { extractPdfLinks, linksFromRelationships } from '../_shared/documentLinks.ts';
 
 const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 
-const SYSTEM_PROMPT = `You are a resume parser. Extract structured data from the resume. Be thorough but only include information actually present. Classify each skill into one of these categories when possible: Programming Language, Framework, Library, Software Tool, Embedded Systems, Artificial Intelligence, Web Development, Mobile Development, Data Science, Cybersecurity, Cloud, DevOps, Design, Hardware, VLSI, Robotics, Finance, Business, Marketing, Product Management, Soft Skill, Other. Infer a single primary_domain (e.g. Embedded Systems, AI, Web Development, Finance). Suggest recommended_tools (list of tool names for the domain) and recommended_communities (list of community topic names). Return ONLY JSON matching the schema.`;
+const SYSTEM_PROMPT = `You are a resume parser. Extract structured data from the resume. Be thorough but only include information actually present. Classify each skill into one of these categories when possible: Programming Language, Framework, Library, Software Tool, Embedded Systems, Artificial Intelligence, Web Development, Mobile Development, Data Science, Cybersecurity, Cloud, DevOps, Design, Hardware, VLSI, Robotics, Finance, Business, Marketing, Product Management, Soft Skill, Other. Infer a single primary_domain (e.g. Embedded Systems, AI, Web Development, Finance). Suggest recommended_tools (list of tool names for the domain) and recommended_communities (list of community topic names). Put every web address and profile link in the links field (LinkedIn, GitHub, portfolio, social media, coding profiles), including ones written without https://. Never invent an address from a name or handle. Fill about_me from the summary, profile or objective section when there is one. Return ONLY JSON matching the schema.`;
 
 const SCHEMA = {
   type: 'object',
@@ -150,6 +152,15 @@ function dropNulls(value: any): any {
   return value;
 }
 
+async function extractDocxLinks(buf: Uint8Array): Promise<string[]> {
+  const zip = await JSZip.loadAsync(buf);
+  const out: string[] = [];
+  for (const file of zip.file(/^word\/_rels\/.*\.rels$/)) {
+    out.push(...linksFromRelationships(await file.async('string')));
+  }
+  return out;
+}
+
 async function extractDocxText(buf: Uint8Array): Promise<string> {
   const zip = await JSZip.loadAsync(buf);
   const doc = zip.file('word/document.xml');
@@ -287,11 +298,13 @@ Deno.serve(async (req) => {
 
     let parsed: ParsedResumeResult;
     let usedOcr = false;
+    let embedded: string[] = [];
 
     try {
       if (isDocx) {
         const bin = Uint8Array.from(atob(fileBase64), (c) => c.charCodeAt(0));
         const text = await extractDocxText(bin);
+        embedded = await extractDocxLinks(bin).catch(() => []);
         if (!text || text.length < 40) throw new Error('Document is empty or unreadable');
         parsed = await callModel([
           { role: 'system', content: SYSTEM_PROMPT },
@@ -300,6 +313,9 @@ Deno.serve(async (req) => {
       } else {
         // PDF: pass the file directly; the multimodal model handles both text and scanned PDFs.
         const dataUrl = `data:application/pdf;base64,${fileBase64}`;
+        embedded = await extractPdfLinks(
+          Uint8Array.from(atob(fileBase64), (c) => c.charCodeAt(0)),
+        ).catch(() => []);
         parsed = await callModel([
           { role: 'system', content: SYSTEM_PROMPT },
           {
@@ -340,6 +356,13 @@ Deno.serve(async (req) => {
       await updateLog({ status: 'failed', error: msg, used_ocr: usedOcr });
       return respond(422, { success: false, error: msg });
     }
+
+    // Addresses stored in the file come first; the model may add visible ones.
+    parsed.links = toLinks([
+      ...embedded.map((url) => ({ url })),
+      ...(Array.isArray(parsed.links) ? parsed.links : []),
+    ]);
+    if (!parsed.about_me && parsed.career_objective) parsed.about_me = parsed.career_objective;
 
     await updateLog({ status: 'success', extracted: parsed, used_ocr: usedOcr });
 

@@ -34,57 +34,30 @@ serve(async (req) => {
 
     console.log('Fetching coins for verified user');
 
-    // Read balance from the ledger — the latest coin_transactions.balance_after
-    // is the authoritative current balance. We no longer trust the denormalized
-    // user_coins.total_coins field for display.
-    const { data: latestTx, error: txError } = await supabase
-      .from('coin_transactions')
-      .select('balance_after, created_at')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    const today = new Date().toISOString().split('T')[0];
 
-    if (txError) {
-      console.error('Error fetching coin ledger');
+    const [wallet, claims, welcome] = await Promise.all([
+      supabase.from('user_coins').select('total_coins, streak, last_claim_date')
+        .eq('user_id', userId).maybeSingle(),
+      supabase.from('daily_rewards').select('claimed_date')
+        .eq('user_id', userId).order('claimed_date', { ascending: false }).limit(1),
+      supabase.from('reward_claims').select('id')
+        .eq('user_id', userId).eq('reward_key', 'first_login').maybeSingle(),
+    ]);
+
+    if (wallet.error || claims.error || welcome.error) {
+      console.error('Error fetching coins');
       return new Response(
         JSON.stringify({ error: 'Failed to fetch coins' }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    const balance = Number(latestTx?.balance_after ?? 0);
-
-    // Read streak from the denormalized user_coins row (still useful for streak counter)
-    const { data: userCoins } = await supabase
-      .from('user_coins')
-      .select('streak, last_claim_date')
-      .eq('user_id', userId)
-      .maybeSingle();
-
-    const today = new Date().toISOString().split('T')[0];
-
-    // canClaim: no daily_login transaction today
-    const startOfDay = `${today}T00:00:00.000Z`;
-    const { data: todaysDaily } = await supabase
-      .from('coin_transactions')
-      .select('id')
-      .eq('user_id', userId)
-      .eq('reward_key', 'daily_login')
-      .gte('created_at', startOfDay)
-      .limit(1);
-
-    const canClaim = !(todaysDaily && todaysDaily.length > 0);
-
-    // isFirstLogin: no first_login claim yet
-    const { data: firstLoginClaim } = await supabase
-      .from('reward_claims')
-      .select('id')
-      .eq('user_id', userId)
-      .eq('reward_key', 'first_login')
-      .maybeSingle();
-
-    const isFirstLogin = !firstLoginClaim;
+    const userCoins = wallet.data;
+    const balance = Number(userCoins?.total_coins ?? 0);
+    const lastClaim = claims.data?.[0]?.claimed_date;
+    const canClaim = lastClaim !== today;
+    const isFirstLogin = !welcome.data && !lastClaim;
 
     return new Response(
       JSON.stringify({

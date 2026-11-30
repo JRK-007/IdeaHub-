@@ -169,7 +169,7 @@ export function InstitutionCombobox({
                   </div>
                   {r.aliases?.length ? (
                     <div className="mt-0.5 text-[10px] text-muted-foreground/70">
-                      also: {r.aliases.slice(0, 3).join(" · ")}
+                      {r.aliases.slice(0, 3).join(" · ")}
                     </div>
                   ) : null}
                 </div>

@@ -34,92 +34,32 @@ serve(async (req) => {
 
     console.log('Processing daily reward claim for verified user');
 
-    const today = new Date().toISOString().split('T')[0];
+    // The database records the claim and credits the coins in one transaction.
+    const { data: result, error: claimError } = await supabase
+      .rpc('claim_daily_reward', { p_user_id: userId });
 
-    // Get current user coins record (may be null for first login)
-    const { data: userCoins } = await supabase
-      .from('user_coins')
-      .select('*')
-      .eq('user_id', userId)
-      .maybeSingle();
-
-    const isFirstLogin = !userCoins;
-    const rewardAmount = isFirstLogin ? 150 : 5;
-
-    // ATOMIC CLAIM: insert into daily_rewards first. Unique (user_id, claimed_date)
-    // constraint guarantees only one concurrent request succeeds; the rest get 23505
-    // and are rejected as duplicates — no double-credit possible.
-    const { error: ledgerError } = await supabase
-      .from('daily_rewards')
-      .insert({ user_id: userId, claimed_date: today, coins_earned: rewardAmount });
-
-    if (ledgerError) {
-      // Unique violation => already claimed today
-      if ((ledgerError as { code?: string }).code === '23505') {
-        return new Response(
-          JSON.stringify({
-            error: 'Already claimed today',
-            coins: userCoins?.total_coins ?? 0,
-            streak: userCoins?.streak ?? 0,
-          }),
-          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
-      }
-      console.error('Ledger insert failed:', ledgerError.message);
+    if (claimError) {
+      console.error('Claim failed:', claimError.message);
       return new Response(
         JSON.stringify({ error: 'Failed to claim reward' }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    // Ledger row acquired — now compute streak and update user_coins
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayStr = yesterday.toISOString().split('T')[0];
-    const isConsecutive = userCoins?.last_claim_date === yesterdayStr;
-    const newStreak = isConsecutive ? (userCoins?.streak || 0) + 1 : 1;
-    const newTotalCoins = (userCoins?.total_coins || 0) + rewardAmount;
-
-    if (userCoins) {
-      const { error: updateError } = await supabase
-        .from('user_coins')
-        .update({
-          total_coins: newTotalCoins,
-          streak: newStreak,
-          last_claim_date: today,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('user_id', userId);
-      if (updateError) {
-        console.error('Error updating user coins');
-        return new Response(
-          JSON.stringify({ error: 'Failed to claim reward' }),
-          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
-      }
-    } else {
-      const { error: insertError } = await supabase
-        .from('user_coins')
-        .insert({ user_id: userId, total_coins: rewardAmount, streak: 1, last_claim_date: today });
-      if (insertError) {
-        console.error('Error creating user coins record');
-        return new Response(
-          JSON.stringify({ error: 'Failed to claim reward' }),
-          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
-      }
+    if (!result?.success) {
+      return new Response(
+        JSON.stringify({ error: 'Already claimed today', coins: result?.coins, streak: result?.streak }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
     }
-
-    console.log(`Daily reward claimed. First login: ${isFirstLogin}, Amount: ${rewardAmount}`);
-
 
     return new Response(
       JSON.stringify({
         success: true,
-        coins: newTotalCoins,
-        streak: newStreak,
-        coinsEarned: rewardAmount,
-        isFirstLogin
+        coins: Number(result.coins),
+        streak: result.streak,
+        coinsEarned: Number(result.coins_earned),
+        isFirstLogin: result.first_login
       }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );

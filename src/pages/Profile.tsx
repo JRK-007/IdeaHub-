@@ -43,6 +43,8 @@ import ProfileImageSection from "@/components/profile/ProfileImageSection";
 import { ResumeReviewDialog, type ParsedResume } from "@/components/profile/ResumeReviewDialog";
 import { ResumeImportProgress, type ImportStep } from "@/components/profile/ResumeImportProgress";
 import { ResumeImportHistory } from "@/components/profile/ResumeImportHistory";
+import { VisibilitySection } from "@/components/profile/VisibilitySection";
+import { toEducation, toExperience, toLinks } from "../../supabase/functions/_shared/profileShape";
 import { usePolicyAcceptance } from "@/hooks/usePolicyAcceptance";
 import { PolicyAcceptanceDialog } from "@/components/safety/PolicyAcceptanceDialog";
 
@@ -61,6 +63,7 @@ interface ProfileLoaded {
   expertise: string[];
   resume_url: string | null;
   resume_verified: boolean;
+  visibility: Record<string, boolean>;
 }
 
 const toArray = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
@@ -85,6 +88,8 @@ const Profile = () => {
   } = usePolicyAcceptance();
 
   const [loaded, setLoaded] = useState<ProfileLoaded | null>(null);
+  // Changes after every reload so the editable sections pick up the new data.
+  const [dataVersion, setDataVersion] = useState(0);
   const [profileData, setProfileData] = useState({
     background: "",
     expertise: [] as string[],
@@ -182,6 +187,7 @@ const Profile = () => {
         professional_links?: unknown;
         experience?: unknown;
         education?: unknown;
+        visibility?: unknown;
       } | null;
 
       if (row) {
@@ -194,15 +200,17 @@ const Profile = () => {
         setLoaded({
           about_me: row.about_me || "",
           cover_url: row.cover_url || null,
-          social_links: toArray<LinkItem>(row.social_links),
-          professional_links: toArray<LinkItem>(row.professional_links),
-          experience: toArray<ExperienceItem>(row.experience),
-          education: toArray<EducationItem>(row.education),
+          social_links: toLinks(row.social_links),
+          professional_links: toLinks(row.professional_links),
+          experience: toExperience(row.experience),
+          education: toEducation(row.education),
+          visibility: (row.visibility ?? {}) as Record<string, boolean>,
           background: bg,
           expertise: exp,
           resume_url: row.resume_url || null,
           resume_verified: !!row.resume_verified,
         });
+        setDataVersion((v) => v + 1);
       } else {
         const emailVerified = user?.primaryEmailAddress?.verification?.status === "verified";
         const synced = emailVerified
@@ -292,11 +300,17 @@ const Profile = () => {
         }
 
         setParsedResume(data.data);
-        setReviewOpen(true);
         toast({
           title: data.used_ocr ? "✓ Resume parsed (OCR)" : "✓ Resume parsed",
-          description: "Review the extracted info before applying.",
+          description: "Updating your profile...",
         });
+        // Save straight away. In automatic mode the server keeps text you already
+        // wrote; use "Review parsed data" to replace it.
+        const found = data.data;
+        await handleApplyResume(
+          { ...found, background: found.primary_domain, choices: { mode: "automatic" } },
+          { path, name: file.name },
+        );
       } catch (parseErr: unknown) {
         console.error("Resume parse failed", parseErr);
         toast({
@@ -328,6 +342,7 @@ const Profile = () => {
 
   const handleApplyResume = async (
     reviewed: Record<string, unknown>,
+    source?: { path: string; name: string },
   ) => {
     if (!user) return;
     const steps: ImportStep[] = [
@@ -356,8 +371,8 @@ const Profile = () => {
       }>("apply-resume", {
         body: {
           ...reviewed,
-          file_name: lastResumeFileName,
-          resume_url: lastResumePath,
+          file_name: source?.name ?? lastResumeFileName,
+          resume_url: source?.path ?? lastResumePath,
         },
       });
       if (error || !data?.success) throw new Error(error?.message || data?.error || "Save failed");
@@ -575,7 +590,7 @@ const Profile = () => {
           <ProfileImageSection />
 
           {/* About Me */}
-          {loaded && <AboutMeSection userId={user.id} initial={loaded.about_me} />}
+          {loaded && <AboutMeSection key={`about-${dataVersion}`} userId={user.id} initial={loaded.about_me} />}
 
           {/* Background & Expertise with AI Detection */}
           <Card className="p-6 bg-card/50 backdrop-blur-sm border-border/50">
@@ -686,17 +701,18 @@ const Profile = () => {
 
           {/* Experience */}
           {loaded && (
-            <ExperienceSection userId={user.id} initial={loaded.experience} />
+            <ExperienceSection key={`experience-${dataVersion}`} userId={user.id} initial={loaded.experience} />
           )}
 
           {/* Education */}
           {loaded && (
-            <EducationSection userId={user.id} initial={loaded.education} />
+            <EducationSection key={`education-${dataVersion}`} userId={user.id} initial={loaded.education} />
           )}
 
           {/* Professional Links */}
           {loaded && (
             <LinksSection
+              key={`pro-${dataVersion}`}
               userId={user.id}
               initial={loaded.professional_links}
               column="professional_links"
@@ -711,6 +727,7 @@ const Profile = () => {
           {/* Social Links */}
           {loaded && (
             <LinksSection
+              key={`social-${dataVersion}`}
               userId={user.id}
               initial={loaded.social_links}
               column="social_links"
@@ -719,6 +736,14 @@ const Profile = () => {
               labelPlaceholder="Twitter"
               urlPlaceholder="https://twitter.com/you"
               variant="social"
+            />
+          )}
+
+          {loaded && (
+            <VisibilitySection
+              key={`visibility-${dataVersion}`}
+              userId={user.id}
+              initial={loaded.visibility}
             />
           )}
 

@@ -5,6 +5,10 @@
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { verifyClerkToken } from '../_shared/auth.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import {
+  type EducationRow, type ExperienceRow, type LinkRow,
+  isSocialUrl, linkKey, toEducation, toExperience, toLinks,
+} from '../_shared/profileShape.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -61,26 +65,27 @@ type Payload = {
 const norm = (s?: string) => (s ?? '').trim().toLowerCase();
 const asArray = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 
-// Merge two arrays by a keying function. When keys collide, `incoming` wins
-// (updated). Non-colliding incoming rows are appended.
-function mergeBy<T>(existing: T[], incoming: T[], keyOf: (x: T) => string): {
+// Merge two arrays by a keying function. When keys collide, non-empty incoming
+// values win, unless keepExisting is set: then they only fill blank fields.
+// Non-colliding incoming rows are appended.
+function mergeBy<T extends object>(
+  existing: T[], incoming: T[], keyOf: (x: T) => string, keepExisting: boolean,
+): {
   merged: T[];
   added: number;
   updated: number;
 } {
   const map = new Map<string, T>();
-  for (const e of existing) {
-    const k = keyOf(e);
-    if (k) map.set(k, e);
-  }
+  for (const e of existing) map.set(keyOf(e), e);
   let added = 0;
   let updated = 0;
   for (const n of incoming) {
     const k = keyOf(n);
-    if (!k) continue;
     const prev = map.get(k);
     if (prev) {
-      map.set(k, { ...(prev as object), ...(n as object) } as T);
+      const filled = Object.fromEntries(Object.entries(n).filter(([, v]) => v !== ''));
+      const kept = Object.fromEntries(Object.entries(prev).filter(([, v]) => v !== ''));
+      map.set(k, keepExisting ? { ...prev, ...filled, ...kept } : { ...prev, ...filled });
       updated++;
     } else {
       map.set(k, n);
@@ -121,14 +126,21 @@ Deno.serve(async (req) => {
 
     const patch: Record<string, unknown> = {};
 
+    // An automatic import never replaces anything the person already wrote.
+    const automatic = (data as { choices?: { mode?: string } }).choices?.mode === 'automatic';
+    const blank = (v: unknown) => typeof v !== 'string' || !v.trim();
+
     // Resolved scalars: only apply when caller actually sent a value
-    if (typeof data.full_name === 'string' && data.full_name !== (existing?.display_name ?? '')) {
+    if (typeof data.full_name === 'string' && data.full_name !== (existing?.display_name ?? '')
+        && (!automatic || blank(existing?.display_name))) {
       patch.display_name = data.full_name;
     }
-    if (typeof data.about_me === 'string' && data.about_me !== (existing?.about_me ?? '')) {
+    if (typeof data.about_me === 'string' && data.about_me !== (existing?.about_me ?? '')
+        && (!automatic || blank(existing?.about_me))) {
       patch.about_me = data.about_me;
     }
-    if (typeof data.background === 'string' && data.background !== (existing?.background ?? '')) {
+    if (typeof data.background === 'string' && data.background !== (existing?.background ?? '')
+        && (!automatic || blank(existing?.background))) {
       patch.background = data.background;
     }
 
@@ -150,47 +162,51 @@ Deno.serve(async (req) => {
       }
     }
 
-    // Experience: merge by (company + title + start_date)
+    // Experience: merge by (company + title + start)
     let expAdded = 0;
     let expUpdated = 0;
-    if (data.experience?.length) {
-      const cur = asArray<ExperienceEntry>(existing?.experience);
-      const { merged, added, updated } = mergeBy(cur, data.experience, (it) =>
-        [norm(it?.company), norm(it?.title), norm(it?.start_date)].join('|'),
+    const newExperience = toExperience(data.experience);
+    if (newExperience.length) {
+      const { merged, added, updated } = mergeBy<ExperienceRow>(
+        toExperience(existing?.experience),
+        newExperience,
+        (it) => [norm(it.company), norm(it.title), norm(it.start)].join('|'),
+        automatic,
       );
       patch.experience = merged;
       expAdded = added;
       expUpdated = updated;
     }
 
-    // Education: merge by (institution + degree + start_date)
+    // Education: merge by (school + degree + start)
     let eduAdded = 0;
     let eduUpdated = 0;
-    if (data.education?.length) {
-      const cur = asArray<EducationEntry>(existing?.education);
-      const { merged, added, updated } = mergeBy(cur, data.education, (it) =>
-        [norm(it?.institution), norm(it?.degree), norm(it?.start_date)].join('|'),
+    const newEducation = toEducation(data.education);
+    if (newEducation.length) {
+      const { merged, added, updated } = mergeBy<EducationRow>(
+        toEducation(existing?.education),
+        newEducation,
+        (it) => [norm(it.school), norm(it.degree), norm(it.start)].join('|'),
+        automatic,
       );
       patch.education = merged;
       eduAdded = added;
       eduUpdated = updated;
     }
 
-    // Links: split social/professional; merge by url (only add new)
+    // Links: only new addresses are added; ones already on the profile stay as they are.
     let linksAdded = 0;
-    if (data.links?.length) {
-      const isSocial = (l: LinkItem) =>
-        /linkedin|github|twitter|instagram|facebook|dribbble|behance/i.test(l.type ?? l.url ?? '');
-      const curSocial = asArray<LinkItem>(existing?.social_links);
-      const curPro = asArray<LinkItem>(existing?.professional_links);
-      const social = data.links.filter(isSocial);
-      const pro = data.links.filter((l) => !isSocial(l));
-
-      const s = mergeBy(curSocial, social, (l) => norm(l?.url));
-      const p = mergeBy(curPro, pro, (l) => norm(l?.url));
-      if (s.added || s.updated) patch.social_links = s.merged;
-      if (p.added || p.updated) patch.professional_links = p.merged;
-      linksAdded = s.added + p.added;
+    const newLinks = toLinks(data.links);
+    if (newLinks.length) {
+      const curSocial = toLinks(existing?.social_links);
+      const curPro = toLinks(existing?.professional_links);
+      const have = new Set([...curSocial, ...curPro].map((l: LinkRow) => linkKey(l.url)));
+      const fresh = newLinks.filter((l) => !have.has(linkKey(l.url)));
+      const social = fresh.filter((l) => isSocialUrl(l.url));
+      const pro = fresh.filter((l) => !isSocialUrl(l.url));
+      if (social.length) patch.social_links = [...curSocial, ...social];
+      if (pro.length) patch.professional_links = [...curPro, ...pro];
+      linksAdded = fresh.length;
     }
 
     if (Object.keys(patch).length) {
@@ -316,8 +332,22 @@ Deno.serve(async (req) => {
     if (skillsAdded > 0) awards.push({ key: 'resume_skills_added', amount: 10 });
     if (linksAdded > 0) awards.push({ key: 'resume_links_added', amount: 10 });
 
+    // Each resume reward is paid once per account, however often a resume is imported.
+    const keys = awards.map((a) => a.key);
+    const [paid, claimed] = await Promise.all([
+      supa.from('coin_transactions').select('reward_key').eq('user_id', userId).in('reward_key', keys),
+      supa.from('reward_claims').select('reward_key').eq('user_id', userId).in('reward_key', keys),
+    ]);
+    const done = new Set(
+      [...(paid.data ?? []), ...(claimed.data ?? [])].map((r) => r.reward_key as string),
+    );
+
     let coinsAwarded = 0;
     for (const a of awards) {
+      if (paid.error || claimed.error || done.has(a.key)) continue;
+      // The claim row is unique per user and reward, so insert it first.
+      const claim = await supa.from('reward_claims').insert({ user_id: userId, reward_key: a.key });
+      if (claim.error) continue;
       const { data: r, error } = await supa.rpc('award_coins', {
         p_user_id: userId,
         p_amount: a.amount,
@@ -326,8 +356,8 @@ Deno.serve(async (req) => {
         p_notes: 'Resume import',
       });
       if (!error && r && (r as { success?: boolean }).success) coinsAwarded += a.amount;
+      else await supa.from('reward_claims').delete().eq('user_id', userId).eq('reward_key', a.key);
     }
-
 
     const changes = {
       experience: { added: expAdded, updated: expUpdated },

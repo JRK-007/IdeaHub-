@@ -47,8 +47,9 @@ export interface ValidatableResume {
 
 const URL_RE = /^(https?:\/\/)[^\s]+\.[^\s]+/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-// Accepts "2020", "2020-05", "2020-05-12", "May 2020", "Present"
-const DATE_RE = /^(present|current|now|\d{4}(-\d{2}){0,2}|[A-Za-z]{3,9}\s+\d{4})$/i;
+// Accepts "2020", "2020-05", "05/2020", "May 2020", "Mar-2026", "Present"
+const DATE_RE =
+  /^(present|current|now|ongoing|\d{4}([-/]\d{1,2}){0,2}|\d{1,2}[-/]\d{4}|[A-Za-z]{3,9}\.?[\s\-/,']*\d{4})$/i;
 
 const isEmpty = (v: unknown) =>
   v == null || (typeof v === "string" && v.trim() === "") || (Array.isArray(v) && v.length === 0);

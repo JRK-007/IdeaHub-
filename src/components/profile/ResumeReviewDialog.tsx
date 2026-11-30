@@ -11,7 +11,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Loader2, Sparkles, ArrowDown, Pencil, Check, RotateCcw, AlertTriangle } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -238,7 +237,7 @@ export function ResumeReviewDialog({ open, onOpenChange, parsed, current, onAppl
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl max-h-[92vh] flex flex-col">
+      <DialogContent className="max-w-3xl max-h-[92dvh] flex flex-col overflow-hidden">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Sparkles className="h-5 w-5 text-primary" />
@@ -251,6 +250,8 @@ export function ResumeReviewDialog({ open, onOpenChange, parsed, current, onAppl
           </DialogDescription>
         </DialogHeader>
 
+        {/* One scrolling area; the title and the buttons stay in view. */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pr-2">
         {warnings.length > 0 && (
           <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
             <div className="flex items-center gap-2 mb-1 font-medium text-amber-500">
@@ -271,7 +272,6 @@ export function ResumeReviewDialog({ open, onOpenChange, parsed, current, onAppl
           </div>
         )}
 
-        <ScrollArea className="flex-1 pr-4">
           <div className="space-y-5 py-2">
             <DiffRow
               label="Full name"
@@ -446,7 +446,7 @@ export function ResumeReviewDialog({ open, onOpenChange, parsed, current, onAppl
               </>
             ) : null}
           </div>
-        </ScrollArea>
+        </div>
 
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={applying}>
