@@ -36,18 +36,22 @@ import {
   CAREER_TRACKS,
   INTERVIEW_QUESTION_TYPES,
   isSafeHttpUrl,
+  isSafeHttpsUrl,
   type CareerRoadmap,
   type InterviewQuestionList,
+  type TrustedCareerSource,
 } from "@/lib/career";
 import {
   ArrowDown,
   ArrowUp,
   Edit,
+  ExternalLink,
   Loader2,
   Map as MapIcon,
   MessageSquareText,
   Plus,
   RefreshCw,
+  ShieldCheck,
   Trash2,
 } from "lucide-react";
 
@@ -62,6 +66,9 @@ interface RoadmapStepForm {
 interface InterviewQuestionForm {
   prompt: string;
   questionType: string;
+  difficulty: string;
+  companyName: string;
+  sourceUrl: string;
   keyPoints: string;
   sampleAnswer: string;
 }
@@ -81,6 +88,9 @@ const emptyStep = (): RoadmapStepForm => ({
 const emptyQuestion = (): InterviewQuestionForm => ({
   prompt: "",
   questionType: INTERVIEW_QUESTION_TYPES[0],
+  difficulty: "",
+  companyName: "",
+  sourceUrl: "",
   keyPoints: "",
   sampleAnswer: "",
 });
@@ -88,9 +98,10 @@ const emptyQuestion = (): InterviewQuestionForm => ({
 export function AdminCareerManager({ onChanged }: AdminCareerManagerProps) {
   const { invokeFunction } = useClerkSupabase();
 
-  const [section, setSection] = useState<"roadmaps" | "interviews">("roadmaps");
+  const [section, setSection] = useState<"roadmaps" | "interviews" | "sources">("roadmaps");
   const [roadmaps, setRoadmaps] = useState<CareerRoadmap[]>([]);
   const [interviewLists, setInterviewLists] = useState<InterviewQuestionList[]>([]);
+  const [trustedSources, setTrustedSources] = useState<TrustedCareerSource[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -117,9 +128,21 @@ export function AdminCareerManager({ onChanged }: AdminCareerManagerProps) {
   const [lstQuestions, setLstQuestions] = useState<InterviewQuestionForm[]>([emptyQuestion()]);
   const [savingList, setSavingList] = useState(false);
 
+  // Trusted Source Editor Dialog state
+  const [sourceEditorOpen, setSourceEditorOpen] = useState(false);
+  const [editingSourceId, setEditingSourceId] = useState<string | null>(null);
+  const [srcTitle, setSrcTitle] = useState("");
+  const [srcPublisher, setSrcPublisher] = useState("");
+  const [srcUrl, setSrcUrl] = useState("");
+  const [srcDate, setSrcDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [srcRoles, setSrcRoles] = useState("");
+  const [srcNotes, setSrcNotes] = useState("");
+  const [srcActive, setSrcActive] = useState(true);
+  const [savingSource, setSavingSource] = useState(false);
+
   // Delete confirmation target
   const [deleteTarget, setDeleteTarget] = useState<{
-    kind: "roadmap" | "interview";
+    kind: "roadmap" | "interview" | "source";
     id: string;
     title: string;
   } | null>(null);
@@ -132,6 +155,7 @@ export function AdminCareerManager({ onChanged }: AdminCareerManagerProps) {
       success: boolean;
       roadmaps?: CareerRoadmap[];
       interviewLists?: InterviewQuestionList[];
+      trustedSources?: TrustedCareerSource[];
       error?: string;
     }>("career", { body: { action: "admin_list" } });
 
@@ -143,6 +167,7 @@ export function AdminCareerManager({ onChanged }: AdminCareerManagerProps) {
 
     setRoadmaps(data.roadmaps ?? []);
     setInterviewLists(data.interviewLists ?? []);
+    setTrustedSources(data.trustedSources ?? []);
     setLoading(false);
   }, [invokeFunction]);
 
@@ -290,6 +315,9 @@ export function AdminCareerManager({ onChanged }: AdminCareerManagerProps) {
         ? lst.questions.map((q) => ({
             prompt: q.prompt,
             questionType: q.question_type,
+            difficulty: q.difficulty ?? "",
+            companyName: q.company_name ?? "",
+            sourceUrl: q.source_url ?? "",
             keyPoints: q.key_points ?? "",
             sampleAnswer: q.sample_answer,
           }))
@@ -323,6 +351,18 @@ export function AdminCareerManager({ onChanged }: AdminCareerManagerProps) {
         toast.error(`Question ${i + 1} needs both a prompt and a sample answer.`);
         return;
       }
+      const co = q.companyName.trim();
+      const src = q.sourceUrl.trim();
+      if (co && !isSafeHttpsUrl(src)) {
+        toast.error(
+          `Question ${i + 1} requires a valid https:// source link when naming a company.`,
+        );
+        return;
+      }
+      if (src && !isSafeHttpsUrl(src)) {
+        toast.error(`Question ${i + 1} source link must start with https://.`);
+        return;
+      }
     }
 
     setSavingList(true);
@@ -338,6 +378,9 @@ export function AdminCareerManager({ onChanged }: AdminCareerManagerProps) {
         questions: lstQuestions.map((q) => ({
           prompt: q.prompt.trim(),
           questionType: q.questionType,
+          difficulty: q.difficulty.trim() || null,
+          companyName: q.companyName.trim() || null,
+          sourceUrl: q.sourceUrl.trim() || null,
           keyPoints: q.keyPoints.trim() || null,
           sampleAnswer: q.sampleAnswer.trim(),
         })),
@@ -373,14 +416,114 @@ export function AdminCareerManager({ onChanged }: AdminCareerManagerProps) {
     onChanged();
   };
 
+  // Trusted source editor helpers
+  const openCreateSource = () => {
+    setEditingSourceId(null);
+    setSrcTitle("");
+    setSrcPublisher("");
+    setSrcUrl("");
+    setSrcDate(new Date().toISOString().slice(0, 10));
+    setSrcRoles("");
+    setSrcNotes("");
+    setSrcActive(true);
+    setSourceEditorOpen(true);
+  };
+
+  const openEditSource = (src: TrustedCareerSource) => {
+    setEditingSourceId(src.id);
+    setSrcTitle(src.title);
+    setSrcPublisher(src.publisher);
+    setSrcUrl(src.url);
+    setSrcDate(src.published_date);
+    setSrcRoles(src.roles.join(", "));
+    setSrcNotes(src.notes ?? "");
+    setSrcActive(src.is_active);
+    setSourceEditorOpen(true);
+  };
+
+  const handleSaveSource = async () => {
+    const title = srcTitle.trim();
+    const publisher = srcPublisher.trim();
+    const url = srcUrl.trim();
+    const publishedDate = srcDate.trim();
+    const rolesList = srcRoles
+      .split(",")
+      .map((r) => r.trim())
+      .filter(Boolean);
+
+    if (title.length < 2 || publisher.length < 2) {
+      toast.error("Provide a source title and publisher.");
+      return;
+    }
+    if (!isSafeHttpsUrl(url)) {
+      toast.error("Trusted source URL must start with https://.");
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(publishedDate)) {
+      toast.error("Published date must use YYYY-MM-DD format.");
+      return;
+    }
+    if (rolesList.length === 0) {
+      toast.error("Add at least one covered role (comma-separated).");
+      return;
+    }
+
+    setSavingSource(true);
+    const { data, error } = await invokeFunction<{ success: boolean; error?: string }>("career", {
+      body: {
+        action: editingSourceId ? "admin_update_trusted_source" : "admin_create_trusted_source",
+        sourceId: editingSourceId,
+        title,
+        publisher,
+        url,
+        publishedDate,
+        roles: rolesList,
+        notes: srcNotes.trim() || null,
+        isActive: srcActive,
+      },
+    });
+    setSavingSource(false);
+
+    if (error || !data?.success) {
+      toast.error(error?.message || data?.error || "Could not save trusted source.");
+      return;
+    }
+
+    toast.success(editingSourceId ? "Trusted source updated." : "Trusted source added.");
+    setSourceEditorOpen(false);
+    await loadAdminData();
+    onChanged();
+  };
+
+  const handleToggleSourceActive = async (src: TrustedCareerSource) => {
+    const { data, error } = await invokeFunction<{ success: boolean; error?: string }>("career", {
+      body: {
+        action: "admin_toggle_trusted_source",
+        sourceId: src.id,
+        isActive: !src.is_active,
+      },
+    });
+    if (error || !data?.success) {
+      toast.error(error?.message || data?.error || "Could not update source status.");
+      return;
+    }
+    toast.success(src.is_active ? "Trusted source deactivated." : "Trusted source activated.");
+    await loadAdminData();
+    onChanged();
+  };
+
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
+    const body =
+      deleteTarget.kind === "roadmap"
+        ? { action: "admin_delete_roadmap", roadmapId: deleteTarget.id }
+        : deleteTarget.kind === "interview"
+          ? { action: "admin_delete_interview_list", listId: deleteTarget.id }
+          : { action: "admin_delete_trusted_source", sourceId: deleteTarget.id };
+
     const { data, error } = await invokeFunction<{ success: boolean; error?: string }>("career", {
-      body:
-        deleteTarget.kind === "roadmap"
-          ? { action: "admin_delete_roadmap", roadmapId: deleteTarget.id }
-          : { action: "admin_delete_interview_list", listId: deleteTarget.id },
+      body,
     });
     setDeleting(false);
 
@@ -421,6 +564,17 @@ export function AdminCareerManager({ onChanged }: AdminCareerManagerProps) {
             <MessageSquareText className="h-4 w-4" />
             Interview Lists ({interviewLists.length})
           </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={section === "sources" ? "default" : "outline"}
+            aria-pressed={section === "sources"}
+            onClick={() => setSection("sources")}
+            className="gap-1.5"
+          >
+            <ShieldCheck className="h-4 w-4" />
+            Trusted Sources ({trustedSources.length})
+          </Button>
         </div>
 
         <div className="flex items-center gap-2">
@@ -440,10 +594,15 @@ export function AdminCareerManager({ onChanged }: AdminCareerManagerProps) {
               <Plus className="h-4 w-4" />
               New Roadmap
             </Button>
-          ) : (
+          ) : section === "interviews" ? (
             <Button type="button" size="sm" onClick={openCreateList} className="gap-1.5">
               <Plus className="h-4 w-4" />
               New Question List
+            </Button>
+          ) : (
+            <Button type="button" size="sm" onClick={openCreateSource} className="gap-1.5">
+              <Plus className="h-4 w-4" />
+              New Trusted Source
             </Button>
           )}
         </div>
@@ -524,65 +683,142 @@ export function AdminCareerManager({ onChanged }: AdminCareerManagerProps) {
             ))}
           </div>
         )
-      ) : interviewLists.length === 0 ? (
+      ) : section === "interviews" ? (
+        interviewLists.length === 0 ? (
+          <div className="rounded-lg border border-border bg-card p-10 text-center space-y-3">
+            <p className="text-sm text-muted-foreground">No interview question lists curated yet.</p>
+            <Button type="button" size="sm" onClick={openCreateList} className="gap-1.5">
+              <Plus className="h-4 w-4" />
+              Create First Question List
+            </Button>
+          </div>
+        ) : (
+          <div className="rounded-lg border border-border bg-card divide-y divide-border">
+            {interviewLists.map((lst) => (
+              <div
+                key={lst.id}
+                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              >
+                <div className="space-y-1 min-w-0">
+                  <p className="text-xs text-muted-foreground tabular-nums">
+                    {lst.role_track} · {lst.difficulty} · {lst.questions.length}{" "}
+                    {lst.questions.length === 1 ? "question" : "questions"} ·{" "}
+                    {lst.is_published ? "Published" : "Draft"}
+                  </p>
+                  <h3 className="text-base font-semibold truncate">{lst.title}</h3>
+                  <p className="text-xs text-muted-foreground line-clamp-1">{lst.description}</p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void handleToggleListPublish(lst)}
+                  >
+                    {lst.is_published ? "Unpublish" : "Publish"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => openEditList(lst)}
+                    className="gap-1"
+                  >
+                    <Edit className="h-3.5 w-3.5" />
+                    Edit
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      setDeleteTarget({ kind: "interview", id: lst.id, title: lst.title })
+                    }
+                    className="text-destructive hover:text-destructive"
+                    aria-label={`Delete ${lst.title}`}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      ) : trustedSources.length === 0 ? (
         <div className="rounded-lg border border-border bg-card p-10 text-center space-y-3">
-          <p className="text-sm text-muted-foreground">No interview question lists curated yet.</p>
-          <Button type="button" size="sm" onClick={openCreateList} className="gap-1.5">
+          <p className="text-sm text-muted-foreground">No trusted career sources added yet.</p>
+          <Button type="button" size="sm" onClick={openCreateSource} className="gap-1.5">
             <Plus className="h-4 w-4" />
-            Create First Question List
+            Add First Trusted Source
           </Button>
         </div>
       ) : (
         <div className="rounded-lg border border-border bg-card divide-y divide-border">
-          {interviewLists.map((lst) => (
-            <div
-              key={lst.id}
-              className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-            >
-              <div className="space-y-1 min-w-0">
-                <p className="text-xs text-muted-foreground tabular-nums">
-                  {lst.role_track} · {lst.difficulty} · {lst.questions.length}{" "}
-                  {lst.questions.length === 1 ? "question" : "questions"} ·{" "}
-                  {lst.is_published ? "Published" : "Draft"}
-                </p>
-                <h3 className="text-base font-semibold truncate">{lst.title}</h3>
-                <p className="text-xs text-muted-foreground line-clamp-1">{lst.description}</p>
-              </div>
+          {trustedSources.map((src) => {
+            const safeUrl = isSafeHttpsUrl(src.url);
+            return (
+              <div
+                key={src.id}
+                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              >
+                <div className="space-y-1 min-w-0">
+                  <p className="text-xs text-muted-foreground tabular-nums">
+                    {src.publisher} · {src.published_date} ·{" "}
+                    {src.is_active ? "Active for AI citations" : "Inactive"}
+                  </p>
+                  <h3 className="text-base font-semibold truncate">{src.title}</h3>
+                  <p className="text-xs text-muted-foreground truncate">
+                    Roles: {src.roles.join(", ")}
+                  </p>
+                  {safeUrl && (
+                    <a
+                      href={safeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      {safeUrl}
+                    </a>
+                  )}
+                </div>
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void handleToggleListPublish(lst)}
-                >
-                  {lst.is_published ? "Unpublish" : "Publish"}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => openEditList(lst)}
-                  className="gap-1"
-                >
-                  <Edit className="h-3.5 w-3.5" />
-                  Edit
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() =>
-                    setDeleteTarget({ kind: "interview", id: lst.id, title: lst.title })
-                  }
-                  className="text-destructive hover:text-destructive"
-                  aria-label={`Delete ${lst.title}`}
-                >
-                  <Trash2 className="h-4 w-4" />
-                </Button>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void handleToggleSourceActive(src)}
+                  >
+                    {src.is_active ? "Deactivate" : "Activate"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => openEditSource(src)}
+                    className="gap-1"
+                  >
+                    <Edit className="h-3.5 w-3.5" />
+                    Edit
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      setDeleteTarget({ kind: "source", id: src.id, title: src.title })
+                    }
+                    className="text-destructive hover:text-destructive"
+                    aria-label={`Delete ${src.title}`}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -1028,8 +1264,70 @@ export function AdminCareerManager({ onChanged }: AdminCareerManagerProps) {
                       </div>
                     </div>
 
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <Label>Question Difficulty</Label>
+                        <Select
+                          value={q.difficulty || "inherit"}
+                          onValueChange={(val) =>
+                            setLstQuestions((prev) =>
+                              prev.map((item, i) =>
+                                i === idx
+                                  ? { ...item, difficulty: val === "inherit" ? "" : val }
+                                  : item,
+                              ),
+                            )
+                          }
+                        >
+                          <SelectTrigger>
+                            <SelectValue placeholder="Use list level" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="inherit">Use list level ({lstDifficulty})</SelectItem>
+                            {CAREER_LEVELS.map((lvl) => (
+                              <SelectItem key={lvl} value={lvl}>
+                                {lvl}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      <div className="space-y-1">
+                        <Label>Company Name (optional)</Label>
+                        <Input
+                          value={q.companyName}
+                          onChange={(e) =>
+                            setLstQuestions((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, companyName: e.target.value } : item,
+                              ),
+                            )
+                          }
+                          placeholder="Requires verified source link"
+                          maxLength={120}
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <Label>Source Link (https://)</Label>
+                        <Input
+                          value={q.sourceUrl}
+                          onChange={(e) =>
+                            setLstQuestions((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, sourceUrl: e.target.value } : item,
+                              ),
+                            )
+                          }
+                          placeholder="https://..."
+                          maxLength={500}
+                        />
+                      </div>
+                    </div>
+
                     <div className="space-y-1">
-                      <Label>Key Talking Points (optional)</Label>
+                      <Label>What a good answer should cover (optional)</Label>
                       <Input
                         value={q.keyPoints}
                         onChange={(e) =>
@@ -1086,6 +1384,111 @@ export function AdminCareerManager({ onChanged }: AdminCareerManagerProps) {
         </DialogContent>
       </Dialog>
 
+      {/* Trusted Source Editor Dialog */}
+      <Dialog open={sourceEditorOpen} onOpenChange={setSourceEditorOpen}>
+        <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>
+              {editingSourceId ? "Edit Trusted Source" : "Add Trusted Source"}
+            </DialogTitle>
+            <DialogDescription>
+              Only active sources in this table may be cited by AI-generated personalized career
+              roadmaps.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="src-title">Source Title</Label>
+              <Input
+                id="src-title"
+                value={srcTitle}
+                onChange={(e) => setSrcTitle(e.target.value)}
+                placeholder="e.g. Software Developers Occupational Outlook"
+                maxLength={180}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="src-publisher">Publisher</Label>
+                <Input
+                  id="src-publisher"
+                  value={srcPublisher}
+                  onChange={(e) => setSrcPublisher(e.target.value)}
+                  placeholder="e.g. U.S. Bureau of Labor Statistics"
+                  maxLength={140}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="src-date">Source Date (YYYY-MM-DD)</Label>
+                <Input
+                  id="src-date"
+                  type="date"
+                  value={srcDate}
+                  onChange={(e) => setSrcDate(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="src-url">Official HTTPS URL</Label>
+              <Input
+                id="src-url"
+                value={srcUrl}
+                onChange={(e) => setSrcUrl(e.target.value)}
+                placeholder="https://..."
+                maxLength={500}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="src-roles">Covered Roles (comma-separated)</Label>
+              <Input
+                id="src-roles"
+                value={srcRoles}
+                onChange={(e) => setSrcRoles(e.target.value)}
+                placeholder="Software Engineer, Backend Developer, Full-Stack Developer"
+                maxLength={400}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="src-notes">Notes (optional)</Label>
+              <Textarea
+                id="src-notes"
+                value={srcNotes}
+                onChange={(e) => setSrcNotes(e.target.value)}
+                rows={2}
+                maxLength={400}
+                placeholder="Official career guidance or government skill framework coverage."
+              />
+            </div>
+
+            <div className="flex items-center justify-between border border-border rounded-md px-3 py-2">
+              <Label htmlFor="src-active" className="cursor-pointer">
+                Active (allow AI roadmaps to cite this source)
+              </Label>
+              <Switch id="src-active" checked={srcActive} onCheckedChange={setSrcActive} />
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setSourceEditorOpen(false)}
+              disabled={savingSource}
+            >
+              Cancel
+            </Button>
+            <Button type="button" onClick={() => void handleSaveSource()} disabled={savingSource}>
+              {savingSource ? "Saving..." : editingSourceId ? "Save Source" : "Add Source"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Delete Confirmation Dialog */}
       <AlertDialog
         open={Boolean(deleteTarget)}
@@ -1096,11 +1499,21 @@ export function AdminCareerManager({ onChanged }: AdminCareerManagerProps) {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              Delete {deleteTarget?.kind === "roadmap" ? "roadmap" : "interview list"}?
+              Delete{" "}
+              {deleteTarget?.kind === "roadmap"
+                ? "roadmap"
+                : deleteTarget?.kind === "interview"
+                  ? "interview list"
+                  : "trusted source"}
+              ?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              This permanently removes &ldquo;{deleteTarget?.title}&rdquo; and all of its{" "}
-              {deleteTarget?.kind === "roadmap" ? "milestones" : "questions"}.
+              This permanently removes &ldquo;{deleteTarget?.title}&rdquo;
+              {deleteTarget?.kind === "roadmap"
+                ? " and all of its milestones."
+                : deleteTarget?.kind === "interview"
+                  ? " and all of its questions."
+                  : " from the admin trusted sources registry."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

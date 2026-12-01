@@ -8,7 +8,10 @@ export type AiFeatureKey =
   | "resume_parse"
   | "expertise"
   | "quiz_generate"
-  | "placement_mock";
+  | "placement_mock"
+  | "career_roadmap"
+  | "interview_generate"
+  | "interview_feedback";
 
 export const AI_DAILY_LIMITS: Record<AiFeatureKey, number> = {
   chat: 20,
@@ -17,6 +20,9 @@ export const AI_DAILY_LIMITS: Record<AiFeatureKey, number> = {
   expertise: 15,
   quiz_generate: 5,
   placement_mock: 1,
+  career_roadmap: 3,
+  interview_generate: 5,
+  interview_feedback: 15,
 };
 
 export const AI_FEATURE_LABELS: Record<
@@ -29,6 +35,9 @@ export const AI_FEATURE_LABELS: Record<
   expertise: { singular: "suggestion check", plural: "suggestion checks" },
   quiz_generate: { singular: "AI quiz", plural: "AI quizzes" },
   placement_mock: { singular: "mock test", plural: "mock tests" },
+  career_roadmap: { singular: "personalized roadmap", plural: "personalized roadmaps" },
+  interview_generate: { singular: "AI interview set", plural: "AI interview sets" },
+  interview_feedback: { singular: "answer feedback", plural: "answer feedbacks" },
 };
 
 export interface AiQuotaStatus {

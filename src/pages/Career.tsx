@@ -20,10 +20,11 @@ import {
 import { supabase } from "@/integrations/supabase/client";
 import { useClerkSupabase } from "@/hooks/useClerkSupabase";
 import { AdminCareerManager } from "@/components/career/AdminCareerManager";
+import { PersonalizedRoadmapSection } from "@/components/career/PersonalizedRoadmapSection";
+import { InterviewPrepSection } from "@/components/career/InterviewPrepSection";
 import {
   CAREER_LEVELS,
   CAREER_TRACKS,
-  INTERVIEW_QUESTION_TYPES,
   isSafeHttpUrl,
   type CareerRoadmap,
   type InterviewQuestionList,
@@ -36,15 +37,13 @@ import {
   ChevronDown,
   ChevronUp,
   Circle,
-  Clock,
   ExternalLink,
-  Eye,
-  EyeOff,
   FileText,
   Map as MapIcon,
   MessageSquareText,
   Search,
   Settings2,
+  Sparkles,
   X,
 } from "lucide-react";
 
@@ -58,7 +57,8 @@ export default function Career() {
   const { invokeFunction } = useClerkSupabase();
   const queryClient = useQueryClient();
 
-  const [activeTab, setActiveTab] = useState<string>("roadmaps");
+  const [activeTab, setActiveTab] = useState<string>("personalized");
+  const [personalizedRefresh, setPersonalizedRefresh] = useState(0);
 
   // Roadmap filters & UI state
   const [roadmapSearch, setRoadmapSearch] = useState("");
@@ -66,14 +66,6 @@ export default function Career() {
   const [roadmapLevel, setRoadmapLevel] = useState<string>("all");
   const [expandedRoadmapIds, setExpandedRoadmapIds] = useState<Record<string, boolean>>({});
   const [togglingStepId, setTogglingStepId] = useState<string | null>(null);
-
-  // Interview list filters & UI state
-  const [interviewSearch, setInterviewSearch] = useState("");
-  const [interviewTrack, setInterviewTrack] = useState<string>("all");
-  const [interviewDifficulty, setInterviewDifficulty] = useState<string>("all");
-  const [questionTypeFilter, setQuestionTypeFilter] = useState<string>("all");
-  const [expandedListIds, setExpandedListIds] = useState<Record<string, boolean>>({});
-  const [revealedQuestionIds, setRevealedQuestionIds] = useState<Record<string, boolean>>({});
 
   // Admin role check for showing curation tab (server enforces has_role too)
   const { data: isAdmin = false } = useQuery<boolean>({
@@ -189,7 +181,9 @@ export default function Career() {
       const ids = list.map((l) => l.id);
       const { data: qRows, error: qErr } = await supabase
         .from("interview_questions")
-        .select("id, list_id, position, prompt, question_type, key_points, sample_answer")
+        .select(
+          "id, list_id, position, prompt, question_type, difficulty, company_name, source_url, key_points, sample_answer",
+        )
         .in("list_id", ids)
         .order("position", { ascending: true });
 
@@ -227,51 +221,6 @@ export default function Career() {
       );
     });
   }, [roadmaps, roadmapSearch, roadmapTrack, roadmapLevel]);
-
-  const filteredInterviewLists = useMemo(() => {
-    const query = interviewSearch.trim().toLowerCase();
-    return interviewLists
-      .map((lst) => {
-        if (interviewTrack !== "all" && lst.role_track !== interviewTrack) return null;
-        if (interviewDifficulty !== "all" && lst.difficulty !== interviewDifficulty) return null;
-
-        const matchingQuestions = lst.questions.filter((q) => {
-          if (questionTypeFilter !== "all" && q.question_type !== questionTypeFilter) {
-            return false;
-          }
-          if (!query) return true;
-          return (
-            q.prompt.toLowerCase().includes(query) ||
-            (q.key_points ?? "").toLowerCase().includes(query) ||
-            lst.title.toLowerCase().includes(query) ||
-            lst.description.toLowerCase().includes(query)
-          );
-        });
-
-        if (questionTypeFilter !== "all" && matchingQuestions.length === 0) return null;
-        if (
-          query &&
-          matchingQuestions.length === 0 &&
-          !lst.title.toLowerCase().includes(query) &&
-          !lst.description.toLowerCase().includes(query)
-        ) {
-          return null;
-        }
-
-        return {
-          ...lst,
-          questions:
-            questionTypeFilter !== "all" || query ? matchingQuestions : lst.questions,
-        };
-      })
-      .filter((item): item is InterviewQuestionList => item !== null);
-  }, [
-    interviewLists,
-    interviewSearch,
-    interviewTrack,
-    interviewDifficulty,
-    questionTypeFilter,
-  ]);
 
   const handleToggleStep = async (stepId: string) => {
     if (!isSignedIn || !user?.id) {
@@ -315,36 +264,14 @@ export default function Career() {
     }));
   };
 
-  const toggleListExpanded = (id: string, defaultExpanded: boolean) => {
-    setExpandedListIds((prev) => ({
-      ...prev,
-      [id]: !(prev[id] ?? defaultExpanded),
-    }));
-  };
-
-  const setListAnswersVisibility = (questions: InterviewQuestion[], visible: boolean) => {
-    setRevealedQuestionIds((prev) => {
-      const next = { ...prev };
-      for (const q of questions) {
-        next[q.id] = visible;
-      }
-      return next;
-    });
-  };
-
   const handleAdminChanged = () => {
     void refetchRoadmaps();
     void refetchInterviews();
+    setPersonalizedRefresh((n) => n + 1);
   };
 
   const hasRoadmapFilters =
     Boolean(roadmapSearch.trim()) || roadmapTrack !== "all" || roadmapLevel !== "all";
-
-  const hasInterviewFilters =
-    Boolean(interviewSearch.trim()) ||
-    interviewTrack !== "all" ||
-    interviewDifficulty !== "all" ||
-    questionTypeFilter !== "all";
 
   return (
     <div className="min-h-screen flex flex-col bg-background text-foreground">
@@ -436,9 +363,13 @@ export default function Career() {
         {/* Main Content Tabs */}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-5">
           <TabsList className="flex-wrap h-auto">
+            <TabsTrigger value="personalized" className="gap-1.5">
+              <Sparkles className="h-4 w-4" />
+              Personalized Roadmap
+            </TabsTrigger>
             <TabsTrigger value="roadmaps" className="gap-1.5">
               <MapIcon className="h-4 w-4" />
-              Roadmaps
+              Curated Roadmaps
             </TabsTrigger>
             <TabsTrigger value="interviews" className="gap-1.5">
               <MessageSquareText className="h-4 w-4" />
@@ -451,6 +382,11 @@ export default function Career() {
               </TabsTrigger>
             )}
           </TabsList>
+
+          {/* 0. Personalized AI Roadmap */}
+          <TabsContent value="personalized">
+            <PersonalizedRoadmapSection refreshSignal={personalizedRefresh} />
+          </TabsContent>
 
           {/* 1. Admin-Curated Roadmaps */}
           <TabsContent value="roadmaps" className="space-y-5">
@@ -699,253 +635,15 @@ export default function Career() {
             )}
           </TabsContent>
 
-          {/* 2. Admin-Curated Interview Question Lists */}
-          <TabsContent value="interviews" className="space-y-5">
-            <div className="rounded-lg border border-border bg-card p-4 grid grid-cols-1 md:grid-cols-12 gap-3">
-              <div className="relative md:col-span-5">
-                <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <Input
-                  value={interviewSearch}
-                  onChange={(e) => setInterviewSearch(e.target.value)}
-                  placeholder="Search questions, topics, or lists..."
-                  className="pl-9"
-                  aria-label="Search interview question lists"
-                />
-              </div>
-
-              <div className="md:col-span-2">
-                <Select value={interviewTrack} onValueChange={setInterviewTrack}>
-                  <SelectTrigger aria-label="Filter by role track">
-                    <SelectValue placeholder="All tracks" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All tracks</SelectItem>
-                    {CAREER_TRACKS.map((track) => (
-                      <SelectItem key={track} value={track}>
-                        {track}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="md:col-span-2">
-                <Select value={interviewDifficulty} onValueChange={setInterviewDifficulty}>
-                  <SelectTrigger aria-label="Filter by difficulty">
-                    <SelectValue placeholder="All levels" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All levels</SelectItem>
-                    {CAREER_LEVELS.map((lvl) => (
-                      <SelectItem key={lvl} value={lvl}>
-                        {lvl}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="md:col-span-2">
-                <Select value={questionTypeFilter} onValueChange={setQuestionTypeFilter}>
-                  <SelectTrigger aria-label="Filter by question type">
-                    <SelectValue placeholder="All types" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All types</SelectItem>
-                    {INTERVIEW_QUESTION_TYPES.map((qt) => (
-                      <SelectItem key={qt} value={qt}>
-                        {qt}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="md:col-span-1 flex justify-end">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={!hasInterviewFilters}
-                  onClick={() => {
-                    setInterviewSearch("");
-                    setInterviewTrack("all");
-                    setInterviewDifficulty("all");
-                    setQuestionTypeFilter("all");
-                  }}
-                  className="w-full md:w-auto gap-1"
-                >
-                  <X className="h-4 w-4" />
-                  Reset
-                </Button>
-              </div>
-            </div>
-
-            {loadingInterviews ? (
-              <div className="space-y-4">
-                {Array.from({ length: 3 }).map((_, idx) => (
-                  <Skeleton key={idx} className="h-44 w-full rounded-lg" />
-                ))}
-              </div>
-            ) : errorInterviews ? (
-              <div className="rounded-lg border border-border bg-card p-8 text-center space-y-3">
-                <p className="text-sm text-destructive">
-                  Unable to load interview question lists.
-                </p>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void refetchInterviews()}
-                >
-                  Retry
-                </Button>
-              </div>
-            ) : filteredInterviewLists.length === 0 ? (
-              <div className="rounded-lg border border-border bg-card p-10 text-center space-y-2">
-                <MessageSquareText className="h-8 w-8 text-muted-foreground mx-auto" />
-                <h2 className="text-base font-semibold">No matching interview lists</h2>
-                <p className="text-sm text-muted-foreground">
-                  {hasInterviewFilters
-                    ? "Try adjusting your search or filter selections."
-                    : "No published interview question lists are available yet."}
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {filteredInterviewLists.map((lst, index) => {
-                  const defaultExpanded = index === 0;
-                  const isExpanded = expandedListIds[lst.id] ?? defaultExpanded;
-
-                  return (
-                    <article
-                      key={lst.id}
-                      className="rounded-lg border border-border bg-card overflow-hidden"
-                    >
-                      <div className="p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                        <div className="space-y-1.5 min-w-0">
-                          <p className="text-xs text-muted-foreground tabular-nums">
-                            {lst.role_track} · {lst.difficulty} · {lst.questions.length}{" "}
-                            {lst.questions.length === 1 ? "question" : "questions"}
-                          </p>
-                          <h2 className="text-lg font-semibold leading-snug">{lst.title}</h2>
-                          <p className="text-sm text-muted-foreground leading-relaxed">
-                            {lst.description}
-                          </p>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          {isExpanded && lst.questions.length > 0 && (
-                            <>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => setListAnswersVisibility(lst.questions, true)}
-                              >
-                                Reveal All
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => setListAnswersVisibility(lst.questions, false)}
-                              >
-                                Hide All
-                              </Button>
-                            </>
-                          )}
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => toggleListExpanded(lst.id, defaultExpanded)}
-                            aria-expanded={isExpanded}
-                            className="gap-1.5"
-                          >
-                            {isExpanded ? (
-                              <>
-                                <ChevronUp className="h-4 w-4" />
-                                Collapse
-                              </>
-                            ) : (
-                              <>
-                                <ChevronDown className="h-4 w-4" />
-                                Practice ({lst.questions.length})
-                              </>
-                            )}
-                          </Button>
-                        </div>
-                      </div>
-
-                      {isExpanded && (
-                        <div className="border-t border-border divide-y divide-border">
-                          {lst.questions.map((q, qIdx) => {
-                            const revealed = Boolean(revealedQuestionIds[q.id]);
-                            return (
-                              <div key={q.id} className="p-5 space-y-3">
-                                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                                  <div className="space-y-1 min-w-0">
-                                    <p className="text-xs text-muted-foreground tabular-nums">
-                                      Question {qIdx + 1} · {q.question_type}
-                                    </p>
-                                    <h3 className="text-base font-medium leading-relaxed">
-                                      {q.prompt}
-                                    </h3>
-                                  </div>
-
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() =>
-                                      setRevealedQuestionIds((prev) => ({
-                                        ...prev,
-                                        [q.id]: !prev[q.id],
-                                      }))
-                                    }
-                                    aria-expanded={revealed}
-                                    className="gap-1.5 shrink-0"
-                                  >
-                                    {revealed ? (
-                                      <>
-                                        <EyeOff className="h-3.5 w-3.5" />
-                                        Hide Answer
-                                      </>
-                                    ) : (
-                                      <>
-                                        <Eye className="h-3.5 w-3.5" />
-                                        Show Answer
-                                      </>
-                                    )}
-                                  </Button>
-                                </div>
-
-                                {revealed && (
-                                  <div className="pt-2 space-y-2 border-t border-border/60 text-sm">
-                                    {q.key_points && (
-                                      <p className="text-xs text-muted-foreground">
-                                        <span className="font-semibold text-foreground">
-                                          Key points:
-                                        </span>{" "}
-                                        {q.key_points}
-                                      </p>
-                                    )}
-                                    <p className="text-foreground/90 leading-relaxed whitespace-pre-line">
-                                      {q.sample_answer}
-                                    </p>
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </article>
-                  );
-                })}
-              </div>
-            )}
+          {/* 2. Admin-Curated & Personalized Interview Question Lists */}
+          <TabsContent value="interviews">
+            <InterviewPrepSection
+              interviewLists={interviewLists}
+              loadingAdminLists={loadingInterviews}
+              errorAdminLists={errorInterviews}
+              onRetryAdminLists={() => void refetchInterviews()}
+              refreshSignal={personalizedRefresh}
+            />
           </TabsContent>
 
           {/* 3. Admin Curation Studio */}

@@ -290,6 +290,204 @@ export type Database = {
         }
         Relationships: []
       }
+      career_trusted_sources: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          id: string
+          is_active: boolean
+          notes: string | null
+          published_date: string
+          publisher: string
+          roles: string[]
+          title: string
+          updated_at: string
+          url: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_active?: boolean
+          notes?: string | null
+          published_date: string
+          publisher: string
+          roles?: string[]
+          title: string
+          updated_at?: string
+          url: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_active?: boolean
+          notes?: string | null
+          published_date?: string
+          publisher?: string
+          roles?: string[]
+          title?: string
+          updated_at?: string
+          url?: string
+        }
+        Relationships: []
+      }
+      personalized_roadmaps: {
+        Row: {
+          completed_step_ids: string[]
+          created_at: string
+          estimated_total_hours: number
+          estimated_weeks: number
+          id: string
+          known_skills: Json
+          profile_snapshot: Json
+          skill_gaps: Json
+          skill_ratings: Json
+          starting_level: string
+          steps: Json
+          summary: string
+          target_role: string
+          updated_at: string
+          user_id: string
+          weekly_hours: number
+        }
+        Insert: {
+          completed_step_ids?: string[]
+          created_at?: string
+          estimated_total_hours?: number
+          estimated_weeks?: number
+          id?: string
+          known_skills?: Json
+          profile_snapshot?: Json
+          skill_gaps?: Json
+          skill_ratings?: Json
+          starting_level: string
+          steps?: Json
+          summary: string
+          target_role: string
+          updated_at?: string
+          user_id: string
+          weekly_hours: number
+        }
+        Update: {
+          completed_step_ids?: string[]
+          created_at?: string
+          estimated_total_hours?: number
+          estimated_weeks?: number
+          id?: string
+          known_skills?: Json
+          profile_snapshot?: Json
+          skill_gaps?: Json
+          skill_ratings?: Json
+          starting_level?: string
+          steps?: Json
+          summary?: string
+          target_role?: string
+          updated_at?: string
+          user_id?: string
+          weekly_hours?: number
+        }
+        Relationships: []
+      }
+      personalized_interview_sets: {
+        Row: {
+          created_at: string
+          id: string
+          level: string
+          questions: Json
+          resume_projects: string[]
+          skills: string[]
+          target_role: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          level: string
+          questions?: Json
+          resume_projects?: string[]
+          skills?: string[]
+          target_role: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          level?: string
+          questions?: Json
+          resume_projects?: string[]
+          skills?: string[]
+          target_role?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      interview_answer_feedback: {
+        Row: {
+          admin_question_id: string | null
+          answer_text: string
+          created_at: string
+          gaps: string[]
+          id: string
+          personalized_set_id: string | null
+          question_key: string
+          question_prompt: string
+          question_source: string
+          strengths: string[]
+          summary: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          admin_question_id?: string | null
+          answer_text: string
+          created_at?: string
+          gaps?: string[]
+          id?: string
+          personalized_set_id?: string | null
+          question_key: string
+          question_prompt: string
+          question_source: string
+          strengths?: string[]
+          summary: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          admin_question_id?: string | null
+          answer_text?: string
+          created_at?: string
+          gaps?: string[]
+          id?: string
+          personalized_set_id?: string | null
+          question_key?: string
+          question_prompt?: string
+          question_source?: string
+          strengths?: string[]
+          summary?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "interview_answer_feedback_admin_question_id_fkey"
+            columns: ["admin_question_id"]
+            isOneToOne: false
+            referencedRelation: "interview_questions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "interview_answer_feedback_personalized_set_id_fkey"
+            columns: ["personalized_set_id"]
+            isOneToOne: false
+            referencedRelation: "personalized_interview_sets"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       cities: {
         Row: {
           created_at: string
@@ -1273,7 +1471,9 @@ export type Database = {
       }
       interview_questions: {
         Row: {
+          company_name: string | null
           created_at: string
+          difficulty: string | null
           id: string
           key_points: string | null
           list_id: string
@@ -1281,10 +1481,13 @@ export type Database = {
           prompt: string
           question_type: string
           sample_answer: string
+          source_url: string | null
           updated_at: string
         }
         Insert: {
+          company_name?: string | null
           created_at?: string
+          difficulty?: string | null
           id?: string
           key_points?: string | null
           list_id: string
@@ -1292,10 +1495,13 @@ export type Database = {
           prompt: string
           question_type: string
           sample_answer: string
+          source_url?: string | null
           updated_at?: string
         }
         Update: {
+          company_name?: string | null
           created_at?: string
+          difficulty?: string | null
           id?: string
           key_points?: string | null
           list_id?: string
@@ -1303,6 +1509,7 @@ export type Database = {
           prompt?: string
           question_type?: string
           sample_answer?: string
+          source_url?: string | null
           updated_at?: string
         }
         Relationships: [
