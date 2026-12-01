@@ -646,7 +646,8 @@ export function AppearanceSettingsSection() {
   };
 
   const displayedPreviewBg = previewUrl ?? activeBackgroundUrl;
-  const overlayPercent = Math.round(overlayOpacity * 100);
+  const safeOverlay = Number.isFinite(overlayOpacity) ? overlayOpacity : 0.82;
+  const overlayPercent = Math.round(safeOverlay * 100);
 
   return (
     <Card id="appearance" className="p-6 border border-border bg-card space-y-6">
@@ -784,11 +785,12 @@ export function AppearanceSettingsSection() {
         </div>
 
         {sourceTab === "upload" ? (
-          <div className="space-y-2">
+          <div key="upload-pane" className="space-y-2">
             <Label htmlFor="bg-file-upload" className="text-sm">
               Choose JPG, PNG, or WebP image (max 5 MB)
             </Label>
             <Input
+              key="bg-file-upload"
               ref={fileInputRef}
               id="bg-file-upload"
               type="file"
@@ -804,16 +806,17 @@ export function AppearanceSettingsSection() {
             )}
           </div>
         ) : (
-          <div className="space-y-2">
+          <div key="url-pane" className="space-y-2">
             <Label htmlFor="bg-https-url" className="text-sm">
               HTTPS image link
             </Label>
             <Input
+              key="bg-https-url"
               id="bg-https-url"
               type="url"
               inputMode="url"
               placeholder="https://example.com/calm-landscape.jpg"
-              value={urlInput}
+              value={urlInput ?? ""}
               onChange={(e) => {
                 setUrlInput(e.target.value);
                 setHasUnsavedDraft(true);

@@ -17,6 +17,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { supabase } from "@/integrations/supabase/client";
 import { useClerkSupabase } from "@/hooks/useClerkSupabase";
 import { useToast } from "@/components/ui/use-toast";
 import { useAiQuota } from "@/hooks/useAiQuota";
@@ -24,8 +25,51 @@ import type { AiQuotaStatus } from "../../../supabase/functions/_shared/aiLimits
 import {
   RESUME_RUBRIC_SPEC,
   RESUME_RUBRIC_VERSION,
+  type ResumeAiComments,
   type ResumeReportResult,
+  type ResumeRubricItemResult,
+  type WritingOriginalityHint,
 } from "../../../supabase/functions/_shared/resumeRubric.ts";
+
+function mapDbRowToReport(row: Record<string, unknown>): ResumeReportResult {
+  const ai = row.ai_comments as Record<string, unknown> | null;
+  const aiComments: ResumeAiComments | null =
+    ai && typeof ai === "object"
+      ? {
+          overview: String(ai.overview ?? ""),
+          priorities: Array.isArray(ai.priorities) ? ai.priorities.map(String) : [],
+          roleFitNotes: String(ai.roleFitNotes ?? ai.role_fit_notes ?? ""),
+          generatedAt: String(ai.generatedAt ?? ai.generated_at ?? row.updated_at ?? ""),
+        }
+      : null;
+
+  return {
+    id: String(row.id ?? ""),
+    resumeUrl: (row.resume_url as string | null) ?? null,
+    fileName: (row.file_name as string | null) ?? null,
+    fileSha256: String(row.file_sha256 ?? ""),
+    jobDescription: String(row.job_description ?? ""),
+    totalScore: Number(row.total_score ?? 0),
+    rubricVersion: String(row.rubric_version ?? RESUME_RUBRIC_VERSION),
+    wordCount: Number(row.word_count ?? 0),
+    rubricBreakdown: (Array.isArray(row.rubric_breakdown)
+      ? row.rubric_breakdown
+      : []) as ResumeRubricItemResult[],
+    originalityHints: (Array.isArray(row.originality_hints)
+      ? row.originality_hints
+      : []) as WritingOriginalityHint[],
+    aiComments,
+    updatedAt: row.updated_at ? String(row.updated_at) : undefined,
+  };
+}
+
+function friendlyReportError(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : fallback;
+  if (raw.toLowerCase().includes("failed to fetch")) {
+    return "Could not reach the Resume Report service. Check your connection or ensure the resume-report Edge Function is deployed.";
+  }
+  return raw || fallback;
+}
 
 interface ResumeReportPanelProps {
   userId: string;
@@ -51,10 +95,30 @@ export function ResumeReportPanel({
   const [aiErrorMessage, setAiErrorMessage] = useState<string | null>(null);
 
   const loadLatest = useCallback(async () => {
-    if (!userId) return;
+    if (!userId) {
+      setLoadingInitial(false);
+      return;
+    }
     setLoadingInitial(true);
     setErrorMessage(null);
     try {
+      const { data: row, error: tableError } = await supabase
+        .from("resume_reports")
+        .select("*")
+        .eq("user_id", userId)
+        .maybeSingle();
+
+      if (!tableError) {
+        if (row) {
+          const mapped = mapDbRowToReport(row as unknown as Record<string, unknown>);
+          setReport(mapped);
+          setJobDescription(mapped.jobDescription || "");
+        } else {
+          setReport(null);
+        }
+        return;
+      }
+
       const { data, error } = await invokeFunction<{
         success: boolean;
         report?: ResumeReportResult | null;
@@ -63,18 +127,18 @@ export function ResumeReportPanel({
         body: { action: "get_latest" },
       });
 
-      if (error || !data?.success) {
-        throw new Error(error?.message || data?.error || "Failed to load resume report");
-      }
-
-      if (data.report) {
-        setReport(data.report);
-        setJobDescription(data.report.jobDescription || "");
+      if (!error && data?.success) {
+        if (data.report) {
+          setReport(data.report);
+          setJobDescription(data.report.jobDescription || "");
+        } else {
+          setReport(null);
+        }
       } else {
         setReport(null);
       }
-    } catch (err) {
-      console.error("[ResumeReportPanel] loadLatest error:", err);
+    } catch {
+      setReport(null);
     } finally {
       setLoadingInitial(false);
     }
@@ -124,7 +188,7 @@ export function ResumeReportPanel({
           });
         }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "Failed to analyze resume.";
+        const msg = friendlyReportError(err, "Failed to analyze resume.");
         setErrorMessage(msg);
         if (!opts?.silent) {
           toast({
@@ -195,7 +259,7 @@ export function ResumeReportPanel({
         description: "Displayed separately from your fixed 100-point rubric score.",
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to get AI comments.";
+      const msg = friendlyReportError(err, "Failed to get AI comments.");
       setAiErrorMessage(msg);
       toast({
         title: "AI comments unavailable",
