@@ -606,12 +606,33 @@ Deno.serve(async (req) => {
       }
     }
 
-    // 5. Delete storage files across all buckets
+    // 5. Delete storage files across all buckets.
+    // Stored paths come from user-editable rows, so only remove files inside folders
+    // that belong to this user (or to a community being deleted here).
+    const ownOnly = (paths: Set<string>) =>
+      new Set(Array.from(paths).filter((p) => !p.includes("..") && p.startsWith(`${userId}/`)));
+    const removedCommunityIds = new Set(
+      administered
+        .filter((c) => validatedDecisions.get(c.id)?.action === "delete")
+        .map((c) => c.id),
+    );
+    const ownPostMedia = new Set(
+      Array.from(postMediaPaths).filter((p) => {
+        const [first, second] = p.split("/");
+        return !p.includes("..") &&
+          (first === userId || second === userId || removedCommunityIds.has(first));
+      }),
+    );
+    const backgroundPaths = new Set(
+      await listBucketPrefixFiles(supa, "user-backgrounds", userId),
+    );
+    await removeStoragePaths(supa, "user-backgrounds", backgroundPaths);
+
     const [removedAvatars, removedResumes, removedPostMedia, removedStudyMaterials] = await Promise.all([
-      removeStoragePaths(supa, "avatars", avatarPaths),
-      removeStoragePaths(supa, "resumes", resumePaths),
-      removeStoragePaths(supa, "post-media", postMediaPaths),
-      removeStoragePaths(supa, "study-materials", studyMaterialPaths),
+      removeStoragePaths(supa, "avatars", ownOnly(avatarPaths)),
+      removeStoragePaths(supa, "resumes", ownOnly(resumePaths)),
+      removeStoragePaths(supa, "post-media", ownPostMedia),
+      removeStoragePaths(supa, "study-materials", ownOnly(studyMaterialPaths)),
     ]);
 
     // 6. Delete all user-owned database rows
@@ -680,11 +701,34 @@ Deno.serve(async (req) => {
     await deleteRowsByEq(supa, "institution_requests", "requested_by", userId);
     await deleteRowsByEq(supa, "company_requests", "requested_by", userId);
 
+    // Newer feature data
+    await deleteRowsByEq(supa, "quiz_question_reports", "user_id", userId, true);
+    await deleteRowsByEq(supa, "quiz_proctor_events", "user_id", userId, true);
+    await deleteRowsByEq(supa, "quiz_sessions", "user_id", userId, true);
+    await deleteRowsByEq(supa, "placement_mock_results", "user_id", userId, true);
+    await deleteRowsByEq(supa, "placement_mock_tests", "user_id", userId, true);
+    await deleteRowsByEq(supa, "video_study_sessions", "user_id", userId, true);
+    await deleteRowsByEq(supa, "interview_answer_feedback", "user_id", userId, true);
+    await deleteRowsByEq(supa, "personalized_interview_sets", "user_id", userId, true);
+    await deleteRowsByEq(supa, "personalized_roadmaps", "user_id", userId, true);
+    await deleteRowsByEq(supa, "resume_reports", "user_id", userId, true);
+    await deleteRowsByEq(supa, "user_appearance_settings", "user_id", userId, true);
+    await deleteRowsByEq(supa, "study_material_requests", "user_id", userId, true);
+    await deleteRowsByEq(supa, "badge_verifications", "user_id", userId, true);
+
     // Study materials, quizzes & badges
     await deleteRowsByEq(supa, "study_materials", "user_id", userId, true);
     await deleteRowsByEq(supa, "quiz_coin_awards", "user_id", userId, true);
     await deleteRowsByEq(supa, "quiz_attempts", "user_id", userId, true);
     await deleteRowsByEq(supa, "user_badges", "user_id", userId, true);
+    const { error: aiQuizErr } = await supa
+      .from("quizzes")
+      .delete()
+      .eq("created_by", userId)
+      .eq("is_ai_generated", true);
+    if (aiQuizErr && !isMissingTableError(aiQuizErr)) {
+      console.warn("[delete-account] AI quiz cleanup warning:", aiQuizErr.message);
+    }
 
     // Safety, policy acceptances, blocks, reports, suspensions
     await deleteRowsByEq(supa, "user_policy_acceptances", "user_id", userId, true);

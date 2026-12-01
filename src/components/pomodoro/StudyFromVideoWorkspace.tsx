@@ -360,7 +360,7 @@ export function StudyFromVideoWorkspace({
     }
 
     const parsedUrl = extractYouTubeVideoId(urlInput);
-    if (!parsedUrl.ok) {
+    if ("error" in parsedUrl) {
       setSetupError(parsedUrl.error);
       return;
     }

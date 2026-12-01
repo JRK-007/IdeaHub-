@@ -96,7 +96,12 @@ async function resolveTargetOwner(
   return null;
 }
 
-async function deletePostMedia(supa: SupabaseClient, media: unknown): Promise<void> {
+async function deletePostMedia(
+  supa: SupabaseClient,
+  media: unknown,
+  communityId: string,
+  authorId: string,
+): Promise<void> {
   if (!Array.isArray(media)) return;
   const paths: string[] = [];
   for (const item of media) {
@@ -105,7 +110,8 @@ async function deletePostMedia(supa: SupabaseClient, media: unknown): Promise<vo
       const p =
         extractBucketPath(typeof m.path === "string" ? m.path : null, "post-media") ??
         extractBucketPath(typeof m.url === "string" ? m.url : null, "post-media");
-      if (p) paths.push(p);
+      // Media paths are user-supplied: only remove files in this author's own folder.
+      if (p && !p.includes("..") && p.startsWith(`${communityId}/${authorId}/`)) paths.push(p);
     }
   }
   if (paths.length > 0) {
@@ -466,11 +472,11 @@ Deno.serve(async (req) => {
         if (report.target_type === "post") {
           const { data: post } = await supa
             .from("community_posts")
-            .select("id, media")
+            .select("id, media, community_id, user_id")
             .eq("id", report.target_id)
             .maybeSingle();
           if (post) {
-            await deletePostMedia(supa, post.media);
+            await deletePostMedia(supa, post.media, post.community_id as string, post.user_id as string);
             await supa.from("post_comments").delete().eq("post_id", report.target_id);
             await supa.from("community_posts").delete().eq("id", report.target_id);
           }
@@ -479,10 +485,10 @@ Deno.serve(async (req) => {
         } else if (report.target_type === "community") {
           const { data: commPosts } = await supa
             .from("community_posts")
-            .select("id, media")
+            .select("id, media, community_id, user_id")
             .eq("community_id", report.target_id);
           for (const cp of commPosts ?? []) {
-            await deletePostMedia(supa, cp.media);
+            await deletePostMedia(supa, cp.media, cp.community_id as string, cp.user_id as string);
           }
           await supa.from("feed_items").delete().eq("community_id", report.target_id);
           await supa.from("communities").delete().eq("id", report.target_id);

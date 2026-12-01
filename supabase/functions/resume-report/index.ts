@@ -456,7 +456,7 @@ Deno.serve(async (req) => {
 
         if (
           requestedPath.includes("..") ||
-          (!requestedPath.startsWith(`${callerUserId}/`) && requestedPath !== profileRow?.resume_url)
+          !requestedPath.startsWith(`${callerUserId}/`)
         ) {
           return respond(403, { success: false, error: "Access denied for requested resume file." });
         }
