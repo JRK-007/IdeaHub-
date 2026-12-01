@@ -1,22 +1,18 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { 
-  Microscope, 
-  Palette, 
-  Trophy, 
-  Music, 
-  Code, 
+import {
+  Microscope,
+  Palette,
+  Trophy,
   Globe,
   Heart,
   Camera,
-  Calculator,
-  Gamepad2
 } from "lucide-react";
 import scienceTechImage from "@/assets/science-tech.jpg";
 import artsCreativityImage from "@/assets/arts-creativity.jpg";
 import sportsFitnessImage from "@/assets/sports-fitness.jpg";
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import { Link } from "react-router-dom";
 
 const interests = [
@@ -26,8 +22,8 @@ const interests = [
     description: "Explore STEM fields, coding, AI, and scientific research",
     image: scienceTechImage,
     icon: Microscope,
-color: "bg-gradient-info",
-    tags: ["Physics", "Chemistry", "Programming", "AI"]
+    color: "bg-gradient-info",
+    tags: ["Physics", "Chemistry", "Programming", "AI"],
   },
   {
     id: 2,
@@ -35,8 +31,8 @@ color: "bg-gradient-info",
     description: "Express yourself through art, music, writing, and design",
     image: artsCreativityImage,
     icon: Palette,
-color: "bg-gradient-primary",
-    tags: ["Drawing", "Music", "Writing", "Design"]
+    color: "bg-gradient-primary",
+    tags: ["Drawing", "Music", "Writing", "Design"],
   },
   {
     id: 3,
@@ -44,115 +40,116 @@ color: "bg-gradient-primary",
     description: "Stay active, compete, and build healthy habits",
     image: sportsFitnessImage,
     icon: Trophy,
-color: "bg-gradient-success",
-    tags: ["Football", "Basketball", "Fitness", "Yoga"]
+    color: "bg-gradient-success",
+    tags: ["Football", "Basketball", "Fitness", "Yoga"],
   },
   {
     id: 4,
     title: "Business & Entrepreneurship",
     description: "Learn about startups, finance, and business strategy",
     icon: Globe,
-color: "bg-orange-500",
-    tags: ["Startups", "Finance", "Marketing", "Leadership"]
+    color: "bg-orange-600",
+    tags: ["Startups", "Finance", "Marketing", "Leadership"],
   },
   {
     id: 5,
     title: "Social Impact",
     description: "Make a difference through volunteering and social work",
     icon: Heart,
-color: "bg-pink-500",
-    tags: ["Volunteering", "Environment", "Community", "NGO"]
+    color: "bg-pink-600",
+    tags: ["Volunteering", "Environment", "Community", "NGO"],
   },
   {
     id: 6,
     title: "Digital Media",
     description: "Create content, edit videos, and build your online presence",
     icon: Camera,
-color: "bg-purple-500",
-    tags: ["Photography", "Video", "Social Media", "Podcasting"]
-  }
+    color: "bg-purple-600",
+    tags: ["Photography", "Video", "Social Media", "Podcasting"],
+  },
 ];
 
 const InterestCategories = () => {
+  const shouldReduceMotion = useReducedMotion();
+
   return (
     <section className="py-20 bg-gradient-subtle">
       <div className="container mx-auto px-4">
-        <div className="text-center mb-16">
-          <h2 className="text-4xl md:text-5xl font-bold mb-6 text-foreground">
-            Explore Your 
-            <span className="bg-gradient-primary bg-clip-text text-transparent"> Interests</span>
+        <div className="text-center mb-14">
+          <h2 className="text-3xl sm:text-4xl md:text-5xl font-bold mb-4 text-foreground">
+            Explore Your{" "}
+            <span className="text-primary">Interests</span>
           </h2>
-          <p className="text-xl text-muted-foreground max-w-2xl mx-auto">
-            Discover communities of students who share your passions and interests. 
-            Find your tribe and grow together.
+          <p className="text-lg sm:text-xl text-muted-foreground max-w-2xl mx-auto">
+            Discover communities of students who share your passions and interests.
+            Find your peers and grow together.
           </p>
         </div>
-        
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8">
           {interests.map((interest, index) => {
             const IconComponent = interest.icon;
             return (
               <motion.div
                 key={interest.id}
-                initial={{ opacity: 0, y: 50 }}
+                initial={shouldReduceMotion ? false : { opacity: 0, y: 12 }}
                 whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, margin: "-100px" }}
-                transition={{ duration: 0.5, delay: index * 0.1 }}
+                viewport={{ once: true, margin: "-80px" }}
+                transition={{
+                  duration: 0.25,
+                  delay: shouldReduceMotion ? 0 : Math.min(index * 0.04, 0.2),
+                }}
               >
-              <Card className="group hover:shadow-elegant transition-all duration-300 hover:-translate-y-2 bg-card border-border overflow-hidden h-full">
-                {interest.image && (
-                  <div className="relative h-48 overflow-hidden">
-                    <img 
-                      src={interest.image} 
-                      alt={interest.title}
-                      className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-300"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent"></div>
-                  </div>
-                )}
-                
-                <CardHeader className="pb-4">
-                  <div className="flex items-center gap-3 mb-2">
-                    <div className={`p-2 rounded-lg ${interest.color} text-white`}>
-                      <IconComponent className="w-5 h-5" />
+                <Card className="group hover:shadow-card hover:border-primary/40 transition-colors duration-200 bg-card border-border overflow-hidden h-full">
+                  {interest.image && (
+                    <div className="relative h-48 overflow-hidden">
+                      <img
+                        src={interest.image}
+                        alt={interest.title}
+                        className="w-full h-full object-cover"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/40 to-transparent" />
                     </div>
-                    <CardTitle className="text-xl">{interest.title}</CardTitle>
-                  </div>
-                  <CardDescription className="text-base">
-                    {interest.description}
-                  </CardDescription>
-                </CardHeader>
-                
-                <CardContent className="pt-0">
-                  <div className="flex flex-wrap gap-2 mb-4">
-                    {interest.tags.map((tag) => (
-                      <Badge key={tag} variant="outline" className="text-xs">
-                        {tag}
-                      </Badge>
-                    ))}
-                  </div>
-                  
-                  <Button asChild className="w-full" variant="outline">
-                    <Link to={`/explore?q=${encodeURIComponent(interest.tags[0])}`}>Find communities</Link>
-                  </Button>
-                </CardContent>
-              </Card>
+                  )}
+
+                  <CardHeader className="pb-4">
+                    <div className="flex items-center gap-3 mb-2">
+                      <div className={`p-2 rounded-lg ${interest.color} text-white`}>
+                        <IconComponent className="w-5 h-5" />
+                      </div>
+                      <CardTitle className="text-xl">{interest.title}</CardTitle>
+                    </div>
+                    <CardDescription className="text-base">
+                      {interest.description}
+                    </CardDescription>
+                  </CardHeader>
+
+                  <CardContent className="pt-0">
+                    <div className="flex flex-wrap gap-2 mb-4">
+                      {interest.tags.map((tag) => (
+                        <Badge key={tag} variant="outline" className="text-xs">
+                          {tag}
+                        </Badge>
+                      ))}
+                    </div>
+
+                    <Button asChild className="w-full" variant="outline">
+                      <Link to={`/explore?q=${encodeURIComponent(interest.tags[0])}`}>
+                        Find communities
+                      </Link>
+                    </Button>
+                  </CardContent>
+                </Card>
               </motion.div>
             );
           })}
         </div>
-        
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.6 }}
-          className="text-center mt-12"
-        >
+
+        <div className="text-center mt-12">
           <Button asChild size="lg">
             <Link to="/explore">View all communities</Link>
           </Button>
-        </motion.div>
+        </div>
       </div>
     </section>
   );

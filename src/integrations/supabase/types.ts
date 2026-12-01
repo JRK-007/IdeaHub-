@@ -2886,6 +2886,54 @@ export type Database = {
           },
         ]
       }
+      user_appearance_settings: {
+        Row: {
+          accent_blocked_by_cors: boolean
+          bg_external_url: string | null
+          bg_source: string
+          bg_storage_path: string | null
+          color_mode: string
+          created_at: string
+          custom_accent_dark_hsl: string | null
+          custom_accent_light_hsl: string | null
+          custom_overlay_opacity: number
+          id: string
+          role_theme: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          accent_blocked_by_cors?: boolean
+          bg_external_url?: string | null
+          bg_source?: string
+          bg_storage_path?: string | null
+          color_mode?: string
+          created_at?: string
+          custom_accent_dark_hsl?: string | null
+          custom_accent_light_hsl?: string | null
+          custom_overlay_opacity?: number
+          id?: string
+          role_theme?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          accent_blocked_by_cors?: boolean
+          bg_external_url?: string | null
+          bg_source?: string
+          bg_storage_path?: string | null
+          color_mode?: string
+          created_at?: string
+          custom_accent_dark_hsl?: string | null
+          custom_accent_light_hsl?: string | null
+          custom_overlay_opacity?: number
+          id?: string
+          role_theme?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       user_certifications: {
         Row: {
           created_at: string

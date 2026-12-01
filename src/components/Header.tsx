@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { useTheme } from "@/components/theme-provider";
 import { useNotifications } from "@/hooks/useNotifications";
 import { PWAInstallButton } from "@/components/PWAInstallButton";
@@ -34,6 +34,7 @@ const Header = () => {
   const { theme, setTheme } = useTheme();
   const { t } = useTranslation();
   const { unreadCount } = useNotifications();
+  const shouldReduceMotion = useReducedMotion();
 
   const closeMenu = () => setIsMenuOpen(false);
   const navigate = useNavigate();
@@ -57,7 +58,7 @@ const Header = () => {
           {/* Logo */}
           <Link to="/" className="flex items-center gap-2 group min-w-0 shrink">
             <div className="w-8 h-8 shrink-0 bg-gradient-primary rounded-lg flex items-center justify-center">
-              <BookOpen className="w-5 h-5 text-white" />
+              <BookOpen className="w-5 h-5 text-primary-foreground" />
             </div>
             <span className="font-bold text-lg sm:text-xl bg-gradient-primary bg-clip-text text-transparent truncate">
               IdeaHub+
@@ -200,7 +201,7 @@ const Header = () => {
                   </Button>
                 </Link>
                 <Link to="/sign-up">
-                  <Button className="bg-primary hover:bg-primary/90 text-white font-bold shadow-md hover:shadow-glow">
+                  <Button className="bg-primary hover:bg-primary/90 text-primary-foreground font-semibold shadow-sm">
                     Sign Up
                   </Button>
                 </Link>
@@ -225,10 +226,10 @@ const Header = () => {
         <AnimatePresence>
           {isMenuOpen && (
             <motion.div
-              initial={{ opacity: 0, height: 0 }}
+              initial={shouldReduceMotion ? false : { opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: "auto" }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.2 }}
+              exit={shouldReduceMotion ? undefined : { opacity: 0, height: 0 }}
+              transition={{ duration: shouldReduceMotion ? 0 : 0.2 }}
               className="md:hidden py-4 border-t overflow-hidden"
             >
               <nav className="space-y-1.5" aria-label="Mobile navigation">
@@ -289,7 +290,7 @@ const Header = () => {
                       </Button>
                     </Link>
                     <Link to="/sign-up" className="flex-1 min-w-[120px]" onClick={closeMenu}>
-                      <Button className="w-full min-h-[44px] bg-primary hover:bg-primary/90 text-white font-bold">
+                      <Button className="w-full min-h-[44px] bg-primary hover:bg-primary/90 text-primary-foreground font-semibold">
                         Sign Up
                       </Button>
                     </Link>

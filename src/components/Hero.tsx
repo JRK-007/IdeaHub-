@@ -1,74 +1,171 @@
 import { Button } from "@/components/ui/button";
-import { Users, BookOpen } from "lucide-react";
+import {
+  ArrowRight,
+  BookOpen,
+  Briefcase,
+  Compass,
+  FileCheck2,
+  Target,
+  Users,
+} from "lucide-react";
 import { Link } from "react-router-dom";
-import heroImage from "@/assets/hero-students.jpg";
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import { useUser } from "@clerk/react";
+
+const WORKSPACE_SHORTCUTS = [
+  {
+    icon: Compass,
+    title: "Interest Communities",
+    detail: "Peer study rooms grouped by academic domain and goal.",
+    href: "/explore",
+  },
+  {
+    icon: FileCheck2,
+    title: "Timed Quizzes & Mocks",
+    detail: "Domain assessments and role-tailored interview prep.",
+    href: "/quizzes",
+  },
+  {
+    icon: Target,
+    title: "Structured Study Goals",
+    detail: "Focused study timers, video notes, and milestone tracking.",
+    href: "/goals",
+  },
+  {
+    icon: Briefcase,
+    title: "Career & Resume Readiness",
+    detail: "Role roadmaps, practice questions, and rubric-based checks.",
+    href: "/career",
+  },
+] as const;
 
 const Hero = () => {
   const { isSignedIn } = useUser();
+  const shouldReduceMotion = useReducedMotion();
   const joinHref = isSignedIn ? "/explore" : "/sign-up";
+
   return (
-    <section className="relative min-h-screen flex items-center justify-center overflow-hidden">
-      {/* Background Image with Overlay */}
-      <div className="absolute inset-0 z-0">
-        <img 
-          src={heroImage} 
-          alt="Students collaborating and sharing ideas" 
-          className="w-full h-full object-cover"
-        />
-        <div className="absolute inset-0 bg-[image:var(--hero-overlay)]"></div>
-      </div>
-      
-      {/* Content */}
-      <div className="relative z-10 container mx-auto px-4 py-16 text-center">
-        <motion.h1 
-          initial={{ opacity: 0, y: 30 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.8, ease: "easeOut" }}
-          className="text-4xl sm:text-5xl md:text-7xl font-bold mb-6 leading-tight"
-        >
-          <span className="text-white drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)]">Discover Your</span>
-          <motion.span 
-            initial={{ opacity: 0, scale: 0.8 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.8, delay: 0.3 }}
-            className="block bg-gradient-to-r from-yellow-300 via-orange-300 to-yellow-400 bg-clip-text text-transparent drop-shadow-[0_4px_16px_rgba(255,204,0,0.8)]"
+    <section className="relative overflow-hidden border-b border-border bg-background/90">
+      {/* Calm CSS-only architectural surface */}
+      <div className="absolute inset-0 hero-calm-wash pointer-events-none" aria-hidden="true" />
+      <div
+        className="absolute inset-0 hero-architectural-grid opacity-70 pointer-events-none"
+        aria-hidden="true"
+      />
+
+      <div className="relative z-10 container mx-auto px-4 py-16 sm:py-20 lg:py-24">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+          <motion.div
+            initial={shouldReduceMotion ? false : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35, ease: "easeOut" }}
+            className="lg:col-span-7 space-y-6"
           >
-            Passion
-          </motion.span>
-        </motion.h1>
-        
-        <motion.p 
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.8, delay: 0.4 }}
-          className="text-lg sm:text-xl md:text-2xl mb-8 max-w-3xl mx-auto leading-relaxed text-white font-semibold drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)]"
-        >
-          Connect with like-minded students, explore your interests, join study groups, 
-          and unlock your potential in a safe, supportive community.
-        </motion.p>
-        
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.8, delay: 0.6 }}
-          className="flex flex-col sm:flex-row gap-3 sm:gap-4 justify-center mb-12"
-        >
-          <Link to={joinHref} className="w-full sm:w-auto">
-            <Button size="lg" className="w-full sm:w-auto text-base sm:text-lg px-6 py-5 sm:px-8 sm:py-6 bg-primary hover:bg-primary/90 text-white font-bold shadow-[0_8px_30px_rgba(255,102,51,0.4)] hover:shadow-[0_12px_40px_rgba(255,102,51,0.6)] hover-lift hover:scale-105 transition-all">
-              <Users className="mr-2 w-5 h-5 text-white shrink-0" />
-              {isSignedIn ? "Explore Communities" : "Join Community"}
-            </Button>
-          </Link>
-          <Link to="/explore" className="w-full sm:w-auto">
-            <Button size="lg" className="w-full sm:w-auto text-base sm:text-lg px-6 py-5 sm:px-8 sm:py-6 bg-white/95 hover:bg-white text-black font-bold border-2 border-white shadow-[0_8px_30px_rgba(255,255,255,0.3)] hover:shadow-[0_12px_40px_rgba(255,255,255,0.5)] hover-lift hover:scale-105 transition-all dark:bg-white dark:hover:bg-white/90 dark:text-black">
-              <BookOpen className="mr-2 w-5 h-5 text-black dark:text-black shrink-0" />
-              Explore Interests
-            </Button>
-          </Link>
-        </motion.div>
-        
+            <p className="inline-block text-xs font-semibold uppercase tracking-[0.18em] text-primary border-l-2 border-primary pl-3">
+              Learning &amp; Career Workspace
+            </p>
+
+            <h1 className="text-4xl sm:text-5xl lg:text-[3.5rem] font-bold tracking-tight leading-[1.08] text-foreground">
+              Discover Your{" "}
+              <span className="text-primary">Passion</span>,{" "}
+              Build With Focused Peers.
+            </h1>
+
+            <p className="text-lg sm:text-xl text-muted-foreground max-w-2xl leading-relaxed">
+              Connect with like-minded students and mentors, practise with structured quizzes and
+              study timers, and turn shared curiosity into measurable academic progress.
+            </p>
+
+            <div className="flex flex-col sm:flex-row gap-3 pt-2">
+              <Link to={joinHref} className="w-full sm:w-auto">
+                <Button size="lg" className="w-full sm:w-auto px-7 h-12 font-semibold gap-2">
+                  <Users className="w-4 h-4 shrink-0" />
+                  {isSignedIn ? "Explore Communities" : "Join Community"}
+                </Button>
+              </Link>
+              <Link to="/explore" className="w-full sm:w-auto">
+                <Button
+                  variant="outline"
+                  size="lg"
+                  className="w-full sm:w-auto px-7 h-12 font-semibold gap-2 bg-card"
+                >
+                  <BookOpen className="w-4 h-4 shrink-0" />
+                  Explore Interests
+                </Button>
+              </Link>
+            </div>
+
+            <div className="pt-4 grid grid-cols-3 gap-4 max-w-lg border-t border-border/80">
+              <div>
+                <p className="text-sm font-semibold text-foreground">Role Themes</p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  School, College &amp; Pro
+                </p>
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-foreground">Focused Prep</p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Quizzes, Mocks &amp; Roadmaps
+                </p>
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-foreground">Safe Space</p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Moderated peer groups
+                </p>
+              </div>
+            </div>
+          </motion.div>
+
+          <motion.div
+            initial={shouldReduceMotion ? false : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35, delay: shouldReduceMotion ? 0 : 0.08, ease: "easeOut" }}
+            className="lg:col-span-5"
+          >
+            <div className="rounded-xl border border-border bg-card shadow-card overflow-hidden">
+              <div className="px-5 py-4 border-b border-border bg-muted/40 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Workspace Overview
+                  </p>
+                  <p className="text-sm font-semibold text-foreground mt-0.5">
+                    Jump straight into your study workflow
+                  </p>
+                </div>
+                <span className="h-2.5 w-2.5 rounded-sm bg-primary shrink-0" aria-hidden="true" />
+              </div>
+
+              <div className="divide-y divide-border">
+                {WORKSPACE_SHORTCUTS.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <Link
+                      key={item.href}
+                      to={item.href}
+                      className="flex items-start gap-3.5 p-4 sm:px-5 hover:bg-muted/40 transition-colors group"
+                    >
+                      <div className="w-9 h-9 rounded-lg bg-accent text-accent-foreground flex items-center justify-center shrink-0 mt-0.5">
+                        <Icon className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold text-foreground group-hover:text-primary transition-colors">
+                            {item.title}
+                          </span>
+                          <ArrowRight className="w-4 h-4 text-muted-foreground group-hover:text-primary transition-colors shrink-0" />
+                        </div>
+                        <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
+                          {item.detail}
+                        </p>
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          </motion.div>
+        </div>
       </div>
     </section>
   );

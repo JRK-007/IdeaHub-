@@ -923,7 +923,7 @@ const Profile = () => {
               <div className="space-y-3">
                 <Button
                   variant={theme === "light" ? "default" : "outline"}
-                  className="w-full justify-start gap-3 hover:scale-105 transition-transform"
+                  className="w-full justify-start gap-3"
                   onClick={() => setTheme("light")}
                 >
                   <Sun className="w-4 h-4" />
@@ -931,7 +931,7 @@ const Profile = () => {
                 </Button>
                 <Button
                   variant={theme === "dark" ? "default" : "outline"}
-                  className="w-full justify-start gap-3 hover:scale-105 transition-transform"
+                  className="w-full justify-start gap-3"
                   onClick={() => setTheme("dark")}
                 >
                   <Moon className="w-4 h-4" />
@@ -939,12 +939,17 @@ const Profile = () => {
                 </Button>
                 <Button
                   variant={theme === "system" ? "default" : "outline"}
-                  className="w-full justify-start gap-3 hover:scale-105 transition-transform"
+                  className="w-full justify-start gap-3"
                   onClick={() => setTheme("system")}
                 >
                   <Monitor className="w-4 h-4" />
                   System Theme
                 </Button>
+                <Link to="/settings#appearance" className="block pt-1">
+                  <Button variant="ghost" size="sm" className="w-full justify-start text-primary">
+                    Role theme &amp; private background →
+                  </Button>
+                </Link>
               </div>
             </Card>
 
@@ -956,7 +961,7 @@ const Profile = () => {
                 <Link to="/settings">
                   <Button
                     variant="outline"
-                    className="w-full justify-start gap-2 hover:scale-105 transition-transform"
+                    className="w-full justify-start gap-2"
                   >
                     <Settings className="w-4 h-4" />
                     Settings &amp; Delete Account

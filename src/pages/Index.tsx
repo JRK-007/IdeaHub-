@@ -11,13 +11,24 @@ import Background3D from "@/components/Background3D";
 import HomeFeed from "@/components/feed/HomeFeed";
 import { useUser } from "@clerk/react";
 import { useScrollAnimation } from "@/hooks/useScrollAnimation";
+import { useReducedMotion } from "framer-motion";
 
 const Index = () => {
   const { isSignedIn } = useUser();
+  const shouldReduceMotion = useReducedMotion();
   const categoriesRef = useScrollAnimation();
   const groupsRef = useScrollAnimation();
   const featuresRef = useScrollAnimation();
   const ctaRef = useScrollAnimation();
+
+  const sectionMotionClass = (isVisible: boolean) => {
+    if (shouldReduceMotion) {
+      return "opacity-100 translate-y-0";
+    }
+    return `transition-all duration-300 ease-out ${
+      isVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-3"
+    }`;
+  };
 
   return (
     <div className="min-h-screen relative">
@@ -31,28 +42,16 @@ const Index = () => {
       <main>
         <Hero />
         <HomeFeed />
-        <div 
-          ref={categoriesRef.ref} 
-          className={`transition-all duration-1000 ${categoriesRef.isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-10'}`}
-        >
+        <div ref={categoriesRef.ref} className={sectionMotionClass(categoriesRef.isVisible)}>
           <InterestCategories />
         </div>
-        <div 
-          ref={groupsRef.ref} 
-          className={`transition-all duration-1000 ${groupsRef.isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-10'}`}
-        >
+        <div ref={groupsRef.ref} className={sectionMotionClass(groupsRef.isVisible)}>
           <StudyGroups />
         </div>
-        <div 
-          ref={featuresRef.ref} 
-          className={`transition-all duration-1000 ${featuresRef.isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-10'}`}
-        >
+        <div ref={featuresRef.ref} className={sectionMotionClass(featuresRef.isVisible)}>
           <Features />
         </div>
-        <div 
-          ref={ctaRef.ref} 
-          className={`transition-all duration-1000 ${ctaRef.isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-10'}`}
-        >
+        <div ref={ctaRef.ref} className={sectionMotionClass(ctaRef.isVisible)}>
           <CallToAction />
         </div>
       </main>

@@ -5,10 +5,7 @@ import {
   FileText,
   Loader2,
   LogOut,
-  Monitor,
-  Moon,
   ShieldCheck,
-  Sun,
   Trash2,
   User,
 } from "lucide-react";
@@ -16,15 +13,14 @@ import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import LanguageSettings from "@/components/LanguageSettings";
 import { BlockedUsersSection } from "@/components/safety/BlockedUsersSection";
+import { AppearanceSettingsSection } from "@/components/settings/AppearanceSettingsSection";
 import { DeleteAccountSection } from "@/components/settings/DeleteAccountSection";
-import { useTheme } from "@/components/theme-provider";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
 export default function Settings() {
   const { user, isLoaded, isSignedIn } = useUser();
   const { signOut } = useClerk();
-  const { theme, setTheme } = useTheme();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
@@ -174,43 +170,7 @@ export default function Settings() {
               </Card>
 
               {/* Appearance */}
-              <Card id="appearance" className="p-6 border border-border bg-card space-y-4">
-                <div>
-                  <h2 className="text-xl font-semibold">Appearance</h2>
-                  <p className="text-sm text-muted-foreground mt-1">
-                    Choose how IdeaHub+ looks on this device.
-                  </p>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <Button
-                    type="button"
-                    variant={theme === "light" ? "default" : "outline"}
-                    onClick={() => setTheme("light")}
-                    className="justify-start gap-2"
-                  >
-                    <Sun className="w-4 h-4" />
-                    Light
-                  </Button>
-                  <Button
-                    type="button"
-                    variant={theme === "dark" ? "default" : "outline"}
-                    onClick={() => setTheme("dark")}
-                    className="justify-start gap-2"
-                  >
-                    <Moon className="w-4 h-4" />
-                    Dark
-                  </Button>
-                  <Button
-                    type="button"
-                    variant={theme === "system" ? "default" : "outline"}
-                    onClick={() => setTheme("system")}
-                    className="justify-start gap-2"
-                  >
-                    <Monitor className="w-4 h-4" />
-                    System
-                  </Button>
-                </div>
-              </Card>
+              <AppearanceSettingsSection />
 
               {/* Language */}
               <div id="language">

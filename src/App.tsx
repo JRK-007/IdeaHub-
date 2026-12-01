@@ -11,6 +11,7 @@ import { useClerkUserSync } from "@/hooks/useClerkUserSync";
 import { useClerkSupabaseAuth } from "@/hooks/useClerkSupabaseAuth";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { OfflineBanner } from "@/components/OfflineBanner";
+import { PrivateBackgroundLayer } from "@/components/PrivateBackgroundLayer";
 import { Loader2 } from "lucide-react";
 
 const Index = lazy(() => import("./pages/Index"));
@@ -83,7 +84,9 @@ const AnimatedRoutes = () => {
   const showOwl = AUTH_ROUTES.some((p) => location.pathname.startsWith(p));
 
   return (
-    <AnimatePresence mode="wait">
+    <>
+      <PrivateBackgroundLayer />
+      <AnimatePresence mode="wait">
       <ErrorBoundary key={location.pathname}>
         <Suspense fallback={<RouteFallback />}>
           <Routes location={location} key={location.pathname}>
@@ -200,7 +203,8 @@ const AnimatedRoutes = () => {
           <OwlMascot />
         </Suspense>
       )}
-    </AnimatePresence>
+      </AnimatePresence>
+    </>
   );
 };
 

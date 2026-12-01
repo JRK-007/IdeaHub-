@@ -9,19 +9,19 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-white hover:bg-primary/90 dark:bg-primary dark:text-white dark:hover:bg-primary/90",
+        default: "bg-primary text-primary-foreground hover:bg-primary/90",
         destructive:
-          "bg-destructive text-white hover:bg-destructive/90 dark:bg-destructive dark:text-white dark:hover:bg-destructive/90",
+          "bg-destructive text-destructive-foreground hover:bg-destructive/90",
         outline:
-          "border-2 border-input bg-background text-black hover:bg-accent hover:text-black hover:border-primary dark:bg-background dark:text-white dark:border-input dark:hover:bg-accent dark:hover:text-white",
+          "border border-border bg-background text-foreground hover:bg-accent hover:text-accent-foreground hover:border-primary/60",
         secondary:
-          "bg-secondary text-black hover:bg-secondary/80 dark:bg-secondary dark:text-white dark:hover:bg-secondary/80",
-        ghost: "text-black hover:bg-accent hover:text-black dark:text-white dark:hover:bg-accent dark:hover:text-white",
-        link: "text-primary underline-offset-4 hover:underline dark:text-primary-glow",
-        hero: "bg-primary text-white font-semibold shadow-glow hover:shadow-elegant transform hover:scale-105 transition-all duration-300 dark:bg-primary dark:text-white dark:hover:shadow-elegant",
-        success: "bg-success text-white hover:shadow-lg transform hover:scale-105 transition-all duration-300 dark:bg-success dark:text-white dark:hover:shadow-lg",
-        info: "bg-info text-white hover:shadow-lg transform hover:scale-105 transition-all duration-300 dark:bg-info dark:text-white dark:hover:shadow-lg",
-        glow: "bg-gradient-primary text-white font-semibold shadow-glow hover:shadow-glow hover:scale-105 transition-all duration-200 dark:bg-gradient-primary dark:text-white dark:hover:shadow-glow",
+          "bg-secondary text-secondary-foreground hover:bg-secondary/80",
+        ghost: "text-foreground hover:bg-accent hover:text-accent-foreground",
+        link: "text-primary underline-offset-4 hover:underline",
+        hero: "bg-primary text-primary-foreground font-semibold shadow-sm hover:bg-primary/90 transition-colors duration-200",
+        success: "bg-success text-success-foreground hover:bg-success/90 transition-colors duration-200",
+        info: "bg-info text-info-foreground hover:bg-info/90 transition-colors duration-200",
+        glow: "bg-primary text-primary-foreground font-semibold shadow-sm hover:bg-primary/90 transition-colors duration-200",
       },
       size: {
         default: "h-10 px-4 py-2",
