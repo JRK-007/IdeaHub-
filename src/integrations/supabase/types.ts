@@ -2520,6 +2520,57 @@ export type Database = {
           },
         ]
       }
+      resume_reports: {
+        Row: {
+          ai_comments: Json | null
+          created_at: string
+          file_name: string | null
+          file_sha256: string
+          id: string
+          job_description: string
+          originality_hints: Json
+          resume_url: string | null
+          rubric_breakdown: Json
+          rubric_version: string
+          total_score: number
+          updated_at: string
+          user_id: string
+          word_count: number
+        }
+        Insert: {
+          ai_comments?: Json | null
+          created_at?: string
+          file_name?: string | null
+          file_sha256: string
+          id?: string
+          job_description?: string
+          originality_hints?: Json
+          resume_url?: string | null
+          rubric_breakdown?: Json
+          rubric_version?: string
+          total_score: number
+          updated_at?: string
+          user_id: string
+          word_count?: number
+        }
+        Update: {
+          ai_comments?: Json | null
+          created_at?: string
+          file_name?: string | null
+          file_sha256?: string
+          id?: string
+          job_description?: string
+          originality_hints?: Json
+          resume_url?: string | null
+          rubric_breakdown?: Json
+          rubric_version?: string
+          total_score?: number
+          updated_at?: string
+          user_id?: string
+          word_count?: number
+        }
+        Relationships: []
+      }
       reward_claims: {
         Row: {
           claimed_at: string

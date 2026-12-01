@@ -11,7 +11,8 @@ export type AiFeatureKey =
   | "placement_mock"
   | "career_roadmap"
   | "interview_generate"
-  | "interview_feedback";
+  | "interview_feedback"
+  | "resume_report_ai";
 
 export const AI_DAILY_LIMITS: Record<AiFeatureKey, number> = {
   chat: 20,
@@ -23,6 +24,7 @@ export const AI_DAILY_LIMITS: Record<AiFeatureKey, number> = {
   career_roadmap: 3,
   interview_generate: 5,
   interview_feedback: 15,
+  resume_report_ai: 5,
 };
 
 export const AI_FEATURE_LABELS: Record<
@@ -38,6 +40,7 @@ export const AI_FEATURE_LABELS: Record<
   career_roadmap: { singular: "personalized roadmap", plural: "personalized roadmaps" },
   interview_generate: { singular: "AI interview set", plural: "AI interview sets" },
   interview_feedback: { singular: "answer feedback", plural: "answer feedbacks" },
+  resume_report_ai: { singular: "AI resume comment", plural: "AI resume comments" },
 };
 
 export interface AiQuotaStatus {

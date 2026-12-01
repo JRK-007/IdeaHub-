@@ -18,7 +18,7 @@ const METRIC_LABELS: Record<string, string> = {
   materials_uploaded: "Study materials shared",
   community_interactions: "Community posts + comments published",
   communities_created: "Communities created",
-  profile_verified: "Verified email or resume status",
+  profile_verified: "Verified email address or uploaded resume",
 };
 
 const BADGE_COPY_FALLBACKS: Record<string, BadgeDetailContent> = {
@@ -104,12 +104,12 @@ const BADGE_COPY_FALLBACKS: Record<string, BadgeDetailContent> = {
     actionLabel: "My Communities",
   },
   verified_member: {
-    recognises: "Completing email or resume verification on your IdeaHub+ member profile.",
+    recognises: "Verifying your primary email address or uploading your resume on your IdeaHub+ profile.",
     whyItMatters:
-      "Verified member details improve trust and accountability in peer discussions and collaborations.",
+      "Verified email details and complete profiles improve trust and accountability in peer discussions and collaborations.",
     skillShown: "Profile authenticity and account stewardship",
     howToEarn:
-      "Verify your primary email address or upload and verify your resume on your Profile.",
+      "Verify your primary email address or upload your resume on your Profile.",
     actionPath: "/profile",
     actionLabel: "Open Profile",
   },

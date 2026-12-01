@@ -89,14 +89,14 @@ export default function Career() {
       if (!user?.id) return { resumeUrl: null, resumeVerified: false };
       const { data, error } = await supabase
         .from("profiles")
-        .select("resume_url, resume_verified")
+        .select("resume_url")
         .eq("user_id", user.id)
         .maybeSingle();
 
       if (error) throw error;
       return {
         resumeUrl: data?.resume_url ?? null,
-        resumeVerified: Boolean(data?.resume_verified),
+        resumeVerified: false,
       };
     },
   });
@@ -315,17 +315,10 @@ export default function Career() {
                 <>
                   <span aria-hidden="true">·</span>
                   {resumeStatus.resumeUrl ? (
-                    resumeStatus.resumeVerified ? (
-                      <span className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400">
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        Resume verified on profile
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 font-medium text-foreground">
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        Resume uploaded
-                      </span>
-                    )
+                    <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                      Resume uploaded on profile
+                    </span>
                   ) : (
                     <span>No resume uploaded yet</span>
                   )}

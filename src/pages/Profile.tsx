@@ -42,6 +42,7 @@ import ProfileImageSection from "@/components/profile/ProfileImageSection";
 import { ResumeReviewDialog, type ParsedResume } from "@/components/profile/ResumeReviewDialog";
 import { ResumeImportProgress, type ImportStep } from "@/components/profile/ResumeImportProgress";
 import { ResumeImportHistory } from "@/components/profile/ResumeImportHistory";
+import { ResumeReportPanel } from "@/components/profile/ResumeReportPanel";
 import { VisibilitySection } from "@/components/profile/VisibilitySection";
 import { ProfileBadges } from "@/components/badges/ProfileBadges";
 import { toEducation, toExperience, toLinks } from "../../supabase/functions/_shared/profileShape";
@@ -65,7 +66,6 @@ interface ProfileLoaded {
   background: string;
   expertise: string[];
   resume_url: string | null;
-  resume_verified: boolean;
   visibility: Record<string, boolean>;
 }
 
@@ -108,7 +108,7 @@ const Profile = () => {
   const [aiSuggestions, setAiSuggestions] = useState<string[]>([]);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [resumeUrl, setResumeUrl] = useState<string | null>(null);
-  const [resumeVerified, setResumeVerified] = useState(false);
+  const [resumeUploadSignal, setResumeUploadSignal] = useState(0);
   const [uploadingResume, setUploadingResume] = useState(false);
   const [parsingResume, setParsingResume] = useState(false);
   const [parsedResume, setParsedResume] = useState<ParsedResume | null>(null);
@@ -133,7 +133,6 @@ const Profile = () => {
     setProfileData({ background: "", expertise: [] });
     setSavedData({ background: "", expertise: [] });
     setResumeUrl(null);
-    setResumeVerified(false);
     setAiSuggestions([]);
     setExpertiseInput("");
     setSaveStatus("idle");
@@ -171,7 +170,7 @@ const Profile = () => {
       const { data, error } = await supabase
         .from("profiles")
         .select(
-          "background, expertise, resume_url, resume_verified, about_me, cover_url, social_links, professional_links, experience, education",
+          "background, expertise, resume_url, about_me, cover_url, social_links, professional_links, experience, education",
         )
         .eq("user_id", uid)
         .maybeSingle();
@@ -187,7 +186,6 @@ const Profile = () => {
         background?: string | null;
         expertise?: string[] | null;
         resume_url?: string | null;
-        resume_verified?: boolean | null;
         about_me?: string | null;
         cover_url?: string | null;
         social_links?: unknown;
@@ -203,7 +201,6 @@ const Profile = () => {
         setProfileData({ background: bg, expertise: exp });
         setSavedData({ background: bg, expertise: exp });
         setResumeUrl(row.resume_url || null);
-        setResumeVerified(!!row.resume_verified);
         setLoaded({
           about_me: row.about_me || "",
           cover_url: row.cover_url || null,
@@ -215,7 +212,6 @@ const Profile = () => {
           background: bg,
           expertise: exp,
           resume_url: row.resume_url || null,
-          resume_verified: !!row.resume_verified,
         });
         setDataVersion((v) => v + 1);
       } else {
@@ -267,9 +263,9 @@ const Profile = () => {
       if (updateError) throw updateError;
 
       setResumeUrl(path);
-      setResumeVerified(false);
       setLastResumePath(path);
       setLastResumeFileName(file.name);
+      setResumeUploadSignal((n) => n + 1);
       if (resumeQuota.isLimitReached) {
         setResumeLimitError(resumeQuota.limitMessage);
         toast({
@@ -635,7 +631,7 @@ const Profile = () => {
       <Header />
 
       <main className="container mx-auto px-4 py-8">
-        <div className="max-w-4xl mx-auto space-y-8">
+        <div className="max-w-5xl mx-auto space-y-8">
           {/* Cover Image */}
           {loaded && (
             <CoverImageSection userId={user.id} initialPath={loaded.cover_url} />
@@ -817,92 +813,101 @@ const Profile = () => {
             <ProfileBadges userId={user.id} own />
           </Card>
 
-          {/* Resume Upload */}
+          {/* Resume Upload & Private Resume Report */}
           <Card id="resume" className="p-6 bg-card/50 backdrop-blur-sm border-border/50 scroll-mt-24">
             <h2 className="text-xl font-semibold mb-4 flex items-center gap-2 text-foreground">
               <FileText className="w-5 h-5" />
-              Resume
-              {resumeUrl &&
-                (resumeVerified ? (
-                  <Badge className="ml-2 bg-green-500/15 text-green-500 border-green-500/30">
-                    <CheckCircle2 className="w-3 h-3 mr-1" /> Verified
-                  </Badge>
-                ) : (
-                  <Badge variant="outline" className="ml-2">
-                    <CheckCircle2 className="w-3 h-3 mr-1" /> Uploaded
-                  </Badge>
-                ))}
-            </h2>
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-              <p className="text-sm text-muted-foreground">
-                Upload your resume (PDF or DOCX, max 10MB). It fills your profile
-                automatically. Check the details after upload.
-              </p>
-              <span className="text-xs font-medium text-muted-foreground">
-                {resumeQuota.remaining}/{resumeQuota.limit} AI resume scans left today
-              </span>
-            </div>
-            {(resumeQuota.isLimitReached || resumeLimitError) && (
-              <div className="mb-4 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
-                {resumeLimitError || resumeQuota.limitMessage} You can still store your file and edit sections manually.
-              </div>
-            )}
-            <div className="flex flex-wrap items-center gap-3">
-              <input
-                ref={resumeInputRef}
-                type="file"
-                accept=".pdf,.doc,.docx,application/pdf"
-                onChange={handleResumeUpload}
-                className="hidden"
-              />
-              <Button
-                variant="outline"
-                onClick={() =>
-                  void requirePolicyAcceptance("upload a resume", () => {
-                    resumeInputRef.current?.click();
-                  })
-                }
-                disabled={uploadingResume || parsingResume}
-                className="gap-2"
-              >
-                {uploadingResume || parsingResume ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Upload className="w-4 h-4" />
-                )}
-                {parsingResume
-                  ? "Parsing with AI..."
-                  : uploadingResume
-                    ? "Uploading..."
-                    : resumeUrl
-                      ? "Replace Resume"
-                      : "Upload Resume"}
-              </Button>
-              {parsedResume && !reviewOpen && (
-                <Button
-                  variant="secondary"
-                  onClick={() => setReviewOpen(true)}
-                  className="gap-2"
-                >
-                  <Sparkles className="w-4 h-4" /> Review parsed data
-                </Button>
-              )}
+              Resume &amp; Private Resume Report
               {resumeUrl && (
-                <span className="text-xs text-muted-foreground truncate max-w-xs">
-                  {resumeUrl.split("/").pop()}
-                </span>
+                <Badge variant="outline" className="ml-2">
+                  <CheckCircle2 className="w-3 h-3 mr-1" /> Uploaded
+                </Badge>
               )}
-            </div>
-            {importSteps && (
-              <div className="mt-4">
-                <ResumeImportProgress steps={importSteps} />
+            </h2>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm text-muted-foreground">
+                    Upload your resume (PDF or DOCX, max 10MB) to auto-fill your profile sections
+                    and generate your private Resume Report.
+                  </p>
+                  <span className="text-xs font-medium text-muted-foreground">
+                    {resumeQuota.remaining}/{resumeQuota.limit} AI resume scans left today
+                  </span>
+                </div>
+                {(resumeQuota.isLimitReached || resumeLimitError) && (
+                  <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
+                    {resumeLimitError || resumeQuota.limitMessage} You can still store your file
+                    and edit sections manually.
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-3">
+                  <input
+                    ref={resumeInputRef}
+                    type="file"
+                    accept=".pdf,.doc,.docx,application/pdf"
+                    onChange={handleResumeUpload}
+                    className="hidden"
+                  />
+                  <Button
+                    variant="outline"
+                    onClick={() =>
+                      void requirePolicyAcceptance("upload a resume", () => {
+                        resumeInputRef.current?.click();
+                      })
+                    }
+                    disabled={uploadingResume || parsingResume}
+                    className="gap-2"
+                  >
+                    {uploadingResume || parsingResume ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Upload className="w-4 h-4" />
+                    )}
+                    {parsingResume
+                      ? "Parsing with AI..."
+                      : uploadingResume
+                        ? "Uploading..."
+                        : resumeUrl
+                          ? "Replace Resume"
+                          : "Upload Resume"}
+                  </Button>
+                  {parsedResume && !reviewOpen && (
+                    <Button
+                      variant="secondary"
+                      onClick={() => setReviewOpen(true)}
+                      className="gap-2"
+                    >
+                      <Sparkles className="w-4 h-4" /> Review parsed data
+                    </Button>
+                  )}
+                  {resumeUrl && (
+                    <span className="text-xs text-muted-foreground truncate max-w-xs">
+                      {resumeUrl.split("/").pop()}
+                    </span>
+                  )}
+                </div>
+                {importSteps && (
+                  <div>
+                    <ResumeImportProgress steps={importSteps} />
+                  </div>
+                )}
+                <div>
+                  <ResumeImportHistory
+                    userId={user!.id}
+                    onProfileChanged={() => user && fetchProfile(user.id)}
+                  />
+                </div>
               </div>
-            )}
-            <div className="mt-4">
-              <ResumeImportHistory
-                userId={user!.id}
-                onProfileChanged={() => user && fetchProfile(user.id)}
-              />
+
+              <div className="lg:col-span-7">
+                <ResumeReportPanel
+                  userId={user!.id}
+                  resumeUrl={resumeUrl}
+                  uploadSignal={resumeUploadSignal}
+                />
+              </div>
             </div>
           </Card>
 
