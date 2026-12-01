@@ -589,9 +589,10 @@ export default function Achievements() {
                       : 0;
 
                   return (
-                    <article
+                    <Link
                       key={badge.key}
-                      className={`rounded-lg border bg-card p-5 flex flex-col justify-between gap-4 ${
+                      to={`/badges/${badge.key}`}
+                      className={`group rounded-lg border bg-card p-5 flex flex-col justify-between gap-4 transition-colors hover:border-primary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                         badge.unlocked ? "border-primary/40" : "border-border"
                       }`}
                     >
@@ -602,7 +603,7 @@ export default function Achievements() {
                               {badge.category}
                               {badge.bonus_coins > 0 ? ` · +${badge.bonus_coins} bonus coins` : ""}
                             </p>
-                            <h3 className="text-base font-semibold leading-snug">
+                            <h3 className="text-base font-semibold leading-snug group-hover:text-primary transition-colors">
                               {badge.title}
                             </h3>
                           </div>
@@ -638,11 +639,11 @@ export default function Achievements() {
                         ) : (
                           <div className="flex items-center justify-between text-xs text-muted-foreground">
                             <span>Requirement: {badge.threshold}</span>
-                            <span>Sign in to track</span>
+                            <span>View rule &amp; details</span>
                           </div>
                         )}
                       </div>
-                    </article>
+                    </Link>
                   );
                 })}
               </div>

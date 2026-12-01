@@ -24,6 +24,7 @@ const ALLOWED_CATEGORIES = new Set([
 
 const ALLOWED_TYPES = new Set([
   "Notes",
+  "Test Papers",
   "Previous Year Papers",
   "Books",
   "Cheat Sheets",
@@ -32,6 +33,26 @@ const ALLOWED_TYPES = new Set([
   "Question Banks",
   "Other",
 ]);
+
+const ALLOWED_AUDIENCES = new Set(["school", "college", "all"]);
+
+const ALLOWED_UPLOAD_LICENCES = new Set([
+  "Original / Own Work",
+  "Permission Granted",
+  "CC BY",
+  "CC BY-SA",
+  "Public Domain",
+]);
+
+const OFFICIAL_PROVIDER_DOMAINS: Record<string, string[]> = {
+  NCERT: ["ncert.nic.in", "epathshala.nic.in", "epathshala.gov.in", "ciet.nic.in"],
+  OpenStax: ["openstax.org"],
+  NPTEL: ["nptel.ac.in"],
+  "National Digital Library": ["ndl.iitkgp.ac.in", "ndli.gov.in", "ndl.gov.in"],
+};
+
+const OFFICIAL_BOOK_TEXT_BLOCKLIST =
+  /\b(ncert|openstax|nptel|national digital library|ndli|epathshala)\b/i;
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -47,7 +68,6 @@ const jsonResponse = (
 
 function hasPdfMagicBytes(bytes: Uint8Array): boolean {
   if (bytes.length < 5) return false;
-  // Allow optional UTF-8 BOM or leading ASCII whitespace before %PDF-
   const maxOffset = Math.min(bytes.length - 5, 32);
   for (let i = 0; i <= maxOffset; i += 1) {
     if (
@@ -73,6 +93,68 @@ function sanitizePdfFilename(rawName: string): string {
   const safeBase = base && base.length > 0 ? base : "study-material.pdf";
   const withExt = safeBase.toLowerCase().endsWith(".pdf") ? safeBase : `${safeBase}.pdf`;
   return withExt.slice(0, 180);
+}
+
+function cleanOptionalTag(raw: unknown, maxLen: number): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return trimmed.slice(0, maxLen);
+}
+
+function validateOfficialSourceUrl(rawUrl: unknown, provider: string): string | null {
+  if (typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed.startsWith("https://") || trimmed.length > 500) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+
+  const host = parsed.hostname.toLowerCase();
+  const allowedDomains = OFFICIAL_PROVIDER_DOMAINS[provider];
+  if (!allowedDomains) return null;
+  const matchesDomain = allowedDomains.some(
+    (domain) => host === domain || host.endsWith(`.${domain}`),
+  );
+  return matchesDomain ? parsed.toString() : null;
+}
+
+function validateOptionalHttpsUrl(rawUrl: unknown): string | null {
+  if (typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (!trimmed.startsWith("https://") || trimmed.length > 500) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function ensureProfileRow(
+  supa: ReturnType<typeof createClient>,
+  userId: string,
+): Promise<void> {
+  const { data: existingProfile } = await supa
+    .from("profiles")
+    .select("user_id")
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (!existingProfile) {
+    const { error: profErr } = await supa
+      .from("profiles")
+      .insert({ user_id: userId });
+    if (profErr) {
+      throw new Error(`Could not prepare user profile: ${profErr.message}`);
+    }
+  }
 }
 
 Deno.serve(async (req) => {
@@ -113,7 +195,7 @@ Deno.serve(async (req) => {
   const contentType = (req.headers.get("content-type") || "").toLowerCase();
 
   try {
-    // 1. Multipart Upload Action (strict server-side PDF & 10 MB enforcement)
+    // 1. Multipart Upload Action (strict server-side PDF, 10 MB, rights & anti-piracy enforcement)
     if (contentType.includes("multipart/form-data")) {
       const [{ data: suspended }, { data: accepted }] = await Promise.all([
         supa.rpc("is_user_suspended", { p_user_id: callerUserId }),
@@ -151,11 +233,20 @@ Deno.serve(async (req) => {
       const materialTypeRaw = form.get("materialType");
       const confirmedRightsRaw = form.get("confirmedRights");
 
+      const audienceRaw = form.get("audience");
+      const boardRaw = form.get("board");
+      const classLevelRaw = form.get("classLevel");
+      const branchRaw = form.get("branch");
+      const semesterRaw = form.get("semester");
+      const subjectRaw = form.get("subject");
+      const licenceRaw = form.get("licence");
+      const sourceUrlRaw = form.get("sourceUrl");
+
       if (confirmedRightsRaw !== "true") {
         return jsonResponse(
           {
             success: false,
-            error: "You must confirm that you have the legal right to share this PDF.",
+            error: "You must confirm that you own this PDF or have permission / an open licence to share it.",
           },
           400,
           corsHeaders,
@@ -198,9 +289,70 @@ Deno.serve(async (req) => {
         );
       }
 
+      const audience = typeof audienceRaw === "string" ? audienceRaw.trim().toLowerCase() : "all";
+      if (!ALLOWED_AUDIENCES.has(audience)) {
+        return jsonResponse(
+          { success: false, error: "Please select a valid audience (school, college, or all)." },
+          400,
+          corsHeaders,
+        );
+      }
+
+      const licence = typeof licenceRaw === "string" ? licenceRaw.trim() : "";
+      if (!ALLOWED_UPLOAD_LICENCES.has(licence)) {
+        return jsonResponse(
+          {
+            success: false,
+            error: "Please select a valid licence confirming ownership, permission, or open access (CC BY, CC BY-SA, Public Domain).",
+          },
+          400,
+          corsHeaders,
+        );
+      }
+
+      const subject = cleanOptionalTag(subjectRaw, 120);
+      if (!subject || subject.length < 2) {
+        return jsonResponse(
+          { success: false, error: "Subject is required (at least 2 characters)." },
+          400,
+          corsHeaders,
+        );
+      }
+
+      const board = cleanOptionalTag(boardRaw, 80);
+      const classLevel = cleanOptionalTag(classLevelRaw, 60);
+      const branch = cleanOptionalTag(branchRaw, 100);
+      const semester = cleanOptionalTag(semesterRaw, 40);
+
+      let sourceUrl: string | null = null;
+      if (typeof sourceUrlRaw === "string" && sourceUrlRaw.trim().length > 0) {
+        sourceUrl = validateOptionalHttpsUrl(sourceUrlRaw);
+        if (!sourceUrl) {
+          return jsonResponse(
+            { success: false, error: "Optional source link must be a valid https:// URL." },
+            400,
+            corsHeaders,
+          );
+        }
+      }
+
       if (!(fileEntry instanceof File)) {
         return jsonResponse(
           { success: false, error: "A PDF file upload is required." },
+          400,
+          corsHeaders,
+        );
+      }
+
+      // Prevent re-hosting official books (NCERT, OpenStax, NPTEL, National Digital Library)
+      const combinedText = `${title} ${description} ${fileEntry.name}`;
+      if (materialType === "Books" && OFFICIAL_BOOK_TEXT_BLOCKLIST.test(combinedText)) {
+        return jsonResponse(
+          {
+            success: false,
+            error:
+              "Do not upload or re-host NCERT, OpenStax, NPTEL, or National Digital Library PDFs. Use 'Add Official Book Link' to share their official link instead.",
+          },
           400,
           corsHeaders,
         );
@@ -257,21 +409,7 @@ Deno.serve(async (req) => {
         );
       }
 
-      // Ensure caller has a profiles row for FK integrity
-      const { data: existingProfile } = await supa
-        .from("profiles")
-        .select("user_id")
-        .eq("user_id", callerUserId)
-        .maybeSingle();
-
-      if (!existingProfile) {
-        const { error: profErr } = await supa
-          .from("profiles")
-          .insert({ user_id: callerUserId });
-        if (profErr) {
-          throw new Error(`Could not prepare user profile: ${profErr.message}`);
-        }
-      }
+      await ensureProfileRow(supa, callerUserId);
 
       const safeFileName = sanitizePdfFilename(fileEntry.name || `${title}.pdf`);
       const storagePath = `${callerUserId}/${crypto.randomUUID()}.pdf`;
@@ -294,6 +432,16 @@ Deno.serve(async (req) => {
           description: description || null,
           category,
           material_type: materialType,
+          audience,
+          board,
+          class_level: classLevel,
+          branch,
+          semester,
+          subject,
+          licence,
+          source_url: sourceUrl,
+          official_provider: null,
+          approval_status: "pending",
           storage_path: storagePath,
           file_name: safeFileName,
           file_size_bytes: bytes.length,
@@ -305,7 +453,6 @@ Deno.serve(async (req) => {
         .single();
 
       if (insertErr || !insertedRow) {
-        // Roll back storage object if DB insert fails
         await supa.storage.from(BUCKET).remove([storagePath]);
         throw new Error(insertErr?.message || "Failed to save study material record.");
       }
@@ -313,7 +460,7 @@ Deno.serve(async (req) => {
       return jsonResponse({ success: true, material: insertedRow }, 201, corsHeaders);
     }
 
-    // 2. JSON Actions: download | delete
+    // 2. JSON Actions: submit_official_link | download | delete | review
     let body: Record<string, unknown> = {};
     try {
       const raw = await req.text();
@@ -326,12 +473,147 @@ Deno.serve(async (req) => {
     }
 
     const action = typeof body.action === "string" ? body.action : "";
-    const materialId = typeof body.materialId === "string" ? body.materialId.trim() : "";
 
+    // 2a. Submit official book link (NCERT, OpenStax, NPTEL, National Digital Library; never re-hosted)
+    if (action === "submit_official_link") {
+      const [{ data: suspended }, { data: accepted }] = await Promise.all([
+        supa.rpc("is_user_suspended", { p_user_id: callerUserId }),
+        supa.rpc("has_accepted_current_policies", { p_user_id: callerUserId }),
+      ]);
+
+      if (suspended) {
+        return jsonResponse(
+          { success: false, error: "Your account is currently suspended." },
+          403,
+          corsHeaders,
+        );
+      }
+
+      if (!accepted) {
+        return jsonResponse(
+          {
+            success: false,
+            code: "POLICY_REQUIRED",
+            error: "Please accept the Terms of Service and Community Guidelines before submitting links.",
+          },
+          403,
+          corsHeaders,
+        );
+      }
+
+      const officialProvider =
+        typeof body.officialProvider === "string" ? body.officialProvider.trim() : "";
+      if (!Object.prototype.hasOwnProperty.call(OFFICIAL_PROVIDER_DOMAINS, officialProvider)) {
+        return jsonResponse(
+          {
+            success: false,
+            error: "Official provider must be NCERT, OpenStax, NPTEL, or National Digital Library.",
+          },
+          400,
+          corsHeaders,
+        );
+      }
+
+      const validatedUrl = validateOfficialSourceUrl(body.sourceUrl, officialProvider);
+      if (!validatedUrl) {
+        return jsonResponse(
+          {
+            success: false,
+            error: `Source link must be an official https:// link for ${officialProvider}.`,
+          },
+          400,
+          corsHeaders,
+        );
+      }
+
+      const title = typeof body.title === "string" ? body.title.trim() : "";
+      if (title.length < 2 || title.length > 160) {
+        return jsonResponse(
+          { success: false, error: "Title must be between 2 and 160 characters." },
+          400,
+          corsHeaders,
+        );
+      }
+
+      const description = typeof body.description === "string" ? body.description.trim() : "";
+      if (description.length > 500) {
+        return jsonResponse(
+          { success: false, error: "Description must be 500 characters or fewer." },
+          400,
+          corsHeaders,
+        );
+      }
+
+      const category = typeof body.category === "string" ? body.category.trim() : "";
+      if (!ALLOWED_CATEGORIES.has(category)) {
+        return jsonResponse(
+          { success: false, error: "Please select a valid category." },
+          400,
+          corsHeaders,
+        );
+      }
+
+      const audience = typeof body.audience === "string" ? body.audience.trim().toLowerCase() : "all";
+      if (!ALLOWED_AUDIENCES.has(audience)) {
+        return jsonResponse(
+          { success: false, error: "Please select a valid audience." },
+          400,
+          corsHeaders,
+        );
+      }
+
+      const subject = cleanOptionalTag(body.subject, 120);
+      if (!subject || subject.length < 2) {
+        return jsonResponse(
+          { success: false, error: "Subject is required (at least 2 characters)." },
+          400,
+          corsHeaders,
+        );
+      }
+
+      await ensureProfileRow(supa, callerUserId);
+
+      const { data: insertedRow, error: insertErr } = await supa
+        .from("study_materials")
+        .insert({
+          user_id: callerUserId,
+          title,
+          description: description || null,
+          category,
+          material_type: "Books",
+          audience,
+          board: cleanOptionalTag(body.board, 80),
+          class_level: cleanOptionalTag(body.classLevel, 60),
+          branch: cleanOptionalTag(body.branch, 100),
+          semester: cleanOptionalTag(body.semester, 40),
+          subject,
+          licence: "Official Source Link",
+          source_url: validatedUrl,
+          official_provider: officialProvider,
+          approval_status: "pending",
+          storage_path: null,
+          file_name: null,
+          file_size_bytes: null,
+          mime_type: null,
+          confirmed_rights: false,
+          confirmed_rights_at: null,
+        })
+        .select("*")
+        .single();
+
+      if (insertErr || !insertedRow) {
+        throw new Error(insertErr?.message || "Failed to submit official book link.");
+      }
+
+      return jsonResponse({ success: true, material: insertedRow }, 201, corsHeaders);
+    }
+
+    const materialId = typeof body.materialId === "string" ? body.materialId.trim() : "";
     if (!UUID_REGEX.test(materialId)) {
       return jsonResponse({ success: false, error: "Valid materialId is required." }, 400, corsHeaders);
     }
 
+    // 2b. Download PDF (gated by approval, rights/open licence, moderation, and blocks)
     if (action === "download") {
       const { data: row, error: fetchErr } = await supa
         .from("study_materials")
@@ -349,7 +631,14 @@ Deno.serve(async (req) => {
         );
       }
 
-      if (row.is_hidden) {
+      const { data: isAdminData } = await supa.rpc("has_role", {
+        _user_id: callerUserId,
+        _role: "admin",
+      });
+      const isAdmin = Boolean(isAdminData);
+      const isOwner = row.user_id === callerUserId;
+
+      if (row.is_hidden && !isAdmin) {
         return jsonResponse(
           {
             success: false,
@@ -360,7 +649,41 @@ Deno.serve(async (req) => {
         );
       }
 
-      // Explicitly verify no open-to-removed moderation decision exists
+      if (row.approval_status !== "approved" && !isOwner && !isAdmin) {
+        return jsonResponse(
+          {
+            success: false,
+            error: "This study material is still waiting for admin approval.",
+          },
+          403,
+          corsHeaders,
+        );
+      }
+
+      if (!row.storage_path) {
+        return jsonResponse(
+          {
+            success: false,
+            error: "This entry links to an official external source. Open its official link instead.",
+          },
+          400,
+          corsHeaders,
+        );
+      }
+
+      const hasValidLicence =
+        row.confirmed_rights === true || ALLOWED_UPLOAD_LICENCES.has(String(row.licence ?? ""));
+      if (!hasValidLicence) {
+        return jsonResponse(
+          {
+            success: false,
+            error: "Free download is disabled because ownership/open licence verification is missing.",
+          },
+          403,
+          corsHeaders,
+        );
+      }
+
       const { data: removedReports, error: reportErr } = await supa
         .from("content_reports")
         .select("id")
@@ -372,7 +695,7 @@ Deno.serve(async (req) => {
 
       if (reportErr) throw reportErr;
 
-      if ((removedReports ?? []).length > 0) {
+      if ((removedReports ?? []).length > 0 && !isAdmin) {
         return jsonResponse(
           {
             success: false,
@@ -383,7 +706,6 @@ Deno.serve(async (req) => {
         );
       }
 
-      // Enforce bidirectional blocks
       const { data: isBlocked, error: blockErr } = await supa.rpc("is_blocked_between", {
         p_user_a: callerUserId,
         p_user_b: row.user_id as string,
@@ -413,7 +735,6 @@ Deno.serve(async (req) => {
         );
       }
 
-      // Increment download_count best-effort
       await supa
         .from("study_materials")
         .update({ download_count: Number(row.download_count ?? 0) + 1 })
@@ -431,6 +752,55 @@ Deno.serve(async (req) => {
       );
     }
 
+    // 2c. Admin Review (approve or reject pending uploads / links)
+    if (action === "review") {
+      const { data: isAdmin } = await supa.rpc("has_role", {
+        _user_id: callerUserId,
+        _role: "admin",
+      });
+
+      if (!isAdmin) {
+        return jsonResponse(
+          { success: false, error: "Admin permissions are required to review materials." },
+          403,
+          corsHeaders,
+        );
+      }
+
+      const decision = typeof body.decision === "string" ? body.decision.trim() : "";
+      if (decision !== "approved" && decision !== "rejected") {
+        return jsonResponse(
+          { success: false, error: "Decision must be 'approved' or 'rejected'." },
+          400,
+          corsHeaders,
+        );
+      }
+
+      const reason =
+        typeof body.reason === "string" ? body.reason.trim().slice(0, 400) : null;
+
+      const { data: updated, error: updErr } = await supa
+        .from("study_materials")
+        .update({
+          approval_status: decision,
+          reviewed_by: callerUserId,
+          reviewed_at: new Date().toISOString(),
+          rejection_reason: decision === "rejected" ? reason || "Did not meet library guidelines." : null,
+          is_hidden: false,
+        })
+        .eq("id", materialId)
+        .select("*")
+        .maybeSingle();
+
+      if (updErr) throw updErr;
+      if (!updated) {
+        return jsonResponse({ success: false, error: "Study material not found." }, 404, corsHeaders);
+      }
+
+      return jsonResponse({ success: true, material: updated }, 200, corsHeaders);
+    }
+
+    // 2d. Delete (owner or admin)
     if (action === "delete") {
       const { data: suspended } = await supa.rpc("is_user_suspended", { p_user_id: callerUserId });
       if (suspended) {

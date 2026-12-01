@@ -80,6 +80,7 @@ const Footer = () => {
                 { to: "/tools", label: "All AI & study tools" },
                 { to: "/tools/ppt-maker", label: "PPT Maker" },
                 { to: "/quizzes", label: "Quizzes" },
+                { to: "/mock-tests", label: "Placement Mock Tests" },
                 { to: "/goals", label: "Goals & Pomodoro" },
                 { to: "/achievements", label: "Achievements" },
               ].map((item) => (

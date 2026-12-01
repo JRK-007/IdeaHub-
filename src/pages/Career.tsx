@@ -352,17 +352,27 @@ export default function Career() {
 
       <main className="flex-1 container mx-auto px-4 py-8 max-w-6xl space-y-6">
         {/* Page Header */}
-        <div className="space-y-1.5 border-b border-border pb-6">
-          <p className="text-xs uppercase tracking-widest text-muted-foreground">
-            IdeaHub+ · Career Preparation
-          </p>
-          <h1 className="text-3xl font-bold tracking-tight">
-            Career Roadmaps &amp; Interview Prep
-          </h1>
-          <p className="text-sm text-muted-foreground max-w-2xl">
-            Follow admin-curated skill roadmaps, practice role-specific interview question
-            lists, or manage your uploaded resume and profile autofill.
-          </p>
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border pb-6">
+          <div className="space-y-1.5">
+            <p className="text-xs uppercase tracking-widest text-muted-foreground">
+              IdeaHub+ · Career Preparation
+            </p>
+            <h1 className="text-3xl font-bold tracking-tight">
+              Career Roadmaps &amp; Interview Prep
+            </h1>
+            <p className="text-sm text-muted-foreground max-w-2xl">
+              Follow admin-curated skill roadmaps, practice role-specific interview question
+              lists, or manage your uploaded resume and profile autofill.
+            </p>
+          </div>
+          <div className="shrink-0">
+            <Link to="/mock-tests">
+              <Button type="button" variant="outline" size="sm" className="gap-1.5">
+                Placement Mock Tests
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Button>
+            </Link>
+          </div>
         </div>
 
         {/* Link to Existing Working Resume Feature */}

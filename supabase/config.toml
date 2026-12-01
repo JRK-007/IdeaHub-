@@ -44,3 +44,10 @@ verify_jwt = false
 
 [functions.detect-expertise]
 verify_jwt = false
+
+[functions.placement-mock-tests]
+verify_jwt = false
+
+[functions.youtube-study]
+verify_jwt = false
+

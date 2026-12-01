@@ -52,10 +52,14 @@ export type Database = {
           category: string
           created_at: string
           description: string
+          how_to_earn: string | null
           key: string
+          recognises: string | null
+          skill_shown: string | null
           sort_order: number
           threshold: number
           title: string
+          why_it_matters: string | null
         }
         Insert: {
           action_metric: string
@@ -64,10 +68,14 @@ export type Database = {
           category: string
           created_at?: string
           description: string
+          how_to_earn?: string | null
           key: string
+          recognises?: string | null
+          skill_shown?: string | null
           sort_order?: number
           threshold: number
           title: string
+          why_it_matters?: string | null
         }
         Update: {
           action_metric?: string
@@ -76,12 +84,54 @@ export type Database = {
           category?: string
           created_at?: string
           description?: string
+          how_to_earn?: string | null
           key?: string
+          recognises?: string | null
+          skill_shown?: string | null
           sort_order?: number
           threshold?: number
           title?: string
+          why_it_matters?: string | null
         }
         Relationships: []
+      }
+      badge_verifications: {
+        Row: {
+          badge_key: string
+          code: string
+          created_at: string
+          id: string
+          revoked_at: string | null
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          badge_key: string
+          code?: string
+          created_at?: string
+          id?: string
+          revoked_at?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          badge_key?: string
+          code?: string
+          created_at?: string
+          id?: string
+          revoked_at?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "badge_verifications_user_badge_fkey"
+            columns: ["user_id", "badge_key"]
+            isOneToOne: false
+            referencedRelation: "user_badges"
+            referencedColumns: ["user_id", "badge_key"]
+          },
+        ]
       }
       boards: {
         Row: {
@@ -1774,10 +1824,14 @@ export type Database = {
           created_at: string
           duration_seconds: number | null
           id: string
+          proctor_events: Json
           quiz_id: string
           score_percent: number
+          session_id: string | null
+          submission_reason: string
           total_questions: number
           user_id: string
+          violation_count: number
         }
         Insert: {
           answers?: Json
@@ -1786,10 +1840,14 @@ export type Database = {
           created_at?: string
           duration_seconds?: number | null
           id?: string
+          proctor_events?: Json
           quiz_id: string
           score_percent: number
+          session_id?: string | null
+          submission_reason?: string
           total_questions: number
           user_id: string
+          violation_count?: number
         }
         Update: {
           answers?: Json
@@ -1798,10 +1856,14 @@ export type Database = {
           created_at?: string
           duration_seconds?: number | null
           id?: string
+          proctor_events?: Json
           quiz_id?: string
           score_percent?: number
+          session_id?: string | null
+          submission_reason?: string
           total_questions?: number
           user_id?: string
+          violation_count?: number
         }
         Relationships: [
           {
@@ -1809,6 +1871,13 @@ export type Database = {
             columns: ["quiz_id"]
             isOneToOne: false
             referencedRelation: "quizzes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "quiz_attempts_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "quiz_sessions"
             referencedColumns: ["id"]
           },
         ]
@@ -1852,6 +1921,186 @@ export type Database = {
           },
         ]
       }
+      quiz_proctor_events: {
+        Row: {
+          action_taken: string
+          details: string | null
+          event_type: string
+          id: string
+          occurred_at: string
+          quiz_id: string
+          session_id: string
+          user_id: string
+          warning_number: number
+        }
+        Insert: {
+          action_taken: string
+          details?: string | null
+          event_type: string
+          id?: string
+          occurred_at?: string
+          quiz_id: string
+          session_id: string
+          user_id: string
+          warning_number: number
+        }
+        Update: {
+          action_taken?: string
+          details?: string | null
+          event_type?: string
+          id?: string
+          occurred_at?: string
+          quiz_id?: string
+          session_id?: string
+          user_id?: string
+          warning_number?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "quiz_proctor_events_quiz_id_fkey"
+            columns: ["quiz_id"]
+            isOneToOne: false
+            referencedRelation: "quizzes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "quiz_proctor_events_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "quiz_sessions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      quiz_sessions: {
+        Row: {
+          answers: Json
+          attempt_id: string | null
+          created_at: string
+          ends_at: string
+          fullscreen_supported: boolean
+          id: string
+          marked_questions: Json
+          quiz_id: string
+          rules_agreed_at: string
+          section_elapsed: Json
+          started_at: string
+          status: string
+          submitted_at: string | null
+          updated_at: string
+          user_id: string
+          violation_count: number
+        }
+        Insert: {
+          answers?: Json
+          attempt_id?: string | null
+          created_at?: string
+          ends_at: string
+          fullscreen_supported?: boolean
+          id?: string
+          marked_questions?: Json
+          quiz_id: string
+          rules_agreed_at?: string
+          section_elapsed?: Json
+          started_at?: string
+          status?: string
+          submitted_at?: string | null
+          updated_at?: string
+          user_id: string
+          violation_count?: number
+        }
+        Update: {
+          answers?: Json
+          attempt_id?: string | null
+          created_at?: string
+          ends_at?: string
+          fullscreen_supported?: boolean
+          id?: string
+          marked_questions?: Json
+          quiz_id?: string
+          rules_agreed_at?: string
+          section_elapsed?: Json
+          started_at?: string
+          status?: string
+          submitted_at?: string | null
+          updated_at?: string
+          user_id?: string
+          violation_count?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "quiz_sessions_attempt_id_fkey"
+            columns: ["attempt_id"]
+            isOneToOne: false
+            referencedRelation: "quiz_attempts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "quiz_sessions_quiz_id_fkey"
+            columns: ["quiz_id"]
+            isOneToOne: false
+            referencedRelation: "quizzes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      quiz_question_reports: {
+        Row: {
+          created_at: string
+          id: string
+          is_ai_generated: boolean
+          question_id: string
+          question_prompt: string
+          quiz_id: string
+          quiz_title: string
+          reason: string
+          status: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          is_ai_generated?: boolean
+          question_id: string
+          question_prompt?: string
+          quiz_id: string
+          quiz_title?: string
+          reason: string
+          status?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          is_ai_generated?: boolean
+          question_id?: string
+          question_prompt?: string
+          quiz_id?: string
+          quiz_title?: string
+          reason?: string
+          status?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "quiz_question_reports_question_id_fkey"
+            columns: ["question_id"]
+            isOneToOne: false
+            referencedRelation: "quiz_questions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "quiz_question_reports_quiz_id_fkey"
+            columns: ["quiz_id"]
+            isOneToOne: false
+            referencedRelation: "quizzes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       quiz_questions: {
         Row: {
           created_at: string
@@ -1860,6 +2109,8 @@ export type Database = {
           position: number
           prompt: string
           quiz_id: string
+          section_key: string | null
+          topic_tag: string | null
           updated_at: string
         }
         Insert: {
@@ -1869,6 +2120,8 @@ export type Database = {
           position: number
           prompt: string
           quiz_id: string
+          section_key?: string | null
+          topic_tag?: string | null
           updated_at?: string
         }
         Update: {
@@ -1878,6 +2131,8 @@ export type Database = {
           position?: number
           prompt?: string
           quiz_id?: string
+          section_key?: string | null
+          topic_tag?: string | null
           updated_at?: string
         }
         Relationships: [
@@ -1897,9 +2152,14 @@ export type Database = {
           created_by: string | null
           description: string | null
           difficulty: string
+          domain_tags: string[]
           id: string
+          is_ai_generated: boolean
           is_published: boolean
+          quiz_kind: string
           reward_coins: number
+          source_label: string | null
+          source_type: string
           time_limit_seconds: number | null
           title: string
           updated_at: string
@@ -1910,9 +2170,14 @@ export type Database = {
           created_by?: string | null
           description?: string | null
           difficulty: string
+          domain_tags?: string[]
           id?: string
+          is_ai_generated?: boolean
           is_published?: boolean
+          quiz_kind?: string
           reward_coins?: number
+          source_label?: string | null
+          source_type?: string
           time_limit_seconds?: number | null
           title: string
           updated_at?: string
@@ -1923,14 +2188,130 @@ export type Database = {
           created_by?: string | null
           description?: string | null
           difficulty?: string
+          domain_tags?: string[]
           id?: string
+          is_ai_generated?: boolean
           is_published?: boolean
+          quiz_kind?: string
           reward_coins?: number
+          source_label?: string | null
+          source_type?: string
           time_limit_seconds?: number | null
           title?: string
           updated_at?: string
         }
         Relationships: []
+      }
+      placement_mock_results: {
+        Row: {
+          attempt_id: string
+          created_at: string
+          id: string
+          mock_test_id: string
+          quiz_id: string
+          section_scores: Json
+          study_next: Json
+          user_id: string
+          weak_topics: Json
+        }
+        Insert: {
+          attempt_id: string
+          created_at?: string
+          id?: string
+          mock_test_id: string
+          quiz_id: string
+          section_scores?: Json
+          study_next?: Json
+          user_id: string
+          weak_topics?: Json
+        }
+        Update: {
+          attempt_id?: string
+          created_at?: string
+          id?: string
+          mock_test_id?: string
+          quiz_id?: string
+          section_scores?: Json
+          study_next?: Json
+          user_id?: string
+          weak_topics?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: "placement_mock_results_attempt_id_fkey"
+            columns: ["attempt_id"]
+            isOneToOne: true
+            referencedRelation: "quiz_attempts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "placement_mock_results_mock_test_id_fkey"
+            columns: ["mock_test_id"]
+            isOneToOne: false
+            referencedRelation: "placement_mock_tests"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "placement_mock_results_quiz_id_fkey"
+            columns: ["quiz_id"]
+            isOneToOne: false
+            referencedRelation: "quizzes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      placement_mock_tests: {
+        Row: {
+          company: string
+          created_at: string
+          duration_minutes: number
+          generation_attempts: number
+          generation_status: string
+          id: string
+          last_error: string | null
+          quiz_id: string
+          role: string
+          sections: Json
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          company: string
+          created_at?: string
+          duration_minutes: number
+          generation_attempts?: number
+          generation_status?: string
+          id?: string
+          last_error?: string | null
+          quiz_id: string
+          role: string
+          sections?: Json
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          company?: string
+          created_at?: string
+          duration_minutes?: number
+          generation_attempts?: number
+          generation_status?: string
+          id?: string
+          last_error?: string | null
+          quiz_id?: string
+          role?: string
+          sections?: Json
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "placement_mock_tests_quiz_id_fkey"
+            columns: ["quiz_id"]
+            isOneToOne: true
+            referencedRelation: "quizzes"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       reward_claims: {
         Row: {
@@ -2033,57 +2414,152 @@ export type Database = {
           },
         ]
       }
+      study_material_requests: {
+        Row: {
+          audience: string
+          board: string | null
+          branch: string | null
+          class_level: string | null
+          created_at: string
+          details: string | null
+          id: string
+          material_type: string | null
+          semester: string | null
+          status: string
+          subject: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          audience?: string
+          board?: string | null
+          branch?: string | null
+          class_level?: string | null
+          created_at?: string
+          details?: string | null
+          id?: string
+          material_type?: string | null
+          semester?: string | null
+          status?: string
+          subject: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          audience?: string
+          board?: string | null
+          branch?: string | null
+          class_level?: string | null
+          created_at?: string
+          details?: string | null
+          id?: string
+          material_type?: string | null
+          semester?: string | null
+          status?: string
+          subject?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "study_material_requests_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["user_id"]
+          },
+        ]
+      }
       study_materials: {
         Row: {
+          approval_status: string
+          audience: string
+          board: string | null
+          branch: string | null
           category: string
+          class_level: string | null
           confirmed_rights: boolean
-          confirmed_rights_at: string
+          confirmed_rights_at: string | null
           created_at: string
           description: string | null
           download_count: number
-          file_name: string
-          file_size_bytes: number
+          file_name: string | null
+          file_size_bytes: number | null
           id: string
           is_hidden: boolean
+          licence: string
           material_type: string
-          mime_type: string
-          storage_path: string
+          mime_type: string | null
+          official_provider: string | null
+          rejection_reason: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          semester: string | null
+          source_url: string | null
+          storage_path: string | null
+          subject: string | null
           title: string
           updated_at: string
           user_id: string
         }
         Insert: {
+          approval_status?: string
+          audience?: string
+          board?: string | null
+          branch?: string | null
           category: string
-          confirmed_rights: boolean
-          confirmed_rights_at?: string
+          class_level?: string | null
+          confirmed_rights?: boolean
+          confirmed_rights_at?: string | null
           created_at?: string
           description?: string | null
           download_count?: number
-          file_name: string
-          file_size_bytes: number
+          file_name?: string | null
+          file_size_bytes?: number | null
           id?: string
           is_hidden?: boolean
+          licence?: string
           material_type: string
-          mime_type?: string
-          storage_path: string
+          mime_type?: string | null
+          official_provider?: string | null
+          rejection_reason?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          semester?: string | null
+          source_url?: string | null
+          storage_path?: string | null
+          subject?: string | null
           title: string
           updated_at?: string
           user_id: string
         }
         Update: {
+          approval_status?: string
+          audience?: string
+          board?: string | null
+          branch?: string | null
           category?: string
+          class_level?: string | null
           confirmed_rights?: boolean
-          confirmed_rights_at?: string
+          confirmed_rights_at?: string | null
           created_at?: string
           description?: string | null
           download_count?: number
-          file_name?: string
-          file_size_bytes?: number
+          file_name?: string | null
+          file_size_bytes?: number | null
           id?: string
           is_hidden?: boolean
+          licence?: string
           material_type?: string
-          mime_type?: string
-          storage_path?: string
+          mime_type?: string | null
+          official_provider?: string | null
+          rejection_reason?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          semester?: string | null
+          source_url?: string | null
+          storage_path?: string | null
+          subject?: string | null
           title?: string
           updated_at?: string
           user_id?: string
@@ -2557,6 +3033,101 @@ export type Database = {
         }
         Relationships: []
       }
+      video_study_sessions: {
+        Row: {
+          channel_title: string | null
+          chapter_source: string
+          chapters: Json
+          completed_chapter_ids: Json
+          created_at: string
+          current_block_index: number
+          doubts_text: string
+          focus_blocks: Json
+          goal_id: string | null
+          id: string
+          interruption_count: number
+          interruption_events: Json
+          last_studied_at: string
+          notes_text: string
+          sessions_completed: number
+          status: string
+          timer_mode: string
+          timer_remaining_seconds: number
+          topic: string
+          updated_at: string
+          user_id: string
+          video_duration_seconds: number
+          video_position_seconds: number
+          video_title: string
+          youtube_url: string
+          youtube_video_id: string
+        }
+        Insert: {
+          channel_title?: string | null
+          chapter_source?: string
+          chapters?: Json
+          completed_chapter_ids?: Json
+          created_at?: string
+          current_block_index?: number
+          doubts_text?: string
+          focus_blocks?: Json
+          goal_id?: string | null
+          id?: string
+          interruption_count?: number
+          interruption_events?: Json
+          last_studied_at?: string
+          notes_text?: string
+          sessions_completed?: number
+          status?: string
+          timer_mode?: string
+          timer_remaining_seconds?: number
+          topic: string
+          updated_at?: string
+          user_id: string
+          video_duration_seconds: number
+          video_position_seconds?: number
+          video_title: string
+          youtube_url: string
+          youtube_video_id: string
+        }
+        Update: {
+          channel_title?: string | null
+          chapter_source?: string
+          chapters?: Json
+          completed_chapter_ids?: Json
+          created_at?: string
+          current_block_index?: number
+          doubts_text?: string
+          focus_blocks?: Json
+          goal_id?: string | null
+          id?: string
+          interruption_count?: number
+          interruption_events?: Json
+          last_studied_at?: string
+          notes_text?: string
+          sessions_completed?: number
+          status?: string
+          timer_mode?: string
+          timer_remaining_seconds?: number
+          topic?: string
+          updated_at?: string
+          user_id?: string
+          video_duration_seconds?: number
+          video_position_seconds?: number
+          video_title?: string
+          youtube_url?: string
+          youtube_video_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "video_study_sessions_goal_id_fkey"
+            columns: ["goal_id"]
+            isOneToOne: false
+            referencedRelation: "goals"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       public_profiles: {
@@ -2610,6 +3181,20 @@ export type Database = {
           is_current_user: boolean
           period_start: string
           rank: number
+        }[]
+      }
+      get_public_badge_verification: {
+        Args: { p_code: string }
+        Returns: {
+          action_metric: string
+          awarded_at: string
+          badge_category: string
+          badge_description: string
+          badge_key: string
+          badge_title: string
+          code: string
+          display_name: string
+          threshold: number
         }[]
       }
       get_quiz_leaderboard: {

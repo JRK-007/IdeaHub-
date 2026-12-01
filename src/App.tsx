@@ -34,9 +34,12 @@ const ExternalResourcesAdminPage = lazy(() => import("./pages/admin/ExternalReso
 const AboutFounders = lazy(() => import("./pages/AboutFounders"));
 const SafeCommunity = lazy(() => import("./pages/SafeCommunity"));
 const Quizzes = lazy(() => import("./pages/Quizzes"));
+const PlacementMockTests = lazy(() => import("./pages/PlacementMockTests"));
 const StudyMaterials = lazy(() => import("./pages/StudyMaterials"));
 const Notifications = lazy(() => import("./pages/Notifications"));
 const Achievements = lazy(() => import("./pages/Achievements"));
+const BadgeDetail = lazy(() => import("./pages/BadgeDetail"));
+const BadgeVerify = lazy(() => import("./pages/BadgeVerify"));
 const Career = lazy(() => import("./pages/Career"));
 const UserProfile = lazy(() => import("./pages/UserProfile"));
 const Portal = lazy(() => import("./pages/Portal"));
@@ -175,9 +178,12 @@ const AnimatedRoutes = () => {
             <Route path="/terms" element={<SafeCommunity />} />
             <Route path="/communities" element={<Explore />} />
             <Route path="/quizzes" element={<Quizzes />} />
+            <Route path="/mock-tests" element={<PlacementMockTests />} />
             <Route path="/study-materials" element={<StudyMaterials />} />
             <Route path="/notifications" element={<Notifications />} />
             <Route path="/achievements" element={<Achievements />} />
+            <Route path="/badges/:key" element={<BadgeDetail />} />
+            <Route path="/verify/:code" element={<BadgeVerify />} />
             <Route path="/portal" element={<Portal key={userKey} />} />
             <Route path="/tools/ppt-maker" element={<AIPptMaker />} />
             <Route path="/career" element={<Career />} />

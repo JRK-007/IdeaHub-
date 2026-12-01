@@ -32,7 +32,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useToast } from "@/components/ui/use-toast";
 import { QUIZ_CATEGORIES, QUIZ_DIFFICULTIES } from "@/lib/quizzes";
-import { Edit, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Check, Edit, Flag, Loader2, Plus, RefreshCw, Trash2, X } from "lucide-react";
 
 interface AdminQuestionForm {
   prompt: string;
@@ -61,6 +61,18 @@ interface AdminQuizItem {
   }>;
 }
 
+interface AdminQuestionReport {
+  id: string;
+  quiz_id: string;
+  question_id: string;
+  quiz_title: string;
+  question_prompt: string;
+  reason: string;
+  is_ai_generated: boolean;
+  status: "open" | "reviewed" | "dismissed";
+  created_at: string;
+}
+
 interface AdminQuizManagerProps {
   onChanged: () => void;
 }
@@ -77,6 +89,7 @@ export function AdminQuizManager({ onChanged }: AdminQuizManagerProps) {
   const { toast } = useToast();
 
   const [quizzes, setQuizzes] = useState<AdminQuizItem[]>([]);
+  const [reports, setReports] = useState<AdminQuestionReport[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AdminQuizItem | null>(null);
@@ -97,17 +110,28 @@ export function AdminQuizManager({ onChanged }: AdminQuizManagerProps) {
   const loadQuizzes = useCallback(async () => {
     setLoading(true);
     try {
-      const { data, error } = await invokeFunction<{
-        success: boolean;
-        quizzes: AdminQuizItem[];
-        error?: string;
-      }>("quizzes", {
-        body: { action: "admin_list" },
-      });
-      if (error || !data?.success) {
-        throw new Error(error?.message || data?.error || "Failed to load admin quizzes.");
+      const [quizRes, reportRes] = await Promise.all([
+        invokeFunction<{
+          success: boolean;
+          quizzes: AdminQuizItem[];
+          error?: string;
+        }>("quizzes", {
+          body: { action: "admin_list" },
+        }),
+        invokeFunction<{
+          success: boolean;
+          reports: AdminQuestionReport[];
+        }>("quizzes", {
+          body: { action: "admin_list_reports" },
+        }),
+      ]);
+      if (quizRes.error || !quizRes.data?.success) {
+        throw new Error(
+          quizRes.error?.message || quizRes.data?.error || "Failed to load admin quizzes.",
+        );
       }
-      setQuizzes(data.quizzes ?? []);
+      setQuizzes(quizRes.data.quizzes ?? []);
+      setReports(reportRes.data?.reports ?? []);
     } catch (err) {
       toast({
         title: "Could not load quizzes",
@@ -277,6 +301,37 @@ export function AdminQuizManager({ onChanged }: AdminQuizManagerProps) {
     }
   };
 
+  const handleUpdateReportStatus = async (
+    reportId: string,
+    status: "reviewed" | "dismissed",
+  ) => {
+    setBusyId(reportId);
+    try {
+      const { data, error } = await invokeFunction<{ success?: boolean; error?: string }>(
+        "quizzes",
+        {
+          body: {
+            action: "admin_update_report",
+            reportId,
+            status,
+          },
+        },
+      );
+      if (error || !data?.success) {
+        throw new Error(error?.message || data?.error || "Could not update report.");
+      }
+      setReports((prev) => prev.map((r) => (r.id === reportId ? { ...r, status } : r)));
+    } catch (err) {
+      toast({
+        title: "Update failed",
+        description: err instanceof Error ? err.message : "Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-4">
@@ -371,6 +426,66 @@ export function AdminQuizManager({ onChanged }: AdminQuizManagerProps) {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Reported Questions Section */}
+      {reports.length > 0 && (
+        <div className="space-y-3 pt-4 border-t border-border">
+          <div className="flex items-center gap-2">
+            <Flag className="h-4 w-4 text-muted-foreground" />
+            <h3 className="text-sm font-semibold">
+              Reported Questions ({reports.filter((r) => r.status === "open").length} open)
+            </h3>
+          </div>
+          <div className="space-y-2">
+            {reports.map((rep) => (
+              <div
+                key={rep.id}
+                className="rounded-lg border border-border bg-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              >
+                <div className="space-y-1 min-w-0">
+                  <p className="font-medium text-foreground truncate">
+                    {rep.quiz_title} {rep.is_ai_generated ? "(Private AI Quiz)" : ""}
+                  </p>
+                  <p className="text-muted-foreground line-clamp-2">{rep.question_prompt}</p>
+                  <p className="text-foreground">
+                    <span className="text-muted-foreground">Reason:</span> {rep.reason}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {rep.status === "open" ? (
+                    <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={busyId === rep.id}
+                        onClick={() => void handleUpdateReportStatus(rep.id, "reviewed")}
+                        className="gap-1 h-7 px-2 text-xs"
+                      >
+                        <Check className="h-3 w-3" />
+                        Reviewed
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={busyId === rep.id}
+                        onClick={() => void handleUpdateReportStatus(rep.id, "dismissed")}
+                        className="gap-1 h-7 px-2 text-xs text-muted-foreground"
+                      >
+                        <X className="h-3 w-3" />
+                        Dismiss
+                      </Button>
+                    </>
+                  ) : (
+                    <span className="text-muted-foreground capitalize">{rep.status}</span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

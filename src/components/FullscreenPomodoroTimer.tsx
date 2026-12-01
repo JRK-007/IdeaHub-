@@ -8,8 +8,9 @@ import { Progress } from "@/components/ui/progress";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { X, Settings, Play, Pause, RotateCcw, Coffee, Brain, Sparkles } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
+import { X, Settings, Play, Pause, RotateCcw, Coffee, Brain, Sparkles, Video, Clock } from "lucide-react";
+import { motion } from "framer-motion";
+import { StudyFromVideoWorkspace } from "@/components/pomodoro/StudyFromVideoWorkspace";
 
 interface FullscreenPomodoroTimerProps {
   goalId: string;
@@ -21,6 +22,7 @@ interface FullscreenPomodoroTimerProps {
 const FullscreenPomodoroTimer = ({ goalId, goalTitle, onClose, onGoalComplete }: FullscreenPomodoroTimerProps) => {
   const { user } = useUser();
   const { toast } = useToast();
+  const [studyMode, setStudyMode] = useState<"classic" | "video">("classic");
   
   // Timer settings (in minutes)
   const [focusDuration, setFocusDuration] = useState(25);
@@ -236,19 +238,59 @@ const FullscreenPomodoroTimer = ({ goalId, goalTitle, onClose, onGoalComplete }:
         exit={{ scale: 0.9, opacity: 0 }}
         className="relative z-10 w-full max-w-4xl mx-4"
       >
-        <Card className="p-8 bg-card/95 backdrop-blur-xl border-2" style={{ borderColor: themeColor }}>
+        <Card className="p-6 sm:p-8 bg-card/95 backdrop-blur-xl border-2 max-h-[90vh] overflow-y-auto" style={{ borderColor: themeColor }}>
           {/* Header */}
-          <div className="flex justify-between items-start mb-8">
+          <div className="flex flex-wrap justify-between items-start gap-4 mb-6 sm:mb-8">
             <div>
-              <h2 className="text-3xl font-bold mb-2" style={{ color: themeColor }}>
+              <h2 className="text-2xl sm:text-3xl font-bold mb-2" style={{ color: themeColor }}>
                 {goalTitle}
               </h2>
               <div className="flex items-center gap-2 text-muted-foreground">
-                {getModeIcon()}
-                <span className="text-lg font-medium">{getModeText()}</span>
+                {studyMode === "video" ? (
+                  <>
+                    <Video className="w-6 h-6" />
+                    <span className="text-base sm:text-lg font-medium">Study from video</span>
+                  </>
+                ) : (
+                  <>
+                    {getModeIcon()}
+                    <span className="text-base sm:text-lg font-medium">{getModeText()}</span>
+                  </>
+                )}
               </div>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setStudyMode("classic")}
+                  className={`rounded-sm px-2.5 py-1.5 font-medium transition-colors flex items-center gap-1.5 ${
+                    studyMode === "classic"
+                      ? "bg-background text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  Focus Timer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsActive(false);
+                    setStudyMode("video");
+                  }}
+                  className={`rounded-sm px-2.5 py-1.5 font-medium transition-colors flex items-center gap-1.5 ${
+                    studyMode === "video"
+                      ? "bg-background text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Video className="w-3.5 h-3.5" />
+                  Study from video
+                </button>
+              </div>
+
+              {studyMode === "classic" && (
               <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
                 <DialogTrigger asChild>
                   <Button variant="outline" size="icon">
@@ -301,12 +343,17 @@ const FullscreenPomodoroTimer = ({ goalId, goalTitle, onClose, onGoalComplete }:
                   </div>
                 </DialogContent>
               </Dialog>
+              )}
               <Button variant="ghost" size="icon" onClick={onClose}>
                 <X className="w-5 h-5" />
               </Button>
             </div>
           </div>
 
+          {studyMode === "video" ? (
+            <StudyFromVideoWorkspace goalId={goalId} defaultTopic={goalTitle} />
+          ) : (
+            <>
           {/* Timer Display */}
           <div className="text-center mb-8">
             <motion.div
@@ -373,6 +420,8 @@ const FullscreenPomodoroTimer = ({ goalId, goalTitle, onClose, onGoalComplete }:
           >
             Complete Goal & Earn Coins
           </Button>
+            </>
+          )}
         </Card>
       </motion.div>
     </motion.div>

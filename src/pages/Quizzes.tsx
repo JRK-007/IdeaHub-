@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { useUser } from "@clerk/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Header from "@/components/Header";
@@ -7,6 +7,8 @@ import Footer from "@/components/Footer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -20,14 +22,30 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { useToast } from "@/components/ui/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { useClerkSupabase } from "@/hooks/useClerkSupabase";
+import { useAiQuota } from "@/hooks/useAiQuota";
+import { AdminQuizManager } from "@/components/quizzes/AdminQuizManager";
+import { CreateAiQuizDialog } from "@/components/quizzes/CreateAiQuizDialog";
 import {
-  AdminQuizManager,
-} from "@/components/quizzes/AdminQuizManager";
+  ProctorEventsLog,
+  type ProctorEventRecord,
+} from "@/components/proctoring/ProctoredExamWrapper";
 import {
   QuizRunner,
   type GradedQuestionResult,
@@ -35,20 +53,29 @@ import {
   type QuizSubmitResponse,
 } from "@/components/quizzes/QuizRunner";
 import {
+  AI_QUIZ_DISCLAIMER,
   QUIZ_CATEGORIES,
   QUIZ_DIFFICULTIES,
   formatDuration,
+  rankQuizzesByInterests,
+  splitExplanationAndSource,
 } from "@/lib/quizzes";
 import {
+  AlertTriangle,
   BookOpen,
   CheckCircle2,
   Coins,
   Eye,
+  Flag,
   History,
+  Loader2,
+  Lock,
   Play,
   RotateCcw,
   Search,
   Settings2,
+  Sparkles,
+  Trash2,
   Trophy,
   X,
   XCircle,
@@ -60,12 +87,16 @@ interface AttemptHistoryRow {
   quiz_title: string;
   quiz_category: string;
   quiz_difficulty: string;
+  is_ai_generated: boolean;
   correct_count: number;
   total_questions: number;
   score_percent: number;
   coins_awarded: number;
   duration_seconds: number | null;
   created_at: string;
+  submission_reason: string | null;
+  violation_count: number;
+  proctor_events: ProctorEventRecord[];
   answers: GradedQuestionResult[];
 }
 
@@ -87,20 +118,82 @@ export default function Quizzes() {
   const { user, isSignedIn } = useUser();
   const { invokeFunction } = useClerkSupabase();
   const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const aiQuizQuota = useAiQuota("quiz_generate");
 
+  const [searchParams, setSearchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState<string>("browse");
   const [activeQuiz, setActiveQuiz] = useState<PublicQuizSummary | null>(null);
+  const [createAiOpen, setCreateAiOpen] = useState(false);
+  const autoRestoredSessionRef = useRef(false);
+
+  const openQuiz = useCallback(
+    (qz: PublicQuizSummary) => {
+      setActiveQuiz(qz);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set("quiz", qz.id);
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+
+  const closeQuiz = useCallback(() => {
+    setActiveQuiz(null);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("quiz");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [setSearchParams]);
 
   // Catalog filters
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState<string>("all");
-  const [selectedDifficulty, setSelectedDifficulty] = useState<string>("all");
+  const [selectedDomain, setSelectedDomain] = useState<string>("all");
+  const [selectedLevel, setSelectedLevel] = useState<string>("all");
+  const [onlyMatchedInterests, setOnlyMatchedInterests] = useState(false);
+
+  // Private AI quiz delete confirmation
+  const [deleteAiTarget, setDeleteAiTarget] = useState<PublicQuizSummary | null>(null);
+  const [deletingAi, setDeletingAi] = useState(false);
 
   // Leaderboard scope
   const [leaderboardQuizId, setLeaderboardQuizId] = useState<string>("all");
 
-  // Review dialog for past attempt
+  // Review dialog for past attempt + reporting from review modal
   const [reviewAttempt, setReviewAttempt] = useState<AttemptHistoryRow | null>(null);
+  const [reportTarget, setReportTarget] = useState<{
+    quizId: string;
+    questionId: string;
+    prompt: string;
+  } | null>(null);
+  const [reportReason, setReportReason] = useState("Marked answer key is incorrect");
+  const [reporting, setReporting] = useState(false);
+  const [reportedIds, setReportedIds] = useState<Record<string, boolean>>({});
+
+  // Member interests from profiles.expertise
+  const { data: userInterests = [] } = useQuery<string[]>({
+    queryKey: ["quiz-user-interests", user?.id ?? "anon"],
+    enabled: Boolean(isSignedIn && user?.id),
+    queryFn: async () => {
+      if (!user?.id) return [];
+      const { data } = await supabase
+        .from("profiles")
+        .select("expertise")
+        .eq("user_id", user.id)
+        .maybeSingle();
+      return Array.isArray(data?.expertise)
+        ? data.expertise.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+        : [];
+    },
+  });
 
   // Check admin status for showing Admin Quiz Studio tab (server enforces has_role too)
   const { data: isAdmin = false } = useQuery<boolean>({
@@ -126,21 +219,32 @@ export default function Quizzes() {
     },
   });
 
-  // Published quizzes + caller's completion/claim state
+  // Curated published quizzes + caller's private AI quizzes (strictly enforced by RLS)
   const {
-    data: quizzes = [],
+    data: allAccessibleQuizzes = [],
     isLoading: loadingQuizzes,
     isError: errorQuizzes,
     refetch: refetchQuizzes,
   } = useQuery<PublicQuizSummary[]>({
     queryKey: ["public-quizzes", user?.id ?? "anon"],
     queryFn: async () => {
-      const { data: quizRows, error: qErr } = await supabase
+      let query = supabase
         .from("quizzes")
-        .select("id, title, description, category, difficulty, reward_coins, time_limit_seconds")
-        .eq("is_published", true)
+        .select(
+          "id, title, description, category, difficulty, domain_tags, reward_coins, time_limit_seconds, is_published, is_ai_generated, source_type, source_label, created_by",
+        )
+        .neq("quiz_kind", "placement_mock")
         .order("created_at", { ascending: false });
 
+      if (user?.id) {
+        query = query.or(
+          `and(is_published.eq.true,is_ai_generated.eq.false),and(is_ai_generated.eq.true,created_by.eq.${user.id})`,
+        );
+      } else {
+        query = query.eq("is_published", true).eq("is_ai_generated", false);
+      }
+
+      const { data: quizRows, error: qErr } = await query;
       if (qErr) throw qErr;
       const list = quizRows ?? [];
       if (list.length === 0) return [];
@@ -164,14 +268,8 @@ export default function Quizzes() {
 
       if (user?.id) {
         const [{ data: awardRows }, { data: attemptRows }] = await Promise.all([
-          supabase
-            .from("quiz_coin_awards")
-            .select("quiz_id")
-            .eq("user_id", user.id),
-          supabase
-            .from("quiz_attempts")
-            .select("quiz_id, score_percent")
-            .eq("user_id", user.id),
+          supabase.from("quiz_coin_awards").select("quiz_id").eq("user_id", user.id),
+          supabase.from("quiz_attempts").select("quiz_id, score_percent").eq("user_id", user.id),
         ]);
 
         for (const a of awardRows ?? []) claimedSet.add(a.quiz_id);
@@ -184,7 +282,17 @@ export default function Quizzes() {
       return list
         .filter((q) => (countMap.get(q.id) ?? 0) > 0)
         .map((q) => ({
-          ...q,
+          id: q.id,
+          title: q.title,
+          description: q.description,
+          category: q.category,
+          difficulty: q.difficulty,
+          domain_tags: Array.isArray(q.domain_tags) ? q.domain_tags : [],
+          reward_coins: q.reward_coins,
+          time_limit_seconds: q.time_limit_seconds,
+          is_ai_generated: Boolean(q.is_ai_generated),
+          source_type: q.source_type,
+          source_label: q.source_label,
           question_count: countMap.get(q.id) ?? 0,
           already_claimed_coins: claimedSet.has(q.id),
           best_score_percent: bestScoreMap.get(q.id) ?? null,
@@ -205,7 +313,7 @@ export default function Quizzes() {
       const { data: rows, error } = await supabase
         .from("quiz_attempts")
         .select(
-          "id, quiz_id, answers, correct_count, total_questions, score_percent, coins_awarded, duration_seconds, created_at",
+          "id, quiz_id, answers, correct_count, total_questions, score_percent, coins_awarded, duration_seconds, created_at, submission_reason, violation_count, proctor_events",
         )
         .eq("user_id", user.id)
         .order("created_at", { ascending: false })
@@ -218,12 +326,20 @@ export default function Quizzes() {
       const qIds = Array.from(new Set(attemptList.map((a) => a.quiz_id)));
       const { data: qMeta } = await supabase
         .from("quizzes")
-        .select("id, title, category, difficulty")
+        .select("id, title, category, difficulty, is_ai_generated")
         .in("id", qIds);
 
-      const metaMap = new Map<string, { title: string; category: string; difficulty: string }>();
+      const metaMap = new Map<
+        string,
+        { title: string; category: string; difficulty: string; is_ai_generated: boolean }
+      >();
       for (const m of qMeta ?? []) {
-        metaMap.set(m.id, { title: m.title, category: m.category, difficulty: m.difficulty });
+        metaMap.set(m.id, {
+          title: m.title,
+          category: m.category,
+          difficulty: m.difficulty,
+          is_ai_generated: Boolean(m.is_ai_generated),
+        });
       }
 
       return attemptList.map((a) => {
@@ -234,19 +350,66 @@ export default function Quizzes() {
           quiz_title: meta?.title ?? "Quiz",
           quiz_category: meta?.category ?? "General",
           quiz_difficulty: meta?.difficulty ?? "—",
+          is_ai_generated: Boolean(meta?.is_ai_generated),
           correct_count: a.correct_count,
           total_questions: a.total_questions,
           score_percent: a.score_percent,
           coins_awarded: a.coins_awarded,
           duration_seconds: a.duration_seconds,
           created_at: a.created_at,
+          submission_reason: a.submission_reason ?? "manual",
+          violation_count: typeof a.violation_count === "number" ? a.violation_count : 0,
+          proctor_events: Array.isArray(a.proctor_events)
+            ? (a.proctor_events as unknown as ProctorEventRecord[])
+            : [],
           answers: Array.isArray(a.answers) ? (a.answers as unknown as GradedQuestionResult[]) : [],
         };
       });
     },
   });
 
-  // Leaderboard via SECURITY DEFINER RPC
+  // Look up any live in-progress proctored session so page refresh always resumes it
+  const { data: activeInProgressQuizId = null } = useQuery<string | null>({
+    queryKey: ["quiz-active-session-id", user?.id ?? "anon"],
+    enabled: Boolean(isSignedIn && user?.id),
+    queryFn: async () => {
+      if (!user?.id) return null;
+      const { data } = await supabase
+        .from("quiz_sessions")
+        .select("quiz_id")
+        .eq("user_id", user.id)
+        .eq("status", "in_progress")
+        .gt("ends_at", new Date().toISOString())
+        .order("started_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      return data?.quiz_id ?? null;
+    },
+  });
+
+  const urlQuizId = searchParams.get("quiz");
+
+  useEffect(() => {
+    if (activeQuiz || allAccessibleQuizzes.length === 0) return;
+
+    if (urlQuizId) {
+      const matchedFromUrl = allAccessibleQuizzes.find((q) => q.id === urlQuizId);
+      if (matchedFromUrl) {
+        setActiveQuiz(matchedFromUrl);
+        return;
+      }
+    }
+
+    if (activeInProgressQuizId && !autoRestoredSessionRef.current) {
+      const matchedActive = allAccessibleQuizzes.find((q) => q.id === activeInProgressQuizId);
+      if (matchedActive) {
+        autoRestoredSessionRef.current = true;
+        openQuiz(matchedActive);
+      }
+    }
+  }, [activeQuiz, allAccessibleQuizzes, urlQuizId, activeInProgressQuizId, openQuiz]);
+
+  // Leaderboard via SECURITY DEFINER RPC (excludes AI quizzes)
   const {
     data: leaderboard = [],
     isLoading: loadingLeaderboard,
@@ -263,41 +426,172 @@ export default function Quizzes() {
     },
   });
 
-  const filteredQuizzes = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return quizzes.filter((item) => {
-      if (selectedCategory !== "all" && item.category !== selectedCategory) return false;
-      if (selectedDifficulty !== "all" && item.difficulty !== selectedDifficulty) return false;
-      if (!q) return true;
-      return (
-        item.title.toLowerCase().includes(q) ||
-        (item.description ?? "").toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q)
-      );
-    });
-  }, [quizzes, searchQuery, selectedCategory, selectedDifficulty]);
+  const publishedQuizzes = useMemo(
+    () => allAccessibleQuizzes.filter((q) => !q.is_ai_generated),
+    [allAccessibleQuizzes],
+  );
 
+  const privateAiQuizzes = useMemo(
+    () => allAccessibleQuizzes.filter((q) => q.is_ai_generated),
+    [allAccessibleQuizzes],
+  );
+
+  // Rank published quizzes with member's profile interests first
+  const rankedPublishedQuizzes = useMemo(
+    () => rankQuizzesByInterests(publishedQuizzes, userInterests),
+    [publishedQuizzes, userInterests],
+  );
+
+  const rankedPrivateAiQuizzes = useMemo(
+    () => rankQuizzesByInterests(privateAiQuizzes, userInterests),
+    [privateAiQuizzes, userInterests],
+  );
+
+  const filterQuizList = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return <
+      T extends PublicQuizSummary & { interestScore: number; matchedInterests: string[] },
+    >(
+      list: T[],
+    ) =>
+      list.filter((item) => {
+        if (selectedDomain !== "all" && item.category !== selectedDomain) return false;
+        if (selectedLevel !== "all" && item.difficulty !== selectedLevel) return false;
+        if (onlyMatchedInterests && item.interestScore <= 0) return false;
+        if (!q) return true;
+        return (
+          item.title.toLowerCase().includes(q) ||
+          (item.description ?? "").toLowerCase().includes(q) ||
+          item.category.toLowerCase().includes(q) ||
+          (item.source_label ?? "").toLowerCase().includes(q) ||
+          (item.domain_tags ?? []).some((tag) => tag.toLowerCase().includes(q))
+        );
+      });
+  }, [searchQuery, selectedDomain, selectedLevel, onlyMatchedInterests]);
+
+  const filteredPublished = useMemo(
+    () => filterQuizList(rankedPublishedQuizzes),
+    [filterQuizList, rankedPublishedQuizzes],
+  );
+
+  const filteredPrivateAi = useMemo(
+    () => filterQuizList(rankedPrivateAiQuizzes),
+    [filterQuizList, rankedPrivateAiQuizzes],
+  );
+
+  const hasInterestMatches = rankedPublishedQuizzes.some((q) => q.interestScore > 0);
   const hasActiveFilters =
     Boolean(searchQuery.trim()) ||
-    selectedCategory !== "all" ||
-    selectedDifficulty !== "all";
+    selectedDomain !== "all" ||
+    selectedLevel !== "all" ||
+    onlyMatchedInterests;
 
   const clearFilters = () => {
     setSearchQuery("");
-    setSelectedCategory("all");
-    setSelectedDifficulty("all");
+    setSelectedDomain("all");
+    setSelectedLevel("all");
+    setOnlyMatchedInterests(false);
   };
 
   const handleQuizCompleted = (result: QuizSubmitResponse) => {
     queryClient.setQueryData<number>(["user-coins-balance", user?.id ?? "anon"], result.totalCoins);
     void refetchQuizzes();
     void refetchAttempts();
-    void refetchLeaderboard();
+    void queryClient.invalidateQueries({ queryKey: ["quiz-active-session-id"] });
+    if (!result.isAiGenerated) {
+      void refetchLeaderboard();
+    }
   };
 
   const handleAdminQuizzesChanged = () => {
     void refetchQuizzes();
     void refetchLeaderboard();
+  };
+
+  const handleAiQuizCreated = (created: PublicQuizSummary) => {
+    void refetchQuizzes();
+    void aiQuizQuota.refresh();
+    openQuiz(created);
+  };
+
+  const handleDeletePrivateAiQuiz = async () => {
+    if (!deleteAiTarget) return;
+    setDeletingAi(true);
+    try {
+      const { data, error } = await invokeFunction<{ success?: boolean; error?: string }>(
+        "quizzes",
+        {
+          body: {
+            action: "delete_ai_quiz",
+            quizId: deleteAiTarget.id,
+          },
+        },
+      );
+      if (error || !data?.success) {
+        throw new Error(error?.message || data?.error || "Could not delete private quiz.");
+      }
+      toast({
+        title: "Private quiz deleted",
+        description: `"${deleteAiTarget.title}" was removed.`,
+      });
+      setDeleteAiTarget(null);
+      void refetchQuizzes();
+      void refetchAttempts();
+    } catch (err) {
+      toast({
+        title: "Delete failed",
+        description: err instanceof Error ? err.message : "Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setDeletingAi(false);
+    }
+  };
+
+  const handleReportFromReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reportTarget) return;
+    const trimmed = reportReason.trim();
+    if (trimmed.length < 3) {
+      toast({
+        title: "Reason required",
+        description: "Please provide at least 3 characters.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setReporting(true);
+    try {
+      const { data, error } = await invokeFunction<{ success?: boolean; error?: string }>(
+        "quizzes",
+        {
+          body: {
+            action: "report_question",
+            quizId: reportTarget.quizId,
+            questionId: reportTarget.questionId,
+            reason: trimmed,
+          },
+        },
+      );
+      if (error || !data?.success) {
+        throw new Error(error?.message || data?.error || "Could not submit report.");
+      }
+      setReportedIds((prev) => ({ ...prev, [reportTarget.questionId]: true }));
+      setReportTarget(null);
+      toast({
+        title: "Question reported",
+        description: "Thank you. Your report has been saved for review.",
+      });
+    } catch (err) {
+      toast({
+        title: "Report failed",
+        description: err instanceof Error ? err.message : "Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setReporting(false);
+    }
   };
 
   return (
@@ -308,42 +602,60 @@ export default function Quizzes() {
         {activeQuiz ? (
           <QuizRunner
             quiz={activeQuiz}
-            onExit={() => setActiveQuiz(null)}
+            onExit={closeQuiz}
             onCompleted={handleQuizCompleted}
             onViewLeaderboard={() => {
-              setActiveQuiz(null);
+              closeQuiz();
               setActiveTab("leaderboard");
             }}
           />
         ) : (
           <>
             {/* Top Bar */}
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-border pb-6">
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-border pb-6">
               <div className="space-y-1.5">
                 <p className="text-xs uppercase tracking-widest text-muted-foreground">
                   IdeaHub+ · Assessments
                 </p>
                 <h1 className="text-3xl font-bold tracking-tight">Interactive Quizzes</h1>
                 <p className="text-sm text-muted-foreground max-w-2xl">
-                  Test your knowledge across categories and difficulty levels. Answers are scored
-                  server-side, and each quiz awards coins once per account.
+                  Browse quizzes by domain and level, matched to your profile interests first, or
+                  create a private AI practice quiz from any topic, PDF, or DOCX.
                 </p>
               </div>
 
-              {isSignedIn && (
-                <div className="flex items-center gap-4 rounded-lg border border-border bg-card px-4 py-2.5 text-sm tabular-nums shrink-0">
-                  <div className="flex items-center gap-1.5">
-                    <Coins className="h-4 w-4 text-amber-500" />
-                    <span className="font-semibold">{userCoins}</span>
-                    <span className="text-xs text-muted-foreground">coins</span>
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <Link to="/mock-tests">
+                  <Button type="button" variant="outline" size="sm" className="gap-1.5">
+                    Placement Mock Tests
+                  </Button>
+                </Link>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setCreateAiOpen(true)}
+                  className="gap-1.5"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  Create AI Quiz
+                </Button>
+
+                {isSignedIn && (
+                  <div className="flex items-center gap-3 rounded-lg border border-border bg-card px-3.5 py-2 text-sm tabular-nums">
+                    <div className="flex items-center gap-1.5">
+                      <Coins className="h-4 w-4 text-amber-500" />
+                      <span className="font-semibold">{userCoins}</span>
+                      <span className="text-xs text-muted-foreground">coins</span>
+                    </div>
+                    <span className="text-border">|</span>
+                    <div className="text-xs text-muted-foreground">
+                      <span className="font-semibold text-foreground">{attempts.length}</span>{" "}
+                      {attempts.length === 1 ? "attempt" : "attempts"}
+                    </div>
                   </div>
-                  <span className="text-border">|</span>
-                  <div className="text-xs text-muted-foreground">
-                    <span className="font-semibold text-foreground">{attempts.length}</span>{" "}
-                    {attempts.length === 1 ? "attempt" : "attempts"}
-                  </div>
-                </div>
-              )}
+                )}
+              </div>
             </div>
 
             <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-5">
@@ -369,7 +681,7 @@ export default function Quizzes() {
               </TabsList>
 
               {/* 1. Browse Quizzes Tab */}
-              <TabsContent value="browse" className="space-y-5">
+              <TabsContent value="browse" className="space-y-6">
                 <div className="rounded-lg border border-border bg-card p-4 space-y-3">
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
                     <div className="relative md:col-span-5">
@@ -377,19 +689,19 @@ export default function Quizzes() {
                       <Input
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Search quizzes by title or topic…"
+                        placeholder="Search quizzes by title, domain, or topic…"
                         className="pl-9"
                         aria-label="Search quizzes"
                       />
                     </div>
 
                     <div className="md:col-span-3">
-                      <Select value={selectedCategory} onValueChange={setSelectedCategory}>
-                        <SelectTrigger aria-label="Filter by category">
-                          <SelectValue placeholder="All Categories" />
+                      <Select value={selectedDomain} onValueChange={setSelectedDomain}>
+                        <SelectTrigger aria-label="Filter by domain">
+                          <SelectValue placeholder="All Domains" />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="all">All Categories</SelectItem>
+                          <SelectItem value="all">All Domains</SelectItem>
                           {QUIZ_CATEGORIES.map((cat) => (
                             <SelectItem key={cat} value={cat}>
                               {cat}
@@ -400,12 +712,12 @@ export default function Quizzes() {
                     </div>
 
                     <div className="md:col-span-3">
-                      <Select value={selectedDifficulty} onValueChange={setSelectedDifficulty}>
-                        <SelectTrigger aria-label="Filter by difficulty">
-                          <SelectValue placeholder="All Difficulties" />
+                      <Select value={selectedLevel} onValueChange={setSelectedLevel}>
+                        <SelectTrigger aria-label="Filter by level">
+                          <SelectValue placeholder="All Levels" />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="all">All Difficulties</SelectItem>
+                          <SelectItem value="all">All Levels</SelectItem>
                           {QUIZ_DIFFICULTIES.map((diff) => (
                             <SelectItem key={diff} value={diff}>
                               {diff}
@@ -431,13 +743,34 @@ export default function Quizzes() {
                     </div>
                   </div>
 
-                  <p className="text-xs text-muted-foreground tabular-nums">
-                    {loadingQuizzes
-                      ? "Loading quizzes…"
-                      : `${filteredQuizzes.length} ${
-                          filteredQuizzes.length === 1 ? "quiz" : "quizzes"
-                        } available`}
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <div className="flex flex-wrap items-center gap-3 tabular-nums">
+                      <span>
+                        {loadingQuizzes
+                          ? "Loading quizzes…"
+                          : `${filteredPublished.length} ${
+                              filteredPublished.length === 1 ? "quiz" : "quizzes"
+                            } available`}
+                      </span>
+                      {isSignedIn && userInterests.length > 0 && hasInterestMatches && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={onlyMatchedInterests ? "secondary" : "outline"}
+                          onClick={() => setOnlyMatchedInterests((v) => !v)}
+                          className="h-7 px-2.5 text-xs"
+                        >
+                          {onlyMatchedInterests ? "Showing interest matches" : "Only match my interests"}
+                        </Button>
+                      )}
+                    </div>
+
+                    {isSignedIn && (
+                      <span className="tabular-nums">
+                        AI quiz quota: {aiQuizQuota.remaining}/{aiQuizQuota.limit} left today
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {loadingQuizzes ? (
@@ -460,96 +793,235 @@ export default function Quizzes() {
                       Try Again
                     </Button>
                   </div>
-                ) : filteredQuizzes.length === 0 ? (
-                  <div className="rounded-lg border border-border bg-card p-10 text-center space-y-3">
-                    <BookOpen className="h-8 w-8 text-muted-foreground mx-auto" />
-                    <div className="space-y-1">
-                      <h2 className="text-base font-semibold">
-                        {hasActiveFilters
-                          ? "No quizzes match these filters"
-                          : "No published quizzes yet"}
-                      </h2>
-                      <p className="text-sm text-muted-foreground">
-                        {hasActiveFilters
-                          ? "Try clearing your search or selecting another category/difficulty."
-                          : "Administrators can publish new quizzes in the Admin Quiz Studio."}
-                      </p>
-                    </div>
-                    {hasActiveFilters && (
-                      <Button variant="outline" size="sm" onClick={clearFilters}>
-                        Clear Filters
-                      </Button>
-                    )}
-                  </div>
                 ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {filteredQuizzes.map((qz) => (
-                      <article
-                        key={qz.id}
-                        className="rounded-lg border border-border bg-card p-5 flex flex-col justify-between gap-4 transition-colors hover:border-foreground/25"
-                      >
-                        <div className="space-y-2">
-                          <h2 className="text-lg font-semibold leading-snug text-foreground">
-                            {qz.title}
+                  <>
+                    {/* Curated Quizzes (Interest-matched first) */}
+                    {filteredPublished.length === 0 ? (
+                      <div className="rounded-lg border border-border bg-card p-10 text-center space-y-3">
+                        <BookOpen className="h-8 w-8 text-muted-foreground mx-auto" />
+                        <div className="space-y-1">
+                          <h2 className="text-base font-semibold">
+                            {hasActiveFilters
+                              ? "No quizzes match these filters"
+                              : "No published quizzes yet"}
                           </h2>
-                          <p className="text-xs text-muted-foreground tabular-nums">
-                            <span className="font-medium text-foreground">{qz.category}</span>
-                            {" · "}
-                            <span>{qz.difficulty}</span>
-                            {" · "}
-                            <span>{qz.question_count} questions</span>
-                            {qz.time_limit_seconds ? (
-                              <>
-                                {" · "}
-                                <span>{formatDuration(qz.time_limit_seconds)}</span>
-                              </>
-                            ) : null}
+                          <p className="text-sm text-muted-foreground">
+                            {hasActiveFilters
+                              ? "Try clearing your search or selecting another domain/level."
+                              : "You can also generate a private AI practice quiz from a topic or PDF/DOCX."}
                           </p>
-                          {qz.description && (
-                            <p className="text-sm text-muted-foreground line-clamp-2 leading-relaxed">
-                              {qz.description}
-                            </p>
-                          )}
                         </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-border">
-                          <div className="text-xs text-muted-foreground tabular-nums space-y-0.5">
-                            <div className="flex items-center gap-1.5">
-                              <Coins className="h-3.5 w-3.5 text-amber-500" />
-                              {qz.already_claimed_coins ? (
-                                <span>+{qz.reward_coins} coins claimed</span>
-                              ) : (
-                                <span className="font-medium text-foreground">
-                                  +{qz.reward_coins} coins on first completion
-                                </span>
-                              )}
-                            </div>
-                            {qz.best_score_percent !== null && (
-                              <p>
-                                Best score:{" "}
-                                <span className="font-medium text-foreground">
-                                  {qz.best_score_percent}%
-                                </span>
-                              </p>
-                            )}
-                          </div>
-
-                          <Button
-                            size="sm"
-                            onClick={() => setActiveQuiz(qz)}
-                            className="gap-1.5 shrink-0"
-                          >
-                            {qz.best_score_percent !== null ? (
-                              <RotateCcw className="h-3.5 w-3.5" />
-                            ) : (
-                              <Play className="h-3.5 w-3.5" />
-                            )}
-                            {qz.best_score_percent !== null ? "Retake Quiz" : "Start Quiz"}
+                        <div className="flex flex-wrap justify-center gap-2">
+                          {hasActiveFilters && (
+                            <Button variant="outline" size="sm" onClick={clearFilters}>
+                              Clear Filters
+                            </Button>
+                          )}
+                          <Button size="sm" onClick={() => setCreateAiOpen(true)} className="gap-1.5">
+                            <Sparkles className="h-3.5 w-3.5" />
+                            Create AI Quiz
                           </Button>
                         </div>
-                      </article>
-                    ))}
-                  </div>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {filteredPublished.map((qz) => (
+                          <article
+                            key={qz.id}
+                            className="rounded-lg border border-border bg-card p-5 flex flex-col justify-between gap-4 transition-colors hover:border-foreground/25"
+                          >
+                            <div className="space-y-2">
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <h2 className="text-lg font-semibold leading-snug text-foreground">
+                                  {qz.title}
+                                </h2>
+                                {qz.interestScore > 0 && (
+                                  <span className="text-[11px] font-medium text-primary shrink-0">
+                                    Matches your interests
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-muted-foreground tabular-nums">
+                                <span className="font-medium text-foreground">{qz.category}</span>
+                                {" · "}
+                                <span>{qz.difficulty}</span>
+                                {" · "}
+                                <span>{qz.question_count} questions</span>
+                                {qz.time_limit_seconds ? (
+                                  <>
+                                    {" · "}
+                                    <span>{formatDuration(qz.time_limit_seconds)}</span>
+                                  </>
+                                ) : null}
+                              </p>
+                              {qz.description && (
+                                <p className="text-sm text-muted-foreground line-clamp-2 leading-relaxed">
+                                  {qz.description}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-border">
+                              <div className="text-xs text-muted-foreground tabular-nums space-y-0.5">
+                                <div className="flex items-center gap-1.5">
+                                  <Coins className="h-3.5 w-3.5 text-amber-500" />
+                                  {qz.already_claimed_coins ? (
+                                    <span>+{qz.reward_coins} coins claimed</span>
+                                  ) : (
+                                    <span className="font-medium text-foreground">
+                                      +{qz.reward_coins} coins on first completion
+                                    </span>
+                                  )}
+                                </div>
+                                {qz.best_score_percent !== null && (
+                                  <p>
+                                    Best score:{" "}
+                                    <span className="font-medium text-foreground">
+                                      {qz.best_score_percent}%
+                                    </span>
+                                  </p>
+                                )}
+                              </div>
+
+                              <Button
+                                size="sm"
+                                onClick={() => openQuiz(qz)}
+                                className="gap-1.5 shrink-0"
+                              >
+                                {qz.best_score_percent !== null ? (
+                                  <RotateCcw className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Play className="h-3.5 w-3.5" />
+                                )}
+                                {qz.best_score_percent !== null ? "Retake Quiz" : "Start Quiz"}
+                              </Button>
+                            </div>
+                          </article>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Private AI Quizzes Section (only visible to their creator) */}
+                    {isSignedIn && (
+                      <section className="space-y-3 pt-4 border-t border-border">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h2 className="text-lg font-semibold flex items-center gap-2">
+                              <Lock className="h-4 w-4 text-muted-foreground" />
+                              My Private AI Quizzes
+                            </h2>
+                            <p className="text-xs text-muted-foreground">
+                              Only visible to you. {AI_QUIZ_DISCLAIMER}. Gives no coins or badges.
+                            </p>
+                          </div>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setCreateAiOpen(true)}
+                            className="gap-1.5"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            New AI Quiz
+                          </Button>
+                        </div>
+
+                        {filteredPrivateAi.length === 0 ? (
+                          <div className="rounded-lg border border-border bg-card p-6 text-sm text-muted-foreground">
+                            {privateAiQuizzes.length === 0
+                              ? "You haven't created any AI practice quizzes yet."
+                              : "No private AI quizzes match your current filters."}
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            {filteredPrivateAi.map((qz) => (
+                              <article
+                                key={qz.id}
+                                className="rounded-lg border border-border bg-card p-5 flex flex-col justify-between gap-4"
+                              >
+                                <div className="space-y-2">
+                                  <div className="flex flex-wrap items-start justify-between gap-2">
+                                    <h3 className="text-base font-semibold leading-snug text-foreground">
+                                      {qz.title}
+                                    </h3>
+                                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400 shrink-0">
+                                      <AlertTriangle className="h-3 w-3" />
+                                      {AI_QUIZ_DISCLAIMER}
+                                    </span>
+                                  </div>
+
+                                  <p className="text-xs text-muted-foreground tabular-nums">
+                                    <span className="font-medium text-foreground">
+                                      {qz.category}
+                                    </span>
+                                    {" · "}
+                                    <span>{qz.difficulty}</span>
+                                    {" · "}
+                                    <span>{qz.question_count} questions</span>
+                                    {qz.source_label ? (
+                                      <>
+                                        {" · "}
+                                        <span>
+                                          {qz.source_type === "file" ? "File: " : "Topic: "}
+                                          {qz.source_label}
+                                        </span>
+                                      </>
+                                    ) : null}
+                                  </p>
+
+                                  {qz.description && (
+                                    <p className="text-sm text-muted-foreground line-clamp-2 leading-relaxed">
+                                      {qz.description}
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-border">
+                                  <div className="text-xs text-muted-foreground tabular-nums space-y-0.5">
+                                    <p>Private · 0 coins · No badges</p>
+                                    {qz.best_score_percent !== null && (
+                                      <p>
+                                        Best score:{" "}
+                                        <span className="font-medium text-foreground">
+                                          {qz.best_score_percent}%
+                                        </span>
+                                      </p>
+                                    )}
+                                  </div>
+
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => setDeleteAiTarget(qz)}
+                                      aria-label={`Delete ${qz.title}`}
+                                      className="text-destructive hover:text-destructive"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      onClick={() => openQuiz(qz)}
+                                      className="gap-1.5"
+                                    >
+                                      {qz.best_score_percent !== null ? (
+                                        <RotateCcw className="h-3.5 w-3.5" />
+                                      ) : (
+                                        <Play className="h-3.5 w-3.5" />
+                                      )}
+                                      {qz.best_score_percent !== null ? "Retake" : "Start Quiz"}
+                                    </Button>
+                                  </div>
+                                </div>
+                              </article>
+                            ))}
+                          </div>
+                        )}
+                      </section>
+                    )}
+                  </>
                 )}
               </TabsContent>
 
@@ -591,7 +1063,7 @@ export default function Quizzes() {
                         <thead className="border-b border-border bg-muted/30 text-xs text-muted-foreground">
                           <tr>
                             <th className="text-left font-medium px-4 py-3">Quiz</th>
-                            <th className="text-left font-medium px-4 py-3">Category · Level</th>
+                            <th className="text-left font-medium px-4 py-3">Domain · Level</th>
                             <th className="text-right font-medium px-4 py-3">Score</th>
                             <th className="text-right font-medium px-4 py-3">Duration</th>
                             <th className="text-right font-medium px-4 py-3">Coins</th>
@@ -603,7 +1075,28 @@ export default function Quizzes() {
                           {attempts.map((att) => (
                             <tr key={att.id} className="hover:bg-muted/20">
                               <td className="px-4 py-3 font-medium text-foreground">
-                                {att.quiz_title}
+                                <div>{att.quiz_title}</div>
+                                {att.is_ai_generated && (
+                                  <div className="text-[11px] font-normal text-amber-600 dark:text-amber-400">
+                                    {AI_QUIZ_DISCLAIMER}
+                                  </div>
+                                )}
+                                {(att.submission_reason === "auto_violation" ||
+                                  att.submission_reason === "time_up" ||
+                                  att.violation_count > 0) && (
+                                  <div className="text-[11px] font-normal text-muted-foreground">
+                                    {att.submission_reason === "auto_violation"
+                                      ? "Auto-submitted (3rd warning)"
+                                      : att.submission_reason === "time_up"
+                                        ? "Auto-submitted (time up)"
+                                        : ""}
+                                    {att.violation_count > 0
+                                      ? `${att.submission_reason === "manual" ? "" : " · "}${att.violation_count} ${
+                                          att.violation_count === 1 ? "warning" : "warnings"
+                                        }`
+                                      : ""}
+                                  </div>
+                                )}
                               </td>
                               <td className="px-4 py-3 text-xs text-muted-foreground">
                                 {att.quiz_category} · {att.quiz_difficulty}
@@ -615,7 +1108,11 @@ export default function Quizzes() {
                                 {formatDuration(att.duration_seconds)}
                               </td>
                               <td className="px-4 py-3 text-right">
-                                {att.coins_awarded > 0 ? `+${att.coins_awarded}` : "0"}
+                                {att.is_ai_generated
+                                  ? "0 (AI)"
+                                  : att.coins_awarded > 0
+                                    ? `+${att.coins_awarded}`
+                                    : "0"}
                               </td>
                               <td className="px-4 py-3 text-right text-xs text-muted-foreground">
                                 {new Date(att.created_at).toLocaleDateString()}
@@ -647,7 +1144,8 @@ export default function Quizzes() {
                   <div>
                     <h2 className="text-base font-semibold">Leaderboard</h2>
                     <p className="text-xs text-muted-foreground">
-                      Rankings use each learner&apos;s best verified score per published quiz.
+                      Rankings use each learner&apos;s best verified score per published quiz (AI
+                      practice quizzes are excluded).
                     </p>
                   </div>
 
@@ -658,7 +1156,7 @@ export default function Quizzes() {
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="all">Overall Leaderboard (All Quizzes)</SelectItem>
-                        {quizzes.map((qz) => (
+                        {publishedQuizzes.map((qz) => (
                           <SelectItem key={qz.id} value={qz.id}>
                             {qz.title}
                           </SelectItem>
@@ -680,7 +1178,7 @@ export default function Quizzes() {
                     <div className="space-y-1">
                       <h3 className="text-base font-semibold">No leaderboard entries yet</h3>
                       <p className="text-sm text-muted-foreground">
-                        Be the first to complete a quiz and claim the top spot.
+                        Be the first to complete a published quiz and claim the top spot.
                       </p>
                     </div>
                     <Button size="sm" onClick={() => setActiveTab("browse")}>
@@ -717,7 +1215,10 @@ export default function Quizzes() {
                                 <td className="px-4 py-3">
                                   <div className="flex items-center gap-2.5">
                                     <Avatar className="h-7 w-7">
-                                      <AvatarImage src={row.avatar_url ?? undefined} alt={row.display_name} />
+                                      <AvatarImage
+                                        src={row.avatar_url ?? undefined}
+                                        alt={row.display_name}
+                                      />
                                       <AvatarFallback className="text-xs">
                                         {row.display_name.slice(0, 2).toUpperCase()}
                                       </AvatarFallback>
@@ -763,6 +1264,46 @@ export default function Quizzes() {
 
       <Footer />
 
+      {/* Create AI Quiz Dialog */}
+      <CreateAiQuizDialog
+        open={createAiOpen}
+        onOpenChange={setCreateAiOpen}
+        defaultDomain={selectedDomain !== "all" ? selectedDomain : undefined}
+        onCreated={handleAiQuizCreated}
+      />
+
+      {/* Delete Private AI Quiz Confirmation */}
+      <AlertDialog
+        open={Boolean(deleteAiTarget)}
+        onOpenChange={(open) => {
+          if (!open && !deletingAi) setDeleteAiTarget(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete private AI quiz?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently removes &ldquo;{deleteAiTarget?.title}&rdquo; and its practice
+              attempt history.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingAi}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deletingAi}
+              onClick={(e) => {
+                e.preventDefault();
+                void handleDeletePrivateAiQuiz();
+              }}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {deletingAi && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Delete Quiz
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       {/* Past Attempt Review Modal */}
       <Dialog
         open={Boolean(reviewAttempt)}
@@ -781,52 +1322,149 @@ export default function Quizzes() {
             </DialogDescription>
           </DialogHeader>
 
+          {reviewAttempt?.is_ai_generated && (
+            <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs flex items-center gap-2">
+              <AlertTriangle className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+              <span>{AI_QUIZ_DISCLAIMER} · No coins or badges awarded</span>
+            </div>
+          )}
+
+          {reviewAttempt && (
+            <ProctorEventsLog
+              events={reviewAttempt.proctor_events}
+              submissionReason={reviewAttempt.submission_reason}
+            />
+          )}
+
           <div className="space-y-3">
             {(reviewAttempt?.answers ?? []).length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 Detailed question breakdown unavailable for this attempt.
               </p>
             ) : (
-              reviewAttempt?.answers.map((r, idx) => (
-                <div
-                  key={r.questionId ?? idx}
-                  className="rounded-md border border-border bg-muted/20 p-4 space-y-2 text-xs"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="font-medium text-sm text-foreground">
-                      Q{idx + 1}. {r.prompt}
+              reviewAttempt?.answers.map((r, idx) => {
+                const { explanationText, sourceLine } = splitExplanationAndSource(r.explanation);
+                const isReported = Boolean(r.questionId && reportedIds[r.questionId]);
+
+                return (
+                  <div
+                    key={r.questionId ?? idx}
+                    className="rounded-md border border-border bg-muted/20 p-4 space-y-2 text-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="font-medium text-sm text-foreground">
+                        Q{idx + 1}. {r.prompt}
+                      </p>
+                      {r.isCorrect ? (
+                        <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 shrink-0 font-medium">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Correct
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-destructive shrink-0 font-medium">
+                          <XCircle className="h-3.5 w-3.5" />
+                          {r.selectedIndex === -1 ? "Unanswered" : "Incorrect"}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-muted-foreground">
+                      <span className="font-medium text-foreground">Your answer:</span>{" "}
+                      {r.selectedIndex === -1
+                        ? "Unanswered"
+                        : (r.options?.[r.selectedIndex] ?? "—")}
                     </p>
-                    {r.isCorrect ? (
-                      <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 shrink-0 font-medium">
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        Correct
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-destructive shrink-0 font-medium">
-                        <XCircle className="h-3.5 w-3.5" />
-                        Incorrect
-                      </span>
+                    {!r.isCorrect && (
+                      <p className="text-muted-foreground">
+                        <span className="font-medium text-foreground">Correct answer:</span>{" "}
+                        {r.options?.[r.correctIndex] ?? "—"}
+                      </p>
+                    )}
+                    {(explanationText || sourceLine) && (
+                      <div className="text-muted-foreground pt-1.5 border-t border-border space-y-1">
+                        {explanationText && <p>{explanationText}</p>}
+                        {sourceLine && (
+                          <p className="rounded bg-background/70 px-2 py-1 border border-border/70">
+                            <span className="font-medium text-foreground">Source line:</span> &ldquo;
+                            {sourceLine}&rdquo;
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    {reviewAttempt && r.questionId && (
+                      <div className="flex justify-end pt-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={isReported}
+                          onClick={() =>
+                            setReportTarget({
+                              quizId: reviewAttempt.quiz_id,
+                              questionId: r.questionId,
+                              prompt: r.prompt,
+                            })
+                          }
+                          className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground gap-1"
+                        >
+                          <Flag className="h-3 w-3" />
+                          {isReported ? "Reported" : "Report wrong question"}
+                        </Button>
+                      </div>
                     )}
                   </div>
-                  <p className="text-muted-foreground">
-                    <span className="font-medium text-foreground">Your answer:</span>{" "}
-                    {r.options?.[r.selectedIndex] ?? "—"}
-                  </p>
-                  {!r.isCorrect && (
-                    <p className="text-muted-foreground">
-                      <span className="font-medium text-foreground">Correct answer:</span>{" "}
-                      {r.options?.[r.correctIndex] ?? "—"}
-                    </p>
-                  )}
-                  {r.explanation && (
-                    <p className="text-muted-foreground pt-1 border-t border-border">
-                      {r.explanation}
-                    </p>
-                  )}
-                </div>
-              ))
+                );
+              })
             )}
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Report Question Dialog (from Attempt History review) */}
+      <Dialog
+        open={Boolean(reportTarget)}
+        onOpenChange={(open) => {
+          if (!open && !reporting) setReportTarget(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-[460px]">
+          <DialogHeader>
+            <DialogTitle>Report wrong question</DialogTitle>
+            <DialogDescription>
+              Describe what is incorrect or unclear in this question.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={(e) => void handleReportFromReview(e)} className="space-y-4">
+            {reportTarget && (
+              <p className="rounded-md border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+                {reportTarget.prompt}
+              </p>
+            )}
+            <div className="space-y-1.5">
+              <Label htmlFor="history-report-reason">Reason</Label>
+              <Textarea
+                id="history-report-reason"
+                value={reportReason}
+                onChange={(e) => setReportReason(e.target.value)}
+                maxLength={500}
+                rows={3}
+                required
+              />
+            </div>
+            <DialogFooter className="gap-2 sm:gap-0">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setReportTarget(null)}
+                disabled={reporting}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={reporting} className="gap-1.5">
+                {reporting && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
+                Submit Report
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>
