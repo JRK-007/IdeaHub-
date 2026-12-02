@@ -8,6 +8,7 @@ import {
   type MockSectionBlueprint,
   type MockTestDuration,
 } from "../_shared/mockTestConfig.ts";
+import { getAiKey } from "../_shared/aiProvider.ts";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_GENERATION_ATTEMPTS_PER_TEST = 45;
@@ -376,7 +377,7 @@ Deno.serve(async (req) => {
 
     // 2. Create a new mock test blueprint (consumes strict daily limit: 1 per day)
     if (action === "create_mock_test") {
-      const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
+      const LOVABLE_API_KEY = getAiKey();
       if (!LOVABLE_API_KEY) {
         return jsonResponse(
           { success: false, error: "AI service is not configured on the server." },
@@ -523,7 +524,7 @@ Deno.serve(async (req) => {
 
     // 3. Generate Next Small Batch (resumable if generation paused or interrupted)
     if (action === "generate_next_batch") {
-      const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
+      const LOVABLE_API_KEY = getAiKey();
       if (!LOVABLE_API_KEY) {
         return jsonResponse(
           { success: false, error: "AI service is not configured on the server." },

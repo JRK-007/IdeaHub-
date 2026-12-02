@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { verifyClerkToken } from "../_shared/auth.ts";
 import { buildAppCorsHeaders } from "../_shared/cors.ts";
 import { consumeAiQuota } from "../_shared/aiQuota.ts";
+import { getAiKey } from "../_shared/aiProvider.ts";
 
 const MAX_BODY_BYTES = 32_768;
 const MAX_MESSAGE_CHARS = 1000;
@@ -156,7 +157,7 @@ serve(async (req) => {
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  const lovableApiKey = Deno.env.get("LOVABLE_API_KEY");
+  const lovableApiKey = getAiKey();
 
   if (!supabaseUrl || !serviceRoleKey || !lovableApiKey) {
     console.error("[ai-chatbot] Missing required server configuration");

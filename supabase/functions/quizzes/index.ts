@@ -7,6 +7,7 @@ import {
   getMockSectionLabel,
   type MockSectionBlueprint,
 } from "../_shared/mockTestConfig.ts";
+import { getAiKey } from "../_shared/aiProvider.ts";
 
 const ALLOWED_CATEGORIES = new Set([
   "Programming",
@@ -676,7 +677,7 @@ async function buildStudyNextRecommendations(params: {
             why: `${sec.label} scored ${sec.scorePercent}% (${sec.correctCount}/${sec.totalCount}).`,
           }));
 
-  const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
+  const LOVABLE_API_KEY = getAiKey();
   if (!LOVABLE_API_KEY) return fallbackList;
 
   const controller = new AbortController();
@@ -1804,7 +1805,7 @@ Deno.serve(async (req) => {
 
     // 2. Create Private AI Quiz (topic OR PDF/DOCX up to 10 MB, 5-30 questions, strict JSON)
     if (action === "create_ai_quiz") {
-      const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
+      const LOVABLE_API_KEY = getAiKey();
       if (!LOVABLE_API_KEY) {
         return jsonResponse({ success: false, error: "AI service is not configured." }, 500, corsHeaders);
       }

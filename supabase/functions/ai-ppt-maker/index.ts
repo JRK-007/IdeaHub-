@@ -8,6 +8,7 @@ import {
   DECK_BOUNDS,
   normalizeAndSanitizeDeck,
 } from "../_shared/pptDeck.ts";
+import { getAiKey } from "../_shared/aiProvider.ts";
 
 const MAX_BODY_BYTES = 15_000_000;
 const MAX_DOCX_TEXT_CHARS = 120_000;
@@ -354,7 +355,7 @@ serve(async (req) => {
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
+  const LOVABLE_API_KEY = getAiKey();
   if (!supabaseUrl || !serviceRoleKey || !LOVABLE_API_KEY) {
     return json({ success: false, error: "AI service is not configured." }, 500, cors);
   }

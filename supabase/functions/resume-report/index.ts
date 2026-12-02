@@ -12,10 +12,11 @@ import {
   type ResumeRubricItemResult,
   type WritingOriginalityHint,
 } from "../_shared/resumeRubric.ts";
+import { getAiKey } from "../_shared/aiProvider.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SERVICE_ROLE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
+const LOVABLE_API_KEY = getAiKey();
 const MAX_BODY_BYTES = 15_000_000;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const latin1 = new TextDecoder("latin1");

@@ -8,8 +8,9 @@ import { consumeAiQuota } from '../_shared/aiQuota.ts';
 import JSZip from 'https://esm.sh/jszip@3.10.1';
 import { toLinks } from '../_shared/profileShape.ts';
 import { extractPdfLinks, linksFromRelationships } from '../_shared/documentLinks.ts';
+import { getAiKey } from "../_shared/aiProvider.ts";
 
-const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
+const LOVABLE_API_KEY = getAiKey();
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
 const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 const MAX_BODY_BYTES = 15_000_000;

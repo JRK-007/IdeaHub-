@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supa
 import { verifyClerkToken } from "../_shared/auth.ts";
 import { buildAppCorsHeaders } from "../_shared/cors.ts";
 import { consumeAiQuota } from "../_shared/aiQuota.ts";
+import { getAiKey } from "../_shared/aiProvider.ts";
 
 const ALLOWED_TRACKS = new Set([
   "Software Engineering",
@@ -885,7 +886,7 @@ Deno.serve(async (req) => {
         if (skillRatings.length >= 20) break;
       }
 
-      const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
+      const LOVABLE_API_KEY = getAiKey();
       if (!LOVABLE_API_KEY) {
         return jsonResponse(
           { success: false, error: "AI roadmap generator is not configured." },
@@ -1373,7 +1374,7 @@ ${sourcesPromptJson}`;
       const inputSkills = normalizeList(body.skills, 20, 60);
       const inputProjects = normalizeList(body.resumeProjects, 8, 140);
 
-      const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
+      const LOVABLE_API_KEY = getAiKey();
       if (!LOVABLE_API_KEY) {
         return jsonResponse(
           { success: false, error: "AI interview generator is not configured." },
@@ -1706,7 +1707,7 @@ MANDATORY RULES:
         referenceAnswer = String(found.sampleAnswer ?? "");
       }
 
-      const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
+      const LOVABLE_API_KEY = getAiKey();
       if (!LOVABLE_API_KEY) {
         return jsonResponse(
           { success: false, error: "AI feedback service is not configured." },

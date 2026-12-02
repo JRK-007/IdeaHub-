@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { verifyClerkToken } from "../_shared/auth.ts";
 import { buildAppCorsHeaders } from "../_shared/cors.ts";
 import { consumeAiQuota } from "../_shared/aiQuota.ts";
+import { getAiKey } from "../_shared/aiProvider.ts";
 
 const json = (
   body: Record<string, unknown>,
@@ -70,7 +71,7 @@ serve(async (req) => {
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-    const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
+    const LOVABLE_API_KEY = getAiKey();
     if (!supabaseUrl || !serviceRoleKey || !LOVABLE_API_KEY) {
       console.error("detect-expertise missing required server configuration");
       return json({ success: false, error: 'AI service not configured' }, 500, corsHeaders);
