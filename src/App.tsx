@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -83,6 +83,11 @@ const AnimatedRoutes = () => {
   const shouldReduceMotion = useReducedMotion();
   const userKey = user?.id ?? "anon";
   const showOwl = AUTH_ROUTES.some((p) => location.pathname.startsWith(p));
+
+  // Every page opens at its top, not wherever the previous page was scrolled.
+  useEffect(() => {
+    if (!location.hash) window.scrollTo(0, 0);
+  }, [location.pathname, location.hash]);
 
   return (
     <>

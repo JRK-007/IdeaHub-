@@ -66,7 +66,7 @@ const Footer = () => {
               <Link to="/settings" className="block text-sm text-background/70 hover:text-primary transition-colors">
                 Account Settings
               </Link>
-              <Link to="/about-founders" className="block text-sm text-background/70 hover:text-primary transition-colors font-medium">
+              <Link to="/about-founders" target="_blank" rel="noopener noreferrer" className="block text-sm text-background/70 hover:text-primary transition-colors font-medium">
                 About the Founder
               </Link>
             </nav>

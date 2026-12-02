@@ -782,7 +782,10 @@ export default function StudyMaterials() {
     } catch (err) {
       toast({
         title: "Could not submit request",
-        description: err instanceof Error ? err.message : "Please try again.",
+        description:
+          (err && typeof err === "object" && "message" in err && typeof (err as { message: unknown }).message === "string"
+            ? (err as { message: string }).message
+            : "Please try again."),
         variant: "destructive",
       });
     } finally {

@@ -9,7 +9,6 @@ import { useQuery } from "@tanstack/react-query";
 import Header from "@/components/Header";
 import CreateCommunityDialog from "@/components/CreateCommunityDialog";
 import AIchatbot from "@/components/AIchatbot";
-import AboutFounder from "@/components/AboutFounder";
 import Background3D from "@/components/Background3D";
 import Footer from "@/components/Footer";
 import { CommunityCard } from "@/components/CommunityCard";
@@ -334,7 +333,6 @@ const Explore = () => {
           </Card>
         </div>
       </main>
-      <AboutFounder />
       <Footer />
       <AIchatbot />
       <ReportDialog

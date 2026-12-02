@@ -109,10 +109,12 @@ export function OnboardingWizard() {
   const isResearcher = userType === "research_scholar";
   const needsInstitution = isStudentType || isFaculty || isResearcher;
 
+  const [statesAvailable, setStatesAvailable] = useState<boolean | null>(null);
+
   const canNext = useMemo(() => {
     switch (STEPS[stepIdx].key) {
       case "type": return !!userType;
-      case "location": return !!location.country_id && !!location.state_id;
+      case "location": return !!location.country_id && (!!location.state_id || statesAvailable === false);
       case "affiliation":
         if (needsInstitution) return !!institution;
         if (isPro) return !!company && !!role.trim();
@@ -267,7 +269,7 @@ export function OnboardingWizard() {
                 )}
 
                 {STEPS[stepIdx].key === "location" && (
-                  <CascadingLocation value={location} onChange={setLocation} />
+                  <CascadingLocation value={location} onChange={setLocation} onStatesLoaded={setStatesAvailable} />
                 )}
 
                 {STEPS[stepIdx].key === "affiliation" && (

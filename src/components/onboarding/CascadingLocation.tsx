@@ -21,9 +21,12 @@ export type LocationValue = {
 export function CascadingLocation({
   value,
   onChange,
+  onStatesLoaded,
 }: {
   value: LocationValue;
   onChange: (v: LocationValue) => void;
+  /** Reports whether the chosen country has any states in our data (null while loading). */
+  onStatesLoaded?: (hasStates: boolean | null) => void;
 }) {
   const [countries, setCountries] = useState<Row[]>([]);
   const [states, setStates] = useState<Row[]>([]);
@@ -39,13 +42,27 @@ export function CascadingLocation({
   }, []);
 
   useEffect(() => {
-    if (!value.country_id) return setStates([]);
+    if (!value.country_id) {
+      setStates([]);
+      onStatesLoaded?.(null);
+      return;
+    }
+    onStatesLoaded?.(null);
+    let cancelled = false;
     supabase
       .from("states")
       .select("id, name")
       .eq("country_id", value.country_id)
       .order("name")
-      .then(({ data }) => setStates(data ?? []));
+      .then(({ data }) => {
+        if (cancelled) return;
+        setStates(data ?? []);
+        onStatesLoaded?.((data ?? []).length > 0);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value.country_id]);
 
   useEffect(() => {
@@ -69,7 +86,7 @@ export function CascadingLocation({
   }, [value.district_id]);
 
   return (
-    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+    <div className="flex flex-col gap-4">
       <Field label="Country">
         <Select
           value={value.country_id ?? undefined}
@@ -85,6 +102,7 @@ export function CascadingLocation({
           </SelectContent>
         </Select>
       </Field>
+      {states.length > 0 && (
       <Field label="State">
         <Select
           value={value.state_id ?? undefined}
@@ -101,6 +119,8 @@ export function CascadingLocation({
           </SelectContent>
         </Select>
       </Field>
+      )}
+      {districts.length > 0 && (
       <Field label="District">
         <Select
           value={value.district_id ?? undefined}
@@ -115,6 +135,8 @@ export function CascadingLocation({
           </SelectContent>
         </Select>
       </Field>
+      )}
+      {cities.length > 0 && (
       <Field label="City">
         <Select
           value={value.city_id ?? undefined}
@@ -129,6 +151,7 @@ export function CascadingLocation({
           </SelectContent>
         </Select>
       </Field>
+      )}
     </div>
   );
 }

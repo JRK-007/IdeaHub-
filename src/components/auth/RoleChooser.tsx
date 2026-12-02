@@ -55,8 +55,8 @@ export function RoleChooser({ mode }: { mode: "sign-in" | "sign-up" }) {
                 <Icon className="h-5 w-5" />
               </div>
               <div className="flex-1 min-w-0">
-                <div className="font-medium truncate" style={{ color: "#FFFFFF" }}>{r.label}</div>
-                <div className="text-xs truncate" style={{ color: "#B0B8C5" }}>{r.hint}</div>
+                <div className="font-medium break-words leading-tight" style={{ color: "#FFFFFF" }}>{r.label}</div>
+                <div className="text-xs break-words leading-snug" style={{ color: "#B0B8C5" }}>{r.hint}</div>
               </div>
             </Link>
           );

@@ -711,7 +711,7 @@ export function AppearanceSettingsSection() {
           </span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {ROLE_THEME_OPTIONS.map((opt) => {
+          {ROLE_THEME_OPTIONS.filter((opt) => opt.id === "auto" || opt.id === profileRoleTheme).map((opt) => {
             const isSelected = rolePref === opt.id;
             const subtitle =
               opt.id === "auto"

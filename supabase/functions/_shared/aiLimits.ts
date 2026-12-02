@@ -20,7 +20,7 @@ export const AI_DAILY_LIMITS: Record<AiFeatureKey, number> = {
   resume_parse: 5,
   expertise: 15,
   quiz_generate: 5,
-  placement_mock: 1,
+  placement_mock: 3,
   career_roadmap: 3,
   interview_generate: 5,
   interview_feedback: 15,

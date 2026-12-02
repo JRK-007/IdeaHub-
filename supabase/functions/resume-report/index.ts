@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import JSZip from "https://esm.sh/jszip@3.10.1";
+import { extractText, getDocumentProxy } from "https://esm.sh/unpdf@0.12.1";
 import { verifyClerkToken } from "../_shared/auth.ts";
 import { buildAppCorsHeaders } from "../_shared/cors.ts";
 import { consumeAiQuota } from "../_shared/aiQuota.ts";
@@ -274,6 +275,21 @@ async function extractPdfTextDeterministic(bytes: Uint8Array): Promise<string> {
   return sanitized.replace(/[ \t]+/g, " ").trim();
 }
 
+// Reads PDF text with a real PDF engine; falls back to the basic reader only if that fails.
+async function extractPdfTextWithLibrary(bytes: Uint8Array): Promise<string> {
+  try {
+    const pdf = await getDocumentProxy(new Uint8Array(bytes));
+    const { text } = await extractText(pdf, { mergePages: true });
+    const clean = (Array.isArray(text) ? text.join("\n") : String(text ?? ""))
+      .replace(/[ \t]+/g, " ")
+      .trim();
+    if (clean.split(/\s+/).filter(Boolean).length >= 20) return clean;
+  } catch (err) {
+    console.warn("[resume-report] PDF library read failed:", err instanceof Error ? err.message : err);
+  }
+  return await extractPdfTextDeterministic(bytes);
+}
+
 async function extractResumeTextAndLinks(bytes: Uint8Array, lowerName: string, mimeType: string): Promise<{
   text: string;
   embeddedLinks: string[];
@@ -294,7 +310,7 @@ async function extractResumeTextAndLinks(bytes: Uint8Array, lowerName: string, m
 
   if (isPdf && hasPdfMagic(bytes)) {
     const [text, embeddedLinks] = await Promise.all([
-      extractPdfTextDeterministic(bytes),
+      extractPdfTextWithLibrary(bytes),
       extractPdfLinks(bytes).catch(() => []),
     ]);
     return { text, embeddedLinks };
