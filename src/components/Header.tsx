@@ -21,6 +21,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { useTheme } from "@/components/theme-provider";
 import { useNotifications } from "@/hooks/useNotifications";
+import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { PWAInstallButton } from "@/components/PWAInstallButton";
 import {
   DropdownMenu,
@@ -34,6 +35,7 @@ const Header = () => {
   const { theme, setTheme } = useTheme();
   const { t } = useTranslation();
   const { unreadCount } = useNotifications();
+  const isAdmin = useIsAdmin();
   const shouldReduceMotion = useReducedMotion();
 
   const closeMenu = () => setIsMenuOpen(false);
@@ -92,6 +94,13 @@ const Header = () => {
                 My Portal
               </Button>
             </Link>
+            {isAdmin && (
+              <Link to="/admin">
+                <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-primary font-semibold">
+                  Admin
+                </Button>
+              </Link>
+            )}
           </nav>
 
           {/* Search */}
@@ -262,6 +271,13 @@ const Header = () => {
                     My Portal
                   </Button>
                 </Link>
+                {isAdmin && (
+                  <Link to="/admin" className="block" onClick={closeMenu}>
+                    <Button variant="ghost" size="sm" className="w-full justify-start min-h-[44px] font-medium text-primary">
+                      Admin
+                    </Button>
+                  </Link>
+                )}
                 <Show when="signed-in">
                   <Link to="/notifications" className="block" onClick={closeMenu}>
                     <Button variant="ghost" size="sm" className="w-full justify-start min-h-[44px] font-medium">

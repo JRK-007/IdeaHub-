@@ -31,6 +31,7 @@ const OnboardingWizard = lazy(() =>
   })),
 );
 const ModerationPage = lazy(() => import("./pages/admin/Moderation"));
+const AdminHome = lazy(() => import("./pages/admin/AdminHome"));
 const ExternalResourcesAdminPage = lazy(() => import("./pages/admin/ExternalResources"));
 const AboutFounders = lazy(() => import("./pages/AboutFounders"));
 const SafeCommunity = lazy(() => import("./pages/SafeCommunity"));
@@ -171,6 +172,7 @@ const AnimatedRoutes = () => {
             <Route path="/onboarding" element={<OnboardingWizard />} />
             <Route path="/onboarding/legacy" element={<OnboardingFlow />} />
             <Route path="/admin/moderation" element={<ModerationPage />} />
+            <Route path="/admin" element={<AdminHome />} />
             <Route path="/admin/external-resources" element={<ExternalResourcesAdminPage />} />
             <Route path="/goals" element={<Goals />} />
             <Route path="/tools" element={<Tools />} />
