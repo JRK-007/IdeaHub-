@@ -16,6 +16,8 @@ import {
   Loader2,
   FileText,
   CheckCircle2,
+  MessageSquare,
+  Users,
 } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import Header from "@/components/Header";
@@ -49,6 +51,7 @@ import { toEducation, toExperience, toLinks } from "../../supabase/functions/_sh
 import { usePolicyAcceptance } from "@/hooks/usePolicyAcceptance";
 import { PolicyAcceptanceDialog } from "@/components/safety/PolicyAcceptanceDialog";
 import { useAiQuota } from "@/hooks/useAiQuota";
+import { useSocialGraph } from "@/hooks/useSocialGraph";
 import type { AiQuotaStatus } from "../../supabase/functions/_shared/aiLimits.ts";
 
 interface ExpertiseResponse {
@@ -118,6 +121,7 @@ const Profile = () => {
   const [importSteps, setImportSteps] = useState<ImportStep[] | null>(null);
   const resumeQuota = useAiQuota("resume_parse");
   const expertiseQuota = useAiQuota("expertise");
+  const { followersCount, followingCount } = useSocialGraph();
   const [resumeLimitError, setResumeLimitError] = useState<string | null>(null);
   const [expertiseLimitError, setExpertiseLimitError] = useState<string | null>(null);
 
@@ -300,6 +304,7 @@ const Profile = () => {
           data?: ParsedResume;
           error?: string;
           used_ocr?: boolean;
+          used_fallback?: boolean;
           quota?: Partial<AiQuotaStatus>;
         }>("parse-resume", {
           body: {
@@ -315,20 +320,36 @@ const Profile = () => {
         }
 
         if (error || !data?.success || !data.data) {
-          const errMessage = error?.message || data?.error || "Failed to parse resume";
-          if (errMessage.toLowerCase().includes("daily limit reached")) {
+          const rawMessage = error?.message || data?.error || "Failed to parse resume";
+          const lowerMsg = rawMessage.toLowerCase();
+          if (lowerMsg.includes("daily limit reached")) {
             resumeQuota.markLimitReached();
-            setResumeLimitError(errMessage);
+            setResumeLimitError(rawMessage);
           } else {
             void resumeQuota.refresh();
           }
-          throw new Error(errMessage);
+
+          const friendlyMessage =
+            lowerMsg.includes("402") ||
+            lowerMsg.includes("not enough credits") ||
+            lowerMsg.includes("payment_required") ||
+            lowerMsg.includes("credits are currently exhausted")
+              ? "Your resume is saved, but AI parsing credits are exhausted right now. You can still run your Resume Report or update sections manually."
+              : rawMessage;
+
+          throw new Error(friendlyMessage);
         }
 
         setParsedResume(data.data);
         toast({
-          title: data.used_ocr ? "✓ Resume parsed (OCR)" : "✓ Resume parsed",
-          description: "Updating your profile...",
+          title: data.used_fallback
+            ? "✓ Resume parsed (text scan)"
+            : data.used_ocr
+              ? "✓ Resume parsed (OCR)"
+              : "✓ Resume parsed",
+          description: data.used_fallback
+            ? "AI credits were unavailable, so your profile is updating from extracted document text and links."
+            : "Updating your profile...",
         });
         // Save straight away. In automatic mode the server keeps text you already
         // wrote; use "Review parsed data" to replace it.
@@ -338,12 +359,13 @@ const Profile = () => {
           { path, name: file.name },
         );
       } catch (parseErr: unknown) {
-        console.error("Resume parse failed", parseErr);
+        const msg =
+          parseErr instanceof Error && parseErr.message
+            ? parseErr.message
+            : "The upload worked, but automatic parsing could not complete. You can still run Resume Report or edit sections manually.";
         toast({
-          title: "Could not auto-fill from resume",
-          description:
-            (parseErr instanceof Error ? parseErr.message : null) ||
-            "The upload worked but AI parsing failed. You can still edit sections manually.",
+          title: "Resume uploaded — auto-fill paused",
+          description: msg,
           variant: "destructive",
         });
       } finally {
@@ -639,6 +661,43 @@ const Profile = () => {
 
           {/* Profile Image + identity */}
           <ProfileImageSection />
+
+          {/* Social & Messaging Summary */}
+          <Card className="p-4 sm:p-5 bg-card/50 backdrop-blur-sm border-border/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm tabular-nums">
+              <div className="flex items-center gap-2 text-foreground">
+                <Users className="w-4 h-4 text-primary" />
+                <span>
+                  <strong>{followersCount}</strong>{" "}
+                  <span className="text-muted-foreground">
+                    {followersCount === 1 ? "Follower" : "Followers"}
+                  </span>
+                </span>
+              </div>
+              <div>
+                <strong>{followingCount}</strong>{" "}
+                <span className="text-muted-foreground">Following</span>
+              </div>
+              <Link
+                to={`/user/${user.id}`}
+                className="text-primary hover:underline font-medium"
+              >
+                View public messaging profile
+              </Link>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Link to="/messages?tab=people">
+                <Button variant="outline" size="sm">
+                  Find People
+                </Button>
+              </Link>
+              <Link to="/messages">
+                <Button size="sm" className="gap-1.5">
+                  <MessageSquare className="w-4 h-4" /> Messages &amp; Q&amp;A
+                </Button>
+              </Link>
+            </div>
+          </Card>
 
           {/* About Me */}
           {loaded && <AboutMeSection key={`about-${dataVersion}`} userId={user.id} initial={loaded.about_me} />}

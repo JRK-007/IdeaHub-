@@ -2,6 +2,7 @@ import { BookOpen, Mail, Twitter, Instagram, Linkedin, Globe } from "lucide-reac
 import { motion } from "framer-motion";
 import { Link } from "react-router-dom";
 import LogoLoop from "./LogoLoop";
+import { BrandEmblem } from "@/components/BrandIcons";
 
 const Footer = () => {
   return (
@@ -18,7 +19,7 @@ const Footer = () => {
           <div className="space-y-4">
             <div className="flex items-center gap-2">
               <div className="w-8 h-8 bg-gradient-primary rounded-lg flex items-center justify-center">
-                <BookOpen className="w-5 h-5 text-white" />
+                <BrandEmblem className="w-5 h-5 text-white" />
               </div>
               <span className="font-bold text-xl">IdeaHub+</span>
             </div>
@@ -46,6 +47,9 @@ const Footer = () => {
               </Link>
               <Link to="/goals" className="block text-sm text-background/70 hover:text-primary transition-colors">
                 Goals
+              </Link>
+              <Link to="/messages" className="block text-sm text-background/70 hover:text-primary transition-colors">
+                Messages &amp; Q&amp;A
               </Link>
             </nav>
           </div>

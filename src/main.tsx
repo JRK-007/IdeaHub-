@@ -5,7 +5,9 @@ import App from "./App";
 import "./index.css";
 import "./i18n/config";
 import { registerSW } from "virtual:pwa-register";
+import { registerExtensionErrorGuard } from "./lib/ignoreExtensionErrors";
 
+registerExtensionErrorGuard();
 registerSW({ immediate: true });
 
 const PUBLISHABLE_KEY = "pk_test_ZXhvdGljLWJvYmNhdC05MDY2LmNsZXJrLmFjY291bnRzLmRldiQ";

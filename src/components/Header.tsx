@@ -15,14 +15,17 @@ import {
   Monitor,
   Target,
   Compass,
+  MessageSquare,
 } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { useTheme } from "@/components/theme-provider";
 import { useNotifications } from "@/hooks/useNotifications";
+import { useUnreadDmCount } from "@/hooks/useDirectMessages";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { PWAInstallButton } from "@/components/PWAInstallButton";
+import { BrandEmblem } from "@/components/BrandIcons";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -35,6 +38,7 @@ const Header = () => {
   const { theme, setTheme } = useTheme();
   const { t } = useTranslation();
   const { unreadCount } = useNotifications();
+  const unreadDmCount = useUnreadDmCount();
   const isAdmin = useIsAdmin();
   const shouldReduceMotion = useReducedMotion();
 
@@ -59,8 +63,8 @@ const Header = () => {
 
           {/* Logo */}
           <Link to="/" className="flex items-center gap-2 group min-w-0 shrink">
-            <div className="w-8 h-8 shrink-0 bg-gradient-primary rounded-lg flex items-center justify-center">
-              <BookOpen className="w-5 h-5 text-primary-foreground" />
+            <div className="w-8 h-8 shrink-0 bg-gradient-primary rounded-lg flex items-center justify-center shadow-xs">
+              <BrandEmblem className="w-5 h-5 text-primary-foreground" />
             </div>
             <span className="font-bold text-lg sm:text-xl bg-gradient-primary bg-clip-text text-transparent truncate">
               IdeaHub+
@@ -92,6 +96,16 @@ const Header = () => {
             <Link to="/portal">
               <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold">
                 My Portal
+              </Button>
+            </Link>
+            <Link to="/messages">
+              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold gap-1.5">
+                Connect
+                {unreadDmCount > 0 && (
+                  <span className="min-w-4 h-4 px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
+                    {unreadDmCount > 99 ? "99+" : unreadDmCount}
+                  </span>
+                )}
               </Button>
             </Link>
             {isAdmin && (
@@ -161,6 +175,28 @@ const Header = () => {
             </DropdownMenu>
 
             <Show when="signed-in">
+              {/* Direct Messages */}
+              <Link to="/messages" aria-label="Messages">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="relative h-10 w-10"
+                  aria-label={
+                    unreadDmCount > 0
+                      ? `Messages (${unreadDmCount} unread)`
+                      : "Messages & Q&A"
+                  }
+                  title="Messages & Q&A"
+                >
+                  <MessageSquare className="w-5 h-5" />
+                  {unreadDmCount > 0 && (
+                    <Badge className="absolute -top-1 -right-1 min-w-5 h-5 px-1 flex items-center justify-center text-xs bg-emerald-600 text-white hover:bg-emerald-600">
+                      {unreadDmCount > 99 ? "99+" : unreadDmCount}
+                    </Badge>
+                  )}
+                </Button>
+              </Link>
+
               {/* Notifications */}
               <Link to="/notifications" aria-label="Notifications">
                 <Button
@@ -279,6 +315,17 @@ const Header = () => {
                   </Link>
                 )}
                 <Show when="signed-in">
+                  <Link to="/messages" className="block" onClick={closeMenu}>
+                    <Button variant="ghost" size="sm" className="w-full justify-start min-h-[44px] font-medium">
+                      <MessageSquare className="w-4 h-4 mr-2" />
+                      Messages &amp; Q&amp;A
+                      {unreadDmCount > 0 && (
+                        <Badge className="ml-auto bg-emerald-600 text-white">
+                          {unreadDmCount}
+                        </Badge>
+                      )}
+                    </Button>
+                  </Link>
                   <Link to="/notifications" className="block" onClick={closeMenu}>
                     <Button variant="ghost" size="sm" className="w-full justify-start min-h-[44px] font-medium">
                       <Bell className="w-4 h-4 mr-2" />

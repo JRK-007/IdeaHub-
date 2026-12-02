@@ -3,7 +3,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { MessageCircle, Send, X, Bot, User, Sparkles, RotateCcw, Mic, MicOff, Volume2, VolumeX, ImagePlus } from 'lucide-react';
+import { Send, X, User, RotateCcw, Mic, MicOff, Volume2, VolumeX, ImagePlus } from 'lucide-react';
+import { MentorEmblem } from '@/components/BrandIcons';
 import { useToast } from '@/components/ui/use-toast';
 import { useUser, useAuth } from '@clerk/react';
 import { Link } from 'react-router-dom';
@@ -354,15 +355,16 @@ const AIChatbot = () => {
 
   return (
     <>
-      {/* Floating Chat Button */}
+      {/* Floating Study Mentor Button */}
       {!isOpen && (
         <Button
           onClick={() => setIsOpen(true)}
-          aria-label="Open AI assistant"
-          className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50 h-14 w-14 rounded-full bg-primary hover:bg-primary/90 shadow-xl"
+          aria-label="Open IdeaHub+ Study Mentor"
+          title="IdeaHub+ Study Mentor"
+          className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50 h-14 w-14 rounded-2xl bg-primary hover:bg-primary/90 text-primary-foreground shadow-xl ring-1 ring-white/15"
           size="icon"
         >
-          <MessageCircle className="h-6 w-6" />
+          <MentorEmblem className="h-7 w-7" />
         </Button>
       )}
 
@@ -372,8 +374,10 @@ const AIChatbot = () => {
           <CardHeader className="flex flex-row items-center justify-between gap-2 pb-3 bg-gradient-to-r from-primary/5 to-primary/10 shrink-0">
             <CardTitle className="flex flex-col gap-0.5 min-w-0">
               <span className="flex items-center gap-2 text-base sm:text-lg truncate">
-                <Sparkles className="h-5 w-5 text-primary shrink-0" />
-                <span className="truncate">IdeaHub+ AI Assistant</span>
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-primary-foreground shrink-0">
+                  <MentorEmblem className="h-4 w-4" />
+                </span>
+                <span className="truncate">IdeaHub+ Study Mentor</span>
               </span>
               <span className="text-xs font-normal text-muted-foreground truncate">
                 {portalConfig.name} mode
@@ -419,7 +423,9 @@ const AIChatbot = () => {
                     }`}
                   >
                     {(message.sender === 'ai' || message.sender === 'system') && (
-                      <Bot className="h-6 w-6 text-primary mt-1 flex-shrink-0" />
+                      <div className="h-7 w-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center mt-0.5 flex-shrink-0">
+                        <MentorEmblem className="h-4 w-4" />
+                      </div>
                     )}
                     <div
                       className={`max-w-[82%] min-w-0 p-3 rounded-lg break-words [overflow-wrap:anywhere] ${
@@ -494,7 +500,9 @@ const AIChatbot = () => {
                 {/* Typing indicator */}
                 {isLoading && (
                   <div className="flex items-start gap-2">
-                    <Bot className="h-6 w-6 text-primary mt-1 flex-shrink-0" />
+                    <div className="h-7 w-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center mt-0.5 flex-shrink-0">
+                      <MentorEmblem className="h-4 w-4" />
+                    </div>
                     <div className="bg-muted p-3 rounded-lg flex items-center gap-2">
                       <div className="flex gap-1">
                         <div className="w-2 h-2 bg-primary rounded-full animate-bounce"></div>

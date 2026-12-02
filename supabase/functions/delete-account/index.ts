@@ -738,6 +738,18 @@ Deno.serve(async (req) => {
     await deleteRowsByEq(supa, "content_reports", "target_user_id", userId, true);
     await deleteRowsByEq(supa, "user_suspensions", "user_id", userId, true);
 
+    // Social graph, direct messaging & Quora Q&A
+    await deleteRowsByEq(supa, "user_follows", "follower_id", userId, true);
+    await deleteRowsByEq(supa, "user_follows", "following_id", userId, true);
+    await deleteRowsByEq(supa, "direct_messages", "sender_id", userId, true);
+    await deleteRowsByEq(supa, "direct_messages", "recipient_id", userId, true);
+    await deleteRowsByEq(supa, "direct_conversations", "participant_a", userId, true);
+    await deleteRowsByEq(supa, "direct_conversations", "participant_b", userId, true);
+    await deleteRowsByEq(supa, "qa_question_upvotes", "user_id", userId, true);
+    await deleteRowsByEq(supa, "qa_answer_upvotes", "user_id", userId, true);
+    await deleteRowsByEq(supa, "qa_answers", "author_id", userId, true);
+    await deleteRowsByEq(supa, "qa_questions", "author_id", userId, true);
+
     // Profile last
     await deleteRowsByEq(supa, "profiles", "user_id", userId);
 

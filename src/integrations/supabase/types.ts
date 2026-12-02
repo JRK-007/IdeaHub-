@@ -3434,20 +3434,283 @@ export type Database = {
           },
         ]
       }
+      user_follows: {
+        Row: {
+          created_at: string
+          follower_id: string
+          following_id: string
+        }
+        Insert: {
+          created_at?: string
+          follower_id: string
+          following_id: string
+        }
+        Update: {
+          created_at?: string
+          follower_id?: string
+          following_id?: string
+        }
+        Relationships: []
+      }
+      qa_questions: {
+        Row: {
+          accepted_answer_id: string | null
+          answers_count: number
+          author_id: string
+          body: string
+          created_at: string
+          id: string
+          is_hidden: boolean
+          tags: string[]
+          title: string
+          topic: string
+          updated_at: string
+          upvotes_count: number
+        }
+        Insert: {
+          accepted_answer_id?: string | null
+          answers_count?: number
+          author_id: string
+          body?: string
+          created_at?: string
+          id?: string
+          is_hidden?: boolean
+          tags?: string[]
+          title: string
+          topic?: string
+          updated_at?: string
+          upvotes_count?: number
+        }
+        Update: {
+          accepted_answer_id?: string | null
+          answers_count?: number
+          author_id?: string
+          body?: string
+          created_at?: string
+          id?: string
+          is_hidden?: boolean
+          tags?: string[]
+          title?: string
+          topic?: string
+          updated_at?: string
+          upvotes_count?: number
+        }
+        Relationships: []
+      }
+      qa_answers: {
+        Row: {
+          author_id: string
+          body: string
+          created_at: string
+          id: string
+          is_accepted: boolean
+          is_hidden: boolean
+          question_id: string
+          updated_at: string
+          upvotes_count: number
+        }
+        Insert: {
+          author_id: string
+          body: string
+          created_at?: string
+          id?: string
+          is_accepted?: boolean
+          is_hidden?: boolean
+          question_id: string
+          updated_at?: string
+          upvotes_count?: number
+        }
+        Update: {
+          author_id?: string
+          body?: string
+          created_at?: string
+          id?: string
+          is_accepted?: boolean
+          is_hidden?: boolean
+          question_id?: string
+          updated_at?: string
+          upvotes_count?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "qa_answers_question_id_fkey"
+            columns: ["question_id"]
+            isOneToOne: false
+            referencedRelation: "qa_questions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      qa_question_upvotes: {
+        Row: {
+          created_at: string
+          question_id: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          question_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          question_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "qa_question_upvotes_question_id_fkey"
+            columns: ["question_id"]
+            isOneToOne: false
+            referencedRelation: "qa_questions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      qa_answer_upvotes: {
+        Row: {
+          answer_id: string
+          created_at: string
+          user_id: string
+        }
+        Insert: {
+          answer_id: string
+          created_at?: string
+          user_id: string
+        }
+        Update: {
+          answer_id?: string
+          created_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "qa_answer_upvotes_answer_id_fkey"
+            columns: ["answer_id"]
+            isOneToOne: false
+            referencedRelation: "qa_answers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      direct_conversations: {
+        Row: {
+          created_at: string
+          id: string
+          last_message_at: string
+          last_message_sender_id: string | null
+          last_message_text: string | null
+          participant_a: string
+          participant_b: string
+          participant_pair: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          last_message_at?: string
+          last_message_sender_id?: string | null
+          last_message_text?: string | null
+          participant_a: string
+          participant_b: string
+          participant_pair?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          last_message_at?: string
+          last_message_sender_id?: string | null
+          last_message_text?: string | null
+          participant_a?: string
+          participant_b?: string
+          participant_pair?: string
+        }
+        Relationships: []
+      }
+      direct_messages: {
+        Row: {
+          body: string
+          conversation_id: string
+          created_at: string
+          id: string
+          read_at: string | null
+          recipient_id: string
+          sender_id: string
+          shared_question_id: string | null
+        }
+        Insert: {
+          body: string
+          conversation_id: string
+          created_at?: string
+          id?: string
+          read_at?: string | null
+          recipient_id: string
+          sender_id: string
+          shared_question_id?: string | null
+        }
+        Update: {
+          body?: string
+          conversation_id?: string
+          created_at?: string
+          id?: string
+          read_at?: string | null
+          recipient_id?: string
+          sender_id?: string
+          shared_question_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "direct_messages_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "direct_conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "direct_messages_shared_question_id_fkey"
+            columns: ["shared_question_id"]
+            isOneToOne: false
+            referencedRelation: "qa_questions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       public_profiles: {
         Row: {
           about_me: string | null
           avatar_url: string | null
+          background: string | null
           display_name: string | null
+          education: Json | null
+          experience: Json | null
           expertise: string[] | null
+          location: string | null
+          professional_links: Json | null
+          social_links: Json | null
           user_id: string
         }
         Relationships: []
       }
     }
     Functions: {
+      accept_qa_answer: {
+        Args: { p_answer_id: string; p_question_id: string }
+        Returns: boolean
+      }
+      get_or_create_direct_conversation: {
+        Args: { p_other_user_id: string }
+        Returns: {
+          created_at: string
+          id: string
+          last_message_at: string
+          last_message_sender_id: string | null
+          last_message_text: string | null
+          participant_a: string
+          participant_b: string
+          participant_pair: string
+        }
+      }
       award_coins: {
         Args: {
           p_amount: number
