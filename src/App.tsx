@@ -48,6 +48,7 @@ const Portal = lazy(() => import("./pages/Portal"));
 const AIPptMaker = lazy(() => import("./pages/tools/AIPptMaker"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Messages = lazy(() => import("./pages/Messages"));
+const MeetRoom = lazy(() => import("./pages/MeetRoom"));
 const DeleteAccount = lazy(() => import("./pages/DeleteAccount"));
 const Privacy = lazy(() => import("./pages/Privacy"));
 const OwlMascot = lazy(() => import("@/components/OwlMascot"));
@@ -199,7 +200,10 @@ const AnimatedRoutes = () => {
             <Route path="/tools/ppt-maker" element={<AIPptMaker />} />
             <Route path="/career" element={<Career />} />
             <Route path="/messages" element={<Messages key={userKey} />} />
+            <Route path="/qa" element={<Messages key={userKey} />} />
             <Route path="/connect" element={<Messages key={userKey} />} />
+            <Route path="/meet" element={<MeetRoom key={userKey} />} />
+            <Route path="/meet/:roomId" element={<MeetRoom key={userKey} />} />
             <Route path="/settings" element={<Settings key={userKey} />} />
             <Route path="/delete-account" element={<DeleteAccount />} />
             <Route path="/privacy" element={<Privacy />} />

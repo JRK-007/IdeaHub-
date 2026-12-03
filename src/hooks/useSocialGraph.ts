@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useUser } from "@clerk/react";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/components/ui/use-toast";
+import { useClerkTokenReady } from "@/integrations/supabase/clerkToken";
 
 export interface SocialMemberProfile {
   user_id: string;
@@ -11,6 +12,7 @@ export interface SocialMemberProfile {
   about_me: string | null;
   expertise: string[] | null;
   location: string | null;
+  is_admin?: boolean | null;
 }
 
 export interface FollowCounts {
@@ -18,8 +20,25 @@ export interface FollowCounts {
   following: number;
 }
 
+export function isMissingRelationError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  const msg = err.message ?? "";
+  return (
+    err.code === "PGRST205" ||
+    err.code === "PGRST202" ||
+    err.code === "42P01" ||
+    err.code === "42883" ||
+    err.code === "42703" ||
+    msg.includes("Could not find the table") ||
+    msg.includes("Could not find the function") ||
+    msg.includes("schema cache") ||
+    msg.includes("does not exist")
+  );
+}
+
 export function useSocialGraph() {
   const { user, isLoaded, isSignedIn } = useUser();
+  const tokenReady = useClerkTokenReady();
   const { toast } = useToast();
   const userId = user?.id ?? null;
 
@@ -27,6 +46,8 @@ export function useSocialGraph() {
   const [followerIds, setFollowerIds] = useState<Set<string>>(new Set());
   const [profilesById, setProfilesById] = useState<Record<string, SocialMemberProfile>>({});
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [schemaMissing, setSchemaMissing] = useState(false);
   const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
 
   const loadGraph = useCallback(async () => {
@@ -35,22 +56,47 @@ export function useSocialGraph() {
       setFollowingIds(new Set());
       setFollowerIds(new Set());
       setProfilesById({});
+      setError(null);
+      setSchemaMissing(false);
       setLoading(false);
       return;
     }
+    if (!tokenReady) return;
 
     setLoading(true);
+    setError(null);
     try {
-      const [{ data: followRows }, { data: profileRows }] = await Promise.all([
-        supabase
-          .from("user_follows")
-          .select("follower_id, following_id")
-          .or(`follower_id.eq.${userId},following_id.eq.${userId}`),
-        supabase
-          .from("public_profiles")
-          .select("user_id, display_name, avatar_url, background, about_me, expertise, location")
-          .limit(200),
-      ]);
+      const [{ data: followRows, error: followErr }, { data: profileRows, error: profErr }] =
+        await Promise.all([
+          supabase
+            .from("user_follows")
+            .select("follower_id, following_id")
+            .or(`follower_id.eq.${userId},following_id.eq.${userId}`),
+          supabase
+            .from("public_profiles")
+            .select(
+              "user_id, display_name, avatar_url, background, about_me, expertise, location, is_admin",
+            )
+            .limit(200),
+        ]);
+
+      if (followErr) {
+        if (isMissingRelationError(followErr)) {
+          setSchemaMissing(true);
+          setError("Social database tables are not applied in Supabase yet.");
+        } else {
+          setError(followErr.message);
+        }
+      } else if (profErr && isMissingRelationError(profErr)) {
+        setSchemaMissing(true);
+        setError("Social database tables are not applied in Supabase yet.");
+      } else {
+        setSchemaMissing(false);
+      }
+
+      if (profErr && !followErr && !isMissingRelationError(profErr)) {
+        setError(profErr.message);
+      }
 
       const nextFollowing = new Set<string>();
       const nextFollowers = new Set<string>();
@@ -66,13 +112,15 @@ export function useSocialGraph() {
 
       setFollowingIds(nextFollowing);
       setFollowerIds(nextFollowers);
-      setProfilesById(nextProfiles);
+      setProfilesById((prev) => ({ ...prev, ...nextProfiles }));
     } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not load network";
+      setError(msg);
       console.error("[useSocialGraph] loadGraph failed", err);
     } finally {
       setLoading(false);
     }
-  }, [isLoaded, isSignedIn, userId]);
+  }, [isLoaded, isSignedIn, tokenReady, userId]);
 
   useEffect(() => {
     void loadGraph();
@@ -80,7 +128,7 @@ export function useSocialGraph() {
 
   // Realtime sync on user_follows for the signed-in user
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || !tokenReady || schemaMissing) return;
     const channel = supabase
       .channel(`social-follows-${userId}`)
       .on(
@@ -124,7 +172,7 @@ export function useSocialGraph() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [userId]);
+  }, [userId, tokenReady, schemaMissing]);
 
   const isFollowing = useCallback(
     (targetUserId: string) => followingIds.has(targetUserId),
@@ -150,6 +198,14 @@ export function useSocialGraph() {
       }
 
       const currentlyFollowing = followingIds.has(targetUserId);
+      if (schemaMissing) {
+        toast({
+          title: "Database setup needed",
+          description: "Apply the social migration in Connect & Q&A to enable following.",
+        });
+        return currentlyFollowing;
+      }
+
       setTogglingUserId(targetUserId);
 
       // Optimistic toggle with rollback on error
@@ -162,18 +218,18 @@ export function useSocialGraph() {
 
       try {
         if (currentlyFollowing) {
-          const { error } = await supabase
+          const { error: delErr } = await supabase
             .from("user_follows")
             .delete()
             .eq("follower_id", userId)
             .eq("following_id", targetUserId);
-          if (error) throw error;
+          if (delErr) throw delErr;
         } else {
-          const { error } = await supabase.from("user_follows").insert({
+          const { error: insErr } = await supabase.from("user_follows").insert({
             follower_id: userId,
             following_id: targetUserId,
           });
-          if (error && error.code !== "23505") throw error;
+          if (insErr && insErr.code !== "23505") throw insErr;
         }
         return !currentlyFollowing;
       } catch (err) {
@@ -184,17 +240,26 @@ export function useSocialGraph() {
           else next.delete(targetUserId);
           return next;
         });
-        toast({
-          title: "Could not update follow status",
-          description: err instanceof Error ? err.message : "Please try again.",
-          variant: "destructive",
-        });
+        const typedErr = err as { code?: string; message?: string };
+        if (isMissingRelationError(typedErr)) {
+          setSchemaMissing(true);
+          toast({
+            title: "Database setup needed",
+            description: "Apply the social migration in Connect & Q&A to enable following.",
+          });
+        } else {
+          toast({
+            title: "Could not update follow status",
+            description: err instanceof Error ? err.message : "Please try again.",
+            variant: "destructive",
+          });
+        }
         return currentlyFollowing;
       } finally {
         setTogglingUserId(null);
       }
     },
-    [userId, followingIds, toast],
+    [userId, followingIds, schemaMissing, toast],
   );
 
   const fetchUserFollowCounts = useCallback(async (targetId: string): Promise<FollowCounts> => {
@@ -214,13 +279,66 @@ export function useSocialGraph() {
     };
   }, []);
 
+  const fetchFollowList = useCallback(
+    async (targetId: string, kind: "followers" | "following"): Promise<SocialMemberProfile[]> => {
+      if (!targetId) return [];
+      const { data: rows, error: listErr } =
+        kind === "followers"
+          ? await supabase
+              .from("user_follows")
+              .select("follower_id")
+              .eq("following_id", targetId)
+              .order("created_at", { ascending: false })
+              .limit(100)
+          : await supabase
+              .from("user_follows")
+              .select("following_id")
+              .eq("follower_id", targetId)
+              .order("created_at", { ascending: false })
+              .limit(100);
+
+      if (listErr || !rows?.length) return [];
+
+      const ids = Array.from(
+        new Set(
+          rows
+            .map((r) =>
+              kind === "followers"
+                ? (r as { follower_id?: string }).follower_id
+                : (r as { following_id?: string }).following_id,
+            )
+            .filter((v): v is string => Boolean(v)),
+        ),
+      );
+      if (ids.length === 0) return [];
+
+      const { data: profiles } = await supabase
+        .from("public_profiles")
+        .select("user_id, display_name, avatar_url, background, about_me, expertise, location, is_admin")
+        .in("user_id", ids);
+
+      const list = (profiles ?? []) as SocialMemberProfile[];
+      if (list.length > 0) {
+        setProfilesById((prev) => {
+          const merged = { ...prev };
+          for (const p of list) {
+            if (p.user_id) merged[p.user_id] = p;
+          }
+          return merged;
+        });
+      }
+      return list;
+    },
+    [],
+  );
+
   const fetchProfilesByIds = useCallback(
     async (ids: string[]) => {
       const missing = Array.from(new Set(ids)).filter((id) => id && !profilesById[id]);
       if (missing.length === 0) return;
       const { data } = await supabase
         .from("public_profiles")
-        .select("user_id, display_name, avatar_url, background, about_me, expertise, location")
+        .select("user_id, display_name, avatar_url, background, about_me, expertise, location, is_admin")
         .in("user_id", missing);
       if (data?.length) {
         setProfilesById((prev) => {
@@ -235,6 +353,29 @@ export function useSocialGraph() {
     [profilesById],
   );
 
+  const searchMembers = useCallback(
+    async (term: string) => {
+      const clean = term.trim().replace(/[%_,()]/g, " ").trim();
+      if (!isSignedIn || !tokenReady || clean.length < 2) return;
+      const { data } = await supabase
+        .from("public_profiles")
+        .select("user_id, display_name, avatar_url, background, about_me, expertise, location, is_admin")
+        .or(`display_name.ilike.%${clean}%,background.ilike.%${clean}%`)
+        .limit(50);
+
+      if (data?.length) {
+        setProfilesById((prev) => {
+          const merged = { ...prev };
+          for (const row of data as SocialMemberProfile[]) {
+            if (row.user_id) merged[row.user_id] = row;
+          }
+          return merged;
+        });
+      }
+    },
+    [isSignedIn, tokenReady],
+  );
+
   const memberDirectory = useMemo(
     () =>
       Object.values(profilesById)
@@ -245,6 +386,8 @@ export function useSocialGraph() {
 
   return {
     loading,
+    error,
+    schemaMissing,
     togglingUserId,
     followingIds,
     followerIds,
@@ -256,7 +399,9 @@ export function useSocialGraph() {
     isFollower,
     toggleFollow,
     fetchUserFollowCounts,
+    fetchFollowList,
     fetchProfilesByIds,
+    searchMembers,
     refresh: loadGraph,
   };
 }

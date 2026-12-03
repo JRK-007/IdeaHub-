@@ -10,9 +10,6 @@ import {
   Users,
   ArrowLeft,
   Settings,
-  Moon,
-  Sun,
-  Monitor,
   Target,
   Compass,
   MessageSquare,
@@ -20,22 +17,14 @@ import {
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
-import { useTheme } from "@/components/theme-provider";
 import { useNotifications } from "@/hooks/useNotifications";
 import { useUnreadDmCount } from "@/hooks/useDirectMessages";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { PWAInstallButton } from "@/components/PWAInstallButton";
 import { BrandEmblem } from "@/components/BrandIcons";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 
 const Header = () => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const { theme, setTheme } = useTheme();
   const { t } = useTranslation();
   const { unreadCount } = useNotifications();
   const unreadDmCount = useUnreadDmCount();
@@ -62,55 +51,45 @@ const Header = () => {
           )}
 
           {/* Logo */}
-          <Link to="/" className="flex items-center gap-2 group min-w-0 shrink">
+          <Link to="/" className="flex items-center gap-2 group shrink-0">
             <div className="w-8 h-8 shrink-0 bg-gradient-primary rounded-lg flex items-center justify-center shadow-xs">
               <BrandEmblem className="w-5 h-5 text-primary-foreground" />
             </div>
-            <span className="font-bold text-lg sm:text-xl bg-gradient-primary bg-clip-text text-transparent truncate">
+            <span className="font-bold text-lg sm:text-xl bg-gradient-primary bg-clip-text text-transparent whitespace-nowrap">
               IdeaHub+
             </span>
           </Link>
 
           {/* Navigation - Desktop */}
-          <nav className="hidden md:flex items-center gap-2" aria-label="Main navigation">
+          <nav className="hidden md:flex items-center gap-0.5 lg:gap-1 shrink-0" aria-label="Main navigation">
             <Link to="/">
-              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold">
+              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold px-2 lg:px-3 text-xs lg:text-sm whitespace-nowrap">
                 Home
               </Button>
             </Link>
             <Link to="/explore">
-              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold">
+              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold px-2 lg:px-3 text-xs lg:text-sm whitespace-nowrap">
                 Explore
               </Button>
             </Link>
             <Link to="/my-communities">
-              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold">
+              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold px-2 lg:px-3 text-xs lg:text-sm whitespace-nowrap">
                 My Groups
               </Button>
             </Link>
             <Link to="/goals">
-              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold">
+              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold px-2 lg:px-3 text-xs lg:text-sm whitespace-nowrap">
                 {t("header.goals")}
               </Button>
             </Link>
             <Link to="/portal">
-              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold">
+              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold px-2 lg:px-3 text-xs lg:text-sm whitespace-nowrap">
                 My Portal
-              </Button>
-            </Link>
-            <Link to="/messages">
-              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold gap-1.5">
-                Connect
-                {unreadDmCount > 0 && (
-                  <span className="min-w-4 h-4 px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
-                    {unreadDmCount > 99 ? "99+" : unreadDmCount}
-                  </span>
-                )}
               </Button>
             </Link>
             {isAdmin && (
               <Link to="/admin">
-                <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-primary font-semibold">
+                <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-primary font-semibold px-2 lg:px-3 text-xs lg:text-sm whitespace-nowrap">
                   Admin
                 </Button>
               </Link>
@@ -125,7 +104,7 @@ const Header = () => {
               const q = String(new FormData(e.currentTarget).get("q") ?? "").trim();
               navigate(q ? `/explore?q=${encodeURIComponent(q)}` : "/explore");
             }}
-            className="hidden lg:flex items-center bg-muted rounded-lg px-3 py-2 w-60 border border-border"
+            className="hidden xl:flex items-center bg-muted rounded-lg px-3 py-2 w-56 border border-border shrink-0"
           >
             <Search className="w-4 h-4 text-muted-foreground mr-2 shrink-0" />
             <input
@@ -138,44 +117,11 @@ const Header = () => {
           </form>
 
           {/* Actions */}
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             <PWAInstallButton className="hidden sm:inline-flex" />
-            {/* Theme Toggle */}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Change color theme"
-                  className="h-10 w-10"
-                >
-                  {theme === "light" ? (
-                    <Sun className="w-5 h-5" />
-                  ) : theme === "dark" ? (
-                    <Moon className="w-5 h-5" />
-                  ) : (
-                    <Monitor className="w-5 h-5" />
-                  )}
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={() => setTheme("light")}>
-                  <Sun className="w-4 h-4 mr-2" />
-                  Light
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setTheme("dark")}>
-                  <Moon className="w-4 h-4 mr-2" />
-                  Dark
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setTheme("system")}>
-                  <Monitor className="w-4 h-4 mr-2" />
-                  System
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
 
             <Show when="signed-in">
-              {/* Direct Messages */}
+              {/* Direct Messages (symbol-only quick button) */}
               <Link to="/messages" aria-label="Messages">
                 <Button
                   variant="ghost"
@@ -184,9 +130,9 @@ const Header = () => {
                   aria-label={
                     unreadDmCount > 0
                       ? `Messages (${unreadDmCount} unread)`
-                      : "Messages & Q&A"
+                      : "Messages"
                   }
-                  title="Messages & Q&A"
+                  title="Messages"
                 >
                   <MessageSquare className="w-5 h-5" />
                   {unreadDmCount > 0 && (
@@ -315,17 +261,6 @@ const Header = () => {
                   </Link>
                 )}
                 <Show when="signed-in">
-                  <Link to="/messages" className="block" onClick={closeMenu}>
-                    <Button variant="ghost" size="sm" className="w-full justify-start min-h-[44px] font-medium">
-                      <MessageSquare className="w-4 h-4 mr-2" />
-                      Messages &amp; Q&amp;A
-                      {unreadDmCount > 0 && (
-                        <Badge className="ml-auto bg-emerald-600 text-white">
-                          {unreadDmCount}
-                        </Badge>
-                      )}
-                    </Button>
-                  </Link>
                   <Link to="/notifications" className="block" onClick={closeMenu}>
                     <Button variant="ghost" size="sm" className="w-full justify-start min-h-[44px] font-medium">
                       <Bell className="w-4 h-4 mr-2" />

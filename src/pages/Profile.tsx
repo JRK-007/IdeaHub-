@@ -693,7 +693,7 @@ const Profile = () => {
               </Link>
               <Link to="/messages">
                 <Button size="sm" className="gap-1.5">
-                  <MessageSquare className="w-4 h-4" /> Messages &amp; Q&amp;A
+                  <MessageSquare className="w-4 h-4" /> Messages
                 </Button>
               </Link>
             </div>

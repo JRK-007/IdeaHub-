@@ -668,9 +668,12 @@ BEGIN
 
   INSERT INTO public.direct_conversations (participant_a, participant_b, participant_pair)
   VALUES (v_min, v_max, v_pair)
-  ON CONFLICT (participant_pair)
-  DO UPDATE SET participant_pair = EXCLUDED.participant_pair
-  RETURNING * INTO v_row;
+  ON CONFLICT (participant_pair) DO NOTHING;
+
+  SELECT * INTO v_row
+    FROM public.direct_conversations
+   WHERE participant_pair = v_pair
+   LIMIT 1;
 
   RETURN v_row;
 END;
@@ -811,8 +814,14 @@ CREATE TRIGGER direct_messages_after_insert
   FOR EACH ROW EXECUTE FUNCTION public.on_direct_message_insert();
 
 -- -------------------------------------------------------------------------
--- 4. Enable Supabase Realtime replication for live chat, Q&A & follows
+-- 4. Enable Supabase Realtime replication & full row payloads
 -- -------------------------------------------------------------------------
+ALTER TABLE public.user_follows REPLICA IDENTITY FULL;
+ALTER TABLE public.qa_questions REPLICA IDENTITY FULL;
+ALTER TABLE public.qa_answers REPLICA IDENTITY FULL;
+ALTER TABLE public.direct_conversations REPLICA IDENTITY FULL;
+ALTER TABLE public.direct_messages REPLICA IDENTITY FULL;
+
 DO $$
 BEGIN
   ALTER PUBLICATION supabase_realtime ADD TABLE public.user_follows;
@@ -842,5 +851,7 @@ BEGIN
   ALTER PUBLICATION supabase_realtime ADD TABLE public.direct_messages;
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
+
+NOTIFY pgrst, 'reload schema';
 
 COMMIT;

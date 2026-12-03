@@ -1,18 +1,43 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useUser } from "@clerk/react";
+import type { RealtimeChannel } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/components/ui/use-toast";
-import type { SocialMemberProfile } from "@/hooks/useSocialGraph";
+import { useClerkTokenReady } from "@/integrations/supabase/clerkToken";
+import { useIsAdmin } from "@/hooks/useIsAdmin";
+import { isMissingRelationError, type SocialMemberProfile } from "@/hooks/useSocialGraph";
 
-export interface DirectConversationItem {
+export type ConversationStatus = "pending" | "accepted" | "declined";
+export type DirectMessageType = "text" | "image" | "voice" | "meeting" | "document";
+export type MeetingRsvpStatus = "accepted" | "declined" | "tentative";
+
+export interface MeetingInviteData {
+  title: string;
+  starts_at: string;
+  duration_min: number;
+  call_type: "video" | "audio";
+  room_url: string;
+  notes?: string;
+  rsvps?: Record<string, MeetingRsvpStatus>;
+}
+
+export interface DirectConversationRow {
   id: string;
   participant_a: string;
   participant_b: string;
-  otherUserId: string;
-  otherProfile: SocialMemberProfile | null;
+  status: ConversationStatus;
+  requested_by: string | null;
+  request_note: string | null;
+  accepted_at: string | null;
+  declined_at: string | null;
   last_message_text: string | null;
   last_message_at: string;
   last_message_sender_id: string | null;
+}
+
+export interface DirectConversationItem extends DirectConversationRow {
+  otherUserId: string;
+  otherProfile: SocialMemberProfile | null;
   unreadCount: number;
 }
 
@@ -30,33 +55,171 @@ export interface DirectMessageItem {
   sender_id: string;
   recipient_id: string;
   body: string;
+  message_type: DirectMessageType;
+  media_path: string | null;
+  media_mime: string | null;
+  media_duration_sec: number | null;
+  media_name: string | null;
+  media_size_bytes: number | null;
+  meeting_data: MeetingInviteData | null;
   shared_question_id: string | null;
   shared_question?: SharedQuestionPreview | null;
+  reply_to_message_id: string | null;
+  reactions: Record<string, string[]>;
+  starred_by: string[];
   read_at: string | null;
   created_at: string;
 }
 
+const IMAGE_EXT_MAP: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
+
+const AUDIO_EXT_MAP: Record<string, string> = {
+  "audio/webm": "webm",
+  "audio/mp4": "m4a",
+  "audio/x-m4a": "m4a",
+  "audio/mpeg": "mp3",
+  "audio/ogg": "ogg",
+  "audio/wav": "wav",
+};
+
+const DOCUMENT_MIME_EXT_MAP: Record<string, string> = {
+  "application/pdf": "pdf",
+  "application/msword": "doc",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  "application/vnd.ms-excel": "xls",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+  "application/vnd.ms-powerpoint": "ppt",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+  "text/plain": "txt",
+  "text/csv": "csv",
+  "application/rtf": "rtf",
+  "application/zip": "zip",
+  "application/x-zip-compressed": "zip",
+};
+
+const DOCUMENT_EXT_MIME_MAP: Record<string, string> = {
+  pdf: "application/pdf",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  txt: "text/plain",
+  csv: "text/csv",
+  rtf: "application/rtf",
+  zip: "application/zip",
+};
+
+const MAX_DM_MEDIA_BYTES = 10 * 1024 * 1024;
+const MAX_DM_DOC_BYTES = 25 * 1024 * 1024;
+
+function normalizeMime(mime: string): string {
+  return mime.split(";")[0].trim().toLowerCase();
+}
+
+function sanitizeDocumentName(rawName: string): string {
+  const cleaned = rawName.replace(/[^\w.\- ()]/g, "_").trim();
+  return cleaned.slice(0, 180) || "document";
+}
+
+function normalizeReactions(raw: unknown): Record<string, string[]> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const result: Record<string, string[]> = {};
+  for (const [emoji, list] of Object.entries(raw as Record<string, unknown>)) {
+    if (Array.isArray(list)) {
+      const users = list.filter((x): x is string => typeof x === "string" && x.length > 0);
+      if (users.length > 0) result[emoji] = users;
+    }
+  }
+  return result;
+}
+
+function normalizeMessage(raw: Record<string, unknown>): DirectMessageItem {
+  const mt = raw.message_type;
+  const message_type: DirectMessageType =
+    mt === "image" || mt === "voice" || mt === "meeting" || mt === "document" ? mt : "text";
+  const starredRaw = raw.starred_by;
+  const starred_by = Array.isArray(starredRaw)
+    ? starredRaw.filter((x): x is string => typeof x === "string")
+    : [];
+
+  return {
+    id: String(raw.id),
+    conversation_id: String(raw.conversation_id),
+    sender_id: String(raw.sender_id),
+    recipient_id: String(raw.recipient_id),
+    body: String(raw.body ?? ""),
+    message_type,
+    media_path: (raw.media_path as string | null) ?? null,
+    media_mime: (raw.media_mime as string | null) ?? null,
+    media_duration_sec:
+      typeof raw.media_duration_sec === "number" ? raw.media_duration_sec : null,
+    media_name: (raw.media_name as string | null) ?? null,
+    media_size_bytes:
+      typeof raw.media_size_bytes === "number" ? raw.media_size_bytes : null,
+    meeting_data: (raw.meeting_data as MeetingInviteData | null) ?? null,
+    shared_question_id: (raw.shared_question_id as string | null) ?? null,
+    reply_to_message_id: (raw.reply_to_message_id as string | null) ?? null,
+    reactions: normalizeReactions(raw.reactions),
+    starred_by,
+    read_at: (raw.read_at as string | null) ?? null,
+    created_at: String(raw.created_at),
+  };
+}
+
+function normalizeConversation(raw: Record<string, unknown>): DirectConversationRow {
+  const s = raw.status;
+  const status: ConversationStatus =
+    s === "accepted" || s === "declined" ? s : "pending";
+  return {
+    id: String(raw.id),
+    participant_a: String(raw.participant_a),
+    participant_b: String(raw.participant_b),
+    status,
+    requested_by: (raw.requested_by as string | null) ?? null,
+    request_note: (raw.request_note as string | null) ?? null,
+    accepted_at: (raw.accepted_at as string | null) ?? null,
+    declined_at: (raw.declined_at as string | null) ?? null,
+    last_message_text: (raw.last_message_text as string | null) ?? null,
+    last_message_at: String(raw.last_message_at),
+    last_message_sender_id: (raw.last_message_sender_id as string | null) ?? null,
+  };
+}
+
+const MESSAGE_SELECT =
+  "id, conversation_id, sender_id, recipient_id, body, message_type, media_path, media_mime, media_duration_sec, media_name, media_size_bytes, meeting_data, shared_question_id, reply_to_message_id, reactions, starred_by, read_at, created_at";
+
+const CONVO_SELECT =
+  "id, participant_a, participant_b, status, requested_by, request_note, accepted_at, declined_at, last_message_text, last_message_at, last_message_sender_id";
+
 export function useDirectMessages(activeConversationId?: string | null) {
   const { user, isLoaded, isSignedIn } = useUser();
+  const viewerIsAdmin = useIsAdmin();
+  const tokenReady = useClerkTokenReady();
   const { toast } = useToast();
   const userId = user?.id ?? null;
 
-  const [rawConversations, setRawConversations] = useState<
-    Array<{
-      id: string;
-      participant_a: string;
-      participant_b: string;
-      last_message_text: string | null;
-      last_message_at: string;
-      last_message_sender_id: string | null;
-    }>
-  >([]);
+  const [rawConversations, setRawConversations] = useState<DirectConversationRow[]>([]);
   const [profilesMap, setProfilesMap] = useState<Record<string, SocialMemberProfile>>({});
   const [unreadMap, setUnreadMap] = useState<Record<string, number>>({});
   const [messages, setMessages] = useState<DirectMessageItem[]>([]);
   const [loadingConversations, setLoadingConversations] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [sending, setSending] = useState(false);
+  const [respondingRequestId, setRespondingRequestId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [schemaMissing, setSchemaMissing] = useState(false);
+
+  // Realtime Presence: online members & live typing indicators
+  const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(new Set());
+  const [typingFromUserIds, setTypingFromUserIds] = useState<Set<string>>(new Set());
+  const presenceChannelRef = useRef<RealtimeChannel | null>(null);
 
   const fetchSharedQuestionsMap = useCallback(async (questionIds: string[]) => {
     const uniqueIds = Array.from(new Set(questionIds.filter(Boolean)));
@@ -77,27 +240,44 @@ export function useDirectMessages(activeConversationId?: string | null) {
     if (!isSignedIn || !userId) {
       setRawConversations([]);
       setUnreadMap({});
+      setError(null);
+      setSchemaMissing(false);
       setLoadingConversations(false);
       return;
     }
+    if (!tokenReady) return;
 
+    setError(null);
     try {
-      const [{ data: convos }, { data: unreadRows }] = await Promise.all([
-        supabase
-          .from("direct_conversations")
-          .select(
-            "id, participant_a, participant_b, last_message_text, last_message_at, last_message_sender_id",
-          )
-          .or(`participant_a.eq.${userId},participant_b.eq.${userId}`)
-          .order("last_message_at", { ascending: false }),
-        supabase
-          .from("direct_messages")
-          .select("conversation_id")
-          .eq("recipient_id", userId)
-          .is("read_at", null),
-      ]);
+      const [{ data: convos, error: convosErr }, { data: unreadRows, error: unreadErr }] =
+        await Promise.all([
+          supabase
+            .from("direct_conversations")
+            .select(CONVO_SELECT)
+            .or(`participant_a.eq.${userId},participant_b.eq.${userId}`)
+            .order("last_message_at", { ascending: false }),
+          supabase
+            .from("direct_messages")
+            .select("conversation_id, reply_to_message_id")
+            .eq("recipient_id", userId)
+            .is("read_at", null),
+        ]);
 
-      const convoList = convos ?? [];
+      if (convosErr || unreadErr) {
+        const firstErr = convosErr || unreadErr;
+        if (isMissingRelationError(firstErr)) {
+          setSchemaMissing(true);
+          setError("Messaging database tables are not applied in Supabase yet.");
+        } else {
+          setError(firstErr?.message ?? "Could not load conversations");
+        }
+        return;
+      }
+
+      setSchemaMissing(false);
+      const convoList = (convos ?? []).map((c) =>
+        normalizeConversation(c as unknown as Record<string, unknown>),
+      );
       setRawConversations(convoList);
 
       const counts: Record<string, number> = {};
@@ -115,7 +295,9 @@ export function useDirectMessages(activeConversationId?: string | null) {
       if (peerIds.length > 0) {
         const { data: profiles } = await supabase
           .from("public_profiles")
-          .select("user_id, display_name, avatar_url, background, about_me, expertise, location")
+          .select(
+            "user_id, display_name, avatar_url, background, about_me, expertise, location, is_admin",
+          )
           .in("user_id", peerIds);
         if (profiles) {
           setProfilesMap((prev) => {
@@ -128,19 +310,91 @@ export function useDirectMessages(activeConversationId?: string | null) {
         }
       }
     } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load conversations");
       console.error("[useDirectMessages] loadConversations failed", err);
     } finally {
       setLoadingConversations(false);
     }
-  }, [isLoaded, isSignedIn, userId]);
+  }, [isLoaded, isSignedIn, tokenReady, userId]);
 
   useEffect(() => {
     void loadConversations();
   }, [loadConversations]);
 
+  // Presence channel for online status + live typing indicator
+  useEffect(() => {
+    if (!userId || !tokenReady) {
+      setOnlineUserIds(new Set());
+      setTypingFromUserIds(new Set());
+      presenceChannelRef.current = null;
+      return;
+    }
+
+    const channel = supabase.channel("dm-presence-global", {
+      config: { presence: { key: userId } },
+    });
+
+    const syncPresenceState = () => {
+      const state = channel.presenceState<{
+        user_id?: string;
+        typing_to?: string | null;
+      }>();
+      const nextOnline = new Set<string>();
+      const nextTyping = new Set<string>();
+      for (const [key, presences] of Object.entries(state)) {
+        if (key && key !== userId) nextOnline.add(key);
+        for (const p of presences) {
+          const uid = p.user_id || key;
+          if (uid && uid !== userId) {
+            nextOnline.add(uid);
+            if (p.typing_to === userId) {
+              nextTyping.add(uid);
+            }
+          }
+        }
+      }
+      setOnlineUserIds(nextOnline);
+      setTypingFromUserIds(nextTyping);
+    };
+
+    channel
+      .on("presence", { event: "sync" }, syncPresenceState)
+      .on("presence", { event: "join" }, syncPresenceState)
+      .on("presence", { event: "leave" }, syncPresenceState)
+      .subscribe(async (status) => {
+        if (status === "SUBSCRIBED") {
+          await channel.track({
+            user_id: userId,
+            online_at: new Date().toISOString(),
+            typing_to: null,
+          });
+        }
+      });
+
+    presenceChannelRef.current = channel;
+
+    return () => {
+      presenceChannelRef.current = null;
+      void supabase.removeChannel(channel);
+    };
+  }, [userId, tokenReady]);
+
+  const setTypingTo = useCallback(
+    (recipientId: string | null) => {
+      const ch = presenceChannelRef.current;
+      if (!ch || !userId) return;
+      void ch.track({
+        user_id: userId,
+        online_at: new Date().toISOString(),
+        typing_to: recipientId,
+      });
+    },
+    [userId],
+  );
+
   const markConversationRead = useCallback(
     async (conversationId: string) => {
-      if (!userId || !conversationId) return;
+      if (!userId || !tokenReady || !conversationId) return;
       const nowIso = new Date().toISOString();
       setUnreadMap((prev) => ({ ...prev, [conversationId]: 0 }));
       setMessages((prev) =>
@@ -157,36 +411,29 @@ export function useDirectMessages(activeConversationId?: string | null) {
         .eq("recipient_id", userId)
         .is("read_at", null);
     },
-    [userId],
+    [userId, tokenReady],
   );
 
-  // Load messages whenever activeConversationId changes
-  useEffect(() => {
-    if (!userId || !activeConversationId) {
-      setMessages([]);
-      return;
-    }
-    let active = true;
-    setLoadingMessages(true);
-    (async () => {
+  const loadMessagesForConversation = useCallback(
+    async (conversationId: string, showSpinner = true) => {
+      if (!userId || !tokenReady || !conversationId) return;
+      if (showSpinner) setLoadingMessages(true);
       try {
-        const { data, error } = await supabase
+        const { data, error: msgErr } = await supabase
           .from("direct_messages")
-          .select(
-            "id, conversation_id, sender_id, recipient_id, body, shared_question_id, read_at, created_at",
-          )
-          .eq("conversation_id", activeConversationId)
+          .select(MESSAGE_SELECT)
+          .eq("conversation_id", conversationId)
           .order("created_at", { ascending: true })
-          .limit(200);
+          .limit(300);
 
-        if (!active) return;
-        if (error) throw error;
+        if (msgErr) throw msgErr;
 
-        const rows = (data ?? []) as DirectMessageItem[];
+        const rows = (data ?? []).map((r) =>
+          normalizeMessage(r as unknown as Record<string, unknown>),
+        );
         const qMap = await fetchSharedQuestionsMap(
           rows.map((r) => r.shared_question_id || "").filter(Boolean),
         );
-        if (!active) return;
 
         setMessages(
           rows.map((r) => ({
@@ -194,22 +441,43 @@ export function useDirectMessages(activeConversationId?: string | null) {
             shared_question: r.shared_question_id ? (qMap[r.shared_question_id] ?? null) : null,
           })),
         );
-        void markConversationRead(activeConversationId);
+        void markConversationRead(conversationId);
       } catch (err) {
-        console.error("[useDirectMessages] loadMessages failed", err);
+        const typedErr = err as { code?: string; message?: string };
+        if (isMissingRelationError(typedErr)) {
+          setSchemaMissing(true);
+        } else {
+          console.error("[useDirectMessages] loadMessages failed", err);
+        }
       } finally {
-        if (active) setLoadingMessages(false);
+        if (showSpinner) setLoadingMessages(false);
       }
-    })();
+    },
+    [userId, tokenReady, fetchSharedQuestionsMap, markConversationRead],
+  );
 
-    return () => {
-      active = false;
-    };
-  }, [userId, activeConversationId, fetchSharedQuestionsMap, markConversationRead]);
-
-  // Realtime subscription for incoming messages, read receipts, and conversation updates
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || !tokenReady || !activeConversationId) {
+      if (!activeConversationId) setMessages([]);
+      return;
+    }
+    void loadMessagesForConversation(activeConversationId, true);
+  }, [userId, tokenReady, activeConversationId, loadMessagesForConversation]);
+
+  useEffect(() => {
+    if (!userId || !tokenReady) return;
+    const onFocus = () => {
+      void loadConversations();
+      if (activeConversationId) {
+        void loadMessagesForConversation(activeConversationId, false);
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [userId, tokenReady, activeConversationId, loadConversations, loadMessagesForConversation]);
+
+  useEffect(() => {
+    if (!userId || !tokenReady || schemaMissing) return;
 
     const channel = supabase
       .channel(`dm-realtime-${userId}`)
@@ -217,8 +485,9 @@ export function useDirectMessages(activeConversationId?: string | null) {
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "direct_messages" },
         async (payload) => {
-          const msg = payload.new as DirectMessageItem | null;
-          if (!msg) return;
+          const raw = payload.new as Record<string, unknown> | null;
+          if (!raw) return;
+          const msg = normalizeMessage(raw);
           if (msg.sender_id !== userId && msg.recipient_id !== userId) return;
 
           let hydrated = msg;
@@ -249,14 +518,37 @@ export function useDirectMessages(activeConversationId?: string | null) {
         "postgres_changes",
         { event: "UPDATE", schema: "public", table: "direct_messages" },
         (payload) => {
-          const updated = payload.new as DirectMessageItem | null;
-          if (!updated) return;
+          const raw = payload.new as Record<string, unknown> | null;
+          if (!raw) return;
+          const updated = normalizeMessage(raw);
           if (updated.sender_id !== userId && updated.recipient_id !== userId) return;
           if (updated.conversation_id === activeConversationId) {
             setMessages((prev) =>
-              prev.map((m) => (m.id === updated.id ? { ...m, read_at: updated.read_at } : m)),
+              prev.map((m) =>
+                m.id === updated.id
+                  ? {
+                      ...m,
+                      read_at: updated.read_at,
+                      meeting_data: updated.meeting_data,
+                      reactions: updated.reactions,
+                      starred_by: updated.starred_by,
+                    }
+                  : m,
+              ),
             );
           }
+        },
+      )
+      .on(
+        "postgres_changes",
+        { event: "DELETE", schema: "public", table: "direct_messages" },
+        (payload) => {
+          const deleted = payload.old as { id?: string; conversation_id?: string } | null;
+          if (!deleted?.id) return;
+          if (!deleted.conversation_id || deleted.conversation_id === activeConversationId) {
+            setMessages((prev) => prev.filter((m) => m.id !== deleted.id));
+          }
+          void loadConversations();
         },
       )
       .on(
@@ -273,52 +565,83 @@ export function useDirectMessages(activeConversationId?: string | null) {
     };
   }, [
     userId,
+    tokenReady,
+    schemaMissing,
     activeConversationId,
     fetchSharedQuestionsMap,
     loadConversations,
     markConversationRead,
   ]);
 
+  const upsertLocalConversation = useCallback((convo: DirectConversationRow) => {
+    setRawConversations((prev) => {
+      const idx = prev.findIndex((c) => c.id === convo.id);
+      if (idx === -1) return [convo, ...prev];
+      const next = [...prev];
+      next[idx] = convo;
+      return next;
+    });
+  }, []);
+
   const openConversationWith = useCallback(
-    async (otherUserId: string) => {
-      if (!userId || !otherUserId || otherUserId === userId) return null;
-      try {
-        const { data, error } = await supabase.rpc("get_or_create_direct_conversation", {
-          p_other_user_id: otherUserId,
+    async (otherUserId: string, requestNote?: string) => {
+      if (!userId || !tokenReady || !otherUserId || otherUserId === userId || schemaMissing) {
+        return null;
+      }
+      if (viewerIsAdmin) {
+        toast({
+          title: "Follow-only admin account",
+          description: "Admin accounts are follow-only and cannot initiate direct chats.",
         });
-        if (error) throw error;
-        const convo = data as {
-          id: string;
-          participant_a: string;
-          participant_b: string;
-          last_message_text: string | null;
-          last_message_at: string;
-          last_message_sender_id: string | null;
-        } | null;
-
-        if (!convo) return null;
-
-        // Fetch profile for peer if not cached
-        if (!profilesMap[otherUserId]) {
+        return null;
+      }
+      try {
+        // Ensure target profile & admin status are known before opening/creating chat
+        let targetProfile = profilesMap[otherUserId];
+        if (!targetProfile) {
           const { data: profileData } = await supabase
             .from("public_profiles")
-            .select("user_id, display_name, avatar_url, background, about_me, expertise, location")
+            .select(
+              "user_id, display_name, avatar_url, background, about_me, expertise, location, is_admin",
+            )
             .eq("user_id", otherUserId)
             .maybeSingle();
           if (profileData) {
+            targetProfile = profileData as SocialMemberProfile;
             setProfilesMap((prev) => ({
               ...prev,
-              [otherUserId]: profileData as SocialMemberProfile,
+              [otherUserId]: targetProfile!,
             }));
           }
         }
 
-        setRawConversations((prev) => {
-          if (prev.some((c) => c.id === convo.id)) return prev;
-          return [convo, ...prev];
-        });
+        if (targetProfile?.is_admin) {
+          toast({
+            title: "Follow-only admin account",
+            description: "Admin accounts cannot be messaged. You can follow them for updates.",
+          });
+          return null;
+        }
+
+        const args = requestNote?.trim()
+          ? { p_other_user_id: otherUserId, p_request_note: requestNote.trim().slice(0, 280) }
+          : { p_other_user_id: otherUserId };
+        const { data, error: rpcErr } = await supabase.rpc(
+          "get_or_create_direct_conversation",
+          args,
+        );
+        if (rpcErr) throw rpcErr;
+        if (!data) return null;
+
+        const convo = normalizeConversation(data as unknown as Record<string, unknown>);
+        upsertLocalConversation(convo);
         return convo;
       } catch (err) {
+        const typedErr = err as { code?: string; message?: string };
+        if (isMissingRelationError(typedErr)) {
+          setSchemaMissing(true);
+          return null;
+        }
         toast({
           title: "Cannot open conversation",
           description: err instanceof Error ? err.message : "Messaging is unavailable right now.",
@@ -327,7 +650,95 @@ export function useDirectMessages(activeConversationId?: string | null) {
         return null;
       }
     },
-    [userId, profilesMap, toast],
+    [userId, viewerIsAdmin, tokenReady, schemaMissing, profilesMap, upsertLocalConversation, toast],
+  );
+
+  const respondToChatRequest = useCallback(
+    async (conversationId: string, accept: boolean) => {
+      if (!userId || !tokenReady || !conversationId) return null;
+      setRespondingRequestId(conversationId);
+      try {
+        const { data, error: rpcErr } = await supabase.rpc("respond_to_chat_request", {
+          p_conversation_id: conversationId,
+          p_accept: accept,
+        });
+        if (rpcErr) throw rpcErr;
+        if (!data) return null;
+
+        const updated = normalizeConversation(data as unknown as Record<string, unknown>);
+        upsertLocalConversation(updated);
+        toast({
+          title: accept ? "Chat request accepted" : "Chat request declined",
+          description: accept
+            ? "You can now send messages, images, voice notes, and schedule meetings."
+            : "This user cannot send you messages unless you accept later.",
+        });
+        return updated;
+      } catch (err) {
+        toast({
+          title: "Could not update chat request",
+          description: err instanceof Error ? err.message : "Please try again.",
+          variant: "destructive",
+        });
+        return null;
+      } finally {
+        setRespondingRequestId(null);
+      }
+    },
+    [userId, tokenReady, upsertLocalConversation, toast],
+  );
+
+  const insertMessageRow = useCallback(
+    async (payload: {
+      conversation_id: string;
+      sender_id: string;
+      recipient_id: string;
+      body: string;
+      message_type: DirectMessageType;
+      media_path?: string | null;
+      media_mime?: string | null;
+      media_duration_sec?: number | null;
+      media_name?: string | null;
+      media_size_bytes?: number | null;
+      meeting_data?: MeetingInviteData | null;
+      shared_question_id?: string | null;
+      reply_to_message_id?: string | null;
+    }) => {
+      const { data, error: insErr } = await supabase
+        .from("direct_messages")
+        .insert({
+          conversation_id: payload.conversation_id,
+          sender_id: payload.sender_id,
+          recipient_id: payload.recipient_id,
+          body: payload.body,
+          message_type: payload.message_type,
+          media_path: payload.media_path ?? null,
+          media_mime: payload.media_mime ?? null,
+          media_duration_sec: payload.media_duration_sec ?? null,
+          media_name: payload.media_name ?? null,
+          media_size_bytes: payload.media_size_bytes ?? null,
+          meeting_data: (payload.meeting_data ?? null) as never,
+          shared_question_id: payload.shared_question_id ?? null,
+          reply_to_message_id: payload.reply_to_message_id ?? null,
+        })
+        .select(MESSAGE_SELECT)
+        .single();
+
+      if (insErr) throw insErr;
+      let inserted = normalizeMessage(data as unknown as Record<string, unknown>);
+      if (inserted.shared_question_id) {
+        const qMap = await fetchSharedQuestionsMap([inserted.shared_question_id]);
+        inserted = { ...inserted, shared_question: qMap[inserted.shared_question_id] ?? null };
+      }
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === inserted.id)) return prev;
+        return [...prev, inserted];
+      });
+      setTypingTo(null);
+      void loadConversations();
+      return inserted;
+    },
+    [fetchSharedQuestionsMap, loadConversations, setTypingTo],
   );
 
   const sendMessage = useCallback(
@@ -336,46 +747,106 @@ export function useDirectMessages(activeConversationId?: string | null) {
       recipientId,
       body,
       sharedQuestionId,
+      replyToMessageId,
     }: {
       conversationId: string;
       recipientId: string;
       body: string;
       sharedQuestionId?: string | null;
+      replyToMessageId?: string | null;
     }) => {
       const trimmed = body.trim();
-      if (!userId || !conversationId || !recipientId || !trimmed) return false;
+      if (!userId || !tokenReady || !conversationId || !recipientId || !trimmed) return false;
       setSending(true);
       try {
-        const { data, error } = await supabase
-          .from("direct_messages")
-          .insert({
-            conversation_id: conversationId,
-            sender_id: userId,
-            recipient_id: recipientId,
-            body: trimmed,
-            shared_question_id: sharedQuestionId ?? null,
-          })
-          .select(
-            "id, conversation_id, sender_id, recipient_id, body, shared_question_id, read_at, created_at",
-          )
-          .single();
-
-        if (error) throw error;
-        let inserted = data as DirectMessageItem;
-        if (inserted.shared_question_id) {
-          const qMap = await fetchSharedQuestionsMap([inserted.shared_question_id]);
-          inserted = { ...inserted, shared_question: qMap[inserted.shared_question_id] ?? null };
-        }
-
-        setMessages((prev) => {
-          if (prev.some((m) => m.id === inserted.id)) return prev;
-          return [...prev, inserted];
+        await insertMessageRow({
+          conversation_id: conversationId,
+          sender_id: userId,
+          recipient_id: recipientId,
+          body: trimmed,
+          message_type: "text",
+          shared_question_id: sharedQuestionId ?? null,
+          reply_to_message_id: replyToMessageId ?? null,
         });
-        void loadConversations();
+        return true;
+      } catch (err) {
+        const typedErr = err as { code?: string; message?: string };
+        if (isMissingRelationError(typedErr)) {
+          setSchemaMissing(true);
+          return false;
+        }
+        toast({
+          title: "Message not sent",
+          description:
+            err instanceof Error
+              ? err.message
+              : "Messages can only be sent after the recipient accepts your chat request.",
+          variant: "destructive",
+        });
+        return false;
+      } finally {
+        setSending(false);
+      }
+    },
+    [userId, tokenReady, insertMessageRow, toast],
+  );
+
+  const sendImageMessage = useCallback(
+    async ({
+      conversationId,
+      recipientId,
+      file,
+      caption,
+      replyToMessageId,
+    }: {
+      conversationId: string;
+      recipientId: string;
+      file: File;
+      caption?: string;
+      replyToMessageId?: string | null;
+    }) => {
+      if (!userId || !tokenReady || !conversationId || !recipientId) return false;
+      const mime = normalizeMime(file.type);
+      const ext = IMAGE_EXT_MAP[mime];
+      if (!ext) {
+        toast({
+          title: "Unsupported image format",
+          description: "Please upload a JPG, PNG, WebP, or GIF image.",
+          variant: "destructive",
+        });
+        return false;
+      }
+      if (file.size > MAX_DM_MEDIA_BYTES) {
+        toast({
+          title: "Image too large",
+          description: "Images must be under 10 MB.",
+          variant: "destructive",
+        });
+        return false;
+      }
+
+      setSending(true);
+      try {
+        const path = `${conversationId}/${userId}/${crypto.randomUUID()}.${ext}`;
+        const { error: uploadErr } = await supabase.storage
+          .from("dm-media")
+          .upload(path, file, { contentType: mime, upsert: false });
+        if (uploadErr) throw uploadErr;
+
+        await insertMessageRow({
+          conversation_id: conversationId,
+          sender_id: userId,
+          recipient_id: recipientId,
+          body: caption?.trim() || "Photo",
+          message_type: "image",
+          media_path: path,
+          media_mime: mime,
+          reply_to_message_id: replyToMessageId ?? null,
+        });
         return true;
       } catch (err) {
         toast({
-          title: "Message not sent",
+          title: "Could not send image",
           description: err instanceof Error ? err.message : "Please try again.",
           variant: "destructive",
         });
@@ -384,7 +855,359 @@ export function useDirectMessages(activeConversationId?: string | null) {
         setSending(false);
       }
     },
-    [userId, fetchSharedQuestionsMap, loadConversations, toast],
+    [userId, tokenReady, insertMessageRow, toast],
+  );
+
+  const sendVoiceMessage = useCallback(
+    async ({
+      conversationId,
+      recipientId,
+      blob,
+      mimeType,
+      durationSec,
+      replyToMessageId,
+    }: {
+      conversationId: string;
+      recipientId: string;
+      blob: Blob;
+      mimeType: string;
+      durationSec: number;
+      replyToMessageId?: string | null;
+    }) => {
+      if (!userId || !tokenReady || !conversationId || !recipientId) return false;
+      const mime = normalizeMime(mimeType) || "audio/webm";
+      const ext = AUDIO_EXT_MAP[mime] ?? "webm";
+      if (blob.size > MAX_DM_MEDIA_BYTES) {
+        toast({
+          title: "Voice note too large",
+          description: "Voice notes must be under 10 MB.",
+          variant: "destructive",
+        });
+        return false;
+      }
+
+      setSending(true);
+      try {
+        const path = `${conversationId}/${userId}/${crypto.randomUUID()}.${ext}`;
+        const { error: uploadErr } = await supabase.storage
+          .from("dm-media")
+          .upload(path, blob, { contentType: mime, upsert: false });
+        if (uploadErr) throw uploadErr;
+
+        const safeDuration = Math.max(1, Math.min(1800, Math.round(durationSec)));
+        await insertMessageRow({
+          conversation_id: conversationId,
+          sender_id: userId,
+          recipient_id: recipientId,
+          body: `Voice note (${safeDuration}s)`,
+          message_type: "voice",
+          media_path: path,
+          media_mime: mime,
+          media_duration_sec: safeDuration,
+          reply_to_message_id: replyToMessageId ?? null,
+        });
+        return true;
+      } catch (err) {
+        toast({
+          title: "Could not send voice note",
+          description: err instanceof Error ? err.message : "Please try again.",
+          variant: "destructive",
+        });
+        return false;
+      } finally {
+        setSending(false);
+      }
+    },
+    [userId, tokenReady, insertMessageRow, toast],
+  );
+
+  const sendDocumentMessage = useCallback(
+    async ({
+      conversationId,
+      recipientId,
+      file,
+      caption,
+      replyToMessageId,
+    }: {
+      conversationId: string;
+      recipientId: string;
+      file: File;
+      caption?: string;
+      replyToMessageId?: string | null;
+    }) => {
+      if (!userId || !tokenReady || !conversationId || !recipientId) return false;
+      const rawExt = file.name.split(".").pop()?.toLowerCase() ?? "";
+      const normalizedType = normalizeMime(file.type || "");
+      const extFromMime = normalizedType ? DOCUMENT_MIME_EXT_MAP[normalizedType] : undefined;
+      const safeExt = extFromMime ?? (DOCUMENT_EXT_MIME_MAP[rawExt] ? rawExt : undefined);
+      const safeMime =
+        (safeExt ? DOCUMENT_EXT_MIME_MAP[safeExt] : undefined) ||
+        (normalizedType && DOCUMENT_MIME_EXT_MAP[normalizedType] ? normalizedType : "");
+
+      if (!safeExt || !safeMime) {
+        toast({
+          title: "Unsupported document type",
+          description:
+            "Supported formats: PDF, Word (.doc/.docx), Excel (.xls/.xlsx), PowerPoint (.ppt/.pptx), TXT, CSV, RTF, and ZIP.",
+          variant: "destructive",
+        });
+        return false;
+      }
+
+      if (file.size > MAX_DM_DOC_BYTES) {
+        toast({
+          title: "Document too large",
+          description: "Documents must be 25 MB or smaller.",
+          variant: "destructive",
+        });
+        return false;
+      }
+
+      const safeFileName = sanitizeDocumentName(file.name);
+      setSending(true);
+      try {
+        const path = `${conversationId}/${userId}/${crypto.randomUUID()}.${safeExt}`;
+        const { error: uploadErr } = await supabase.storage
+          .from("dm-media")
+          .upload(path, file, { contentType: safeMime, upsert: false });
+        if (uploadErr) throw uploadErr;
+
+        await insertMessageRow({
+          conversation_id: conversationId,
+          sender_id: userId,
+          recipient_id: recipientId,
+          body: caption?.trim() || safeFileName,
+          message_type: "document",
+          media_path: path,
+          media_mime: safeMime,
+          media_name: safeFileName,
+          media_size_bytes: Math.max(0, Math.round(file.size)),
+          reply_to_message_id: replyToMessageId ?? null,
+        });
+        return true;
+      } catch (err) {
+        const typedErr = err as { code?: string; message?: string };
+        if (isMissingRelationError(typedErr)) {
+          setSchemaMissing(true);
+        } else {
+          toast({
+            title: "Could not send document",
+            description: err instanceof Error ? err.message : "Please try again.",
+            variant: "destructive",
+          });
+        }
+        return false;
+      } finally {
+        setSending(false);
+      }
+    },
+    [userId, tokenReady, insertMessageRow, toast],
+  );
+
+  const sendMeetingInvite = useCallback(
+    async ({
+      conversationId,
+      recipientId,
+      meeting,
+      replyToMessageId,
+    }: {
+      conversationId: string;
+      recipientId: string;
+      meeting: Omit<MeetingInviteData, "rsvps">;
+      replyToMessageId?: string | null;
+    }) => {
+      if (!userId || !tokenReady || !conversationId || !recipientId) return false;
+      setSending(true);
+      try {
+        const meetingData: MeetingInviteData = {
+          ...meeting,
+          rsvps: { [userId]: "accepted" },
+        };
+        await insertMessageRow({
+          conversation_id: conversationId,
+          sender_id: userId,
+          recipient_id: recipientId,
+          body: `Meeting: ${meeting.title}`,
+          message_type: "meeting",
+          meeting_data: meetingData,
+          reply_to_message_id: replyToMessageId ?? null,
+        });
+        return true;
+      } catch (err) {
+        toast({
+          title: "Could not send meeting invite",
+          description: err instanceof Error ? err.message : "Please try again.",
+          variant: "destructive",
+        });
+        return false;
+      } finally {
+        setSending(false);
+      }
+    },
+    [userId, tokenReady, insertMessageRow, toast],
+  );
+
+  const respondToMeetingInvite = useCallback(
+    async (messageId: string, response: MeetingRsvpStatus) => {
+      if (!userId || !tokenReady || !messageId) return false;
+      try {
+        const { data, error: rpcErr } = await supabase.rpc("respond_to_meeting_invite", {
+          p_message_id: messageId,
+          p_response: response,
+        });
+        if (rpcErr) throw rpcErr;
+        if (data) {
+          const updated = normalizeMessage(data as unknown as Record<string, unknown>);
+          setMessages((prev) =>
+            prev.map((m) => (m.id === updated.id ? { ...m, meeting_data: updated.meeting_data } : m)),
+          );
+        }
+        return true;
+      } catch (err) {
+        toast({
+          title: "Could not update RSVP",
+          description: err instanceof Error ? err.message : "Please try again.",
+          variant: "destructive",
+        });
+        return false;
+      }
+    },
+    [userId, tokenReady, toast],
+  );
+
+  const toggleReaction = useCallback(
+    async (messageId: string, emoji: string) => {
+      if (!userId || !tokenReady || !messageId || !emoji) return false;
+      const previous = messages;
+      // Optimistic reaction toggle
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id !== messageId) return m;
+          const nextReactions = { ...m.reactions };
+          const list = nextReactions[emoji] ? [...nextReactions[emoji]] : [];
+          if (list.includes(userId)) {
+            const filtered = list.filter((id) => id !== userId);
+            if (filtered.length === 0) delete nextReactions[emoji];
+            else nextReactions[emoji] = filtered;
+          } else {
+            nextReactions[emoji] = [...list, userId];
+          }
+          return { ...m, reactions: nextReactions };
+        }),
+      );
+
+      try {
+        const { data, error: rpcErr } = await supabase.rpc("toggle_dm_reaction", {
+          p_message_id: messageId,
+          p_emoji: emoji,
+        });
+        if (rpcErr) throw rpcErr;
+        if (data) {
+          const updated = normalizeMessage(data as unknown as Record<string, unknown>);
+          setMessages((prev) =>
+            prev.map((m) => (m.id === updated.id ? { ...m, reactions: updated.reactions } : m)),
+          );
+        }
+        return true;
+      } catch (err) {
+        setMessages(previous);
+        const typedErr = err as { code?: string; message?: string };
+        if (isMissingRelationError(typedErr)) {
+          setSchemaMissing(true);
+        } else {
+          toast({
+            title: "Could not update reaction",
+            description: err instanceof Error ? err.message : "Please try again.",
+            variant: "destructive",
+          });
+        }
+        return false;
+      }
+    },
+    [userId, tokenReady, messages, toast],
+  );
+
+  const toggleStar = useCallback(
+    async (messageId: string) => {
+      if (!userId || !tokenReady || !messageId) return false;
+      const previous = messages;
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id !== messageId) return m;
+          const exists = m.starred_by.includes(userId);
+          return {
+            ...m,
+            starred_by: exists
+              ? m.starred_by.filter((id) => id !== userId)
+              : [...m.starred_by, userId],
+          };
+        }),
+      );
+
+      try {
+        const { data, error: rpcErr } = await supabase.rpc("toggle_dm_star", {
+          p_message_id: messageId,
+        });
+        if (rpcErr) throw rpcErr;
+        if (data) {
+          const updated = normalizeMessage(data as unknown as Record<string, unknown>);
+          setMessages((prev) =>
+            prev.map((m) => (m.id === updated.id ? { ...m, starred_by: updated.starred_by } : m)),
+          );
+        }
+        return true;
+      } catch (err) {
+        setMessages(previous);
+        const typedErr = err as { code?: string; message?: string };
+        if (isMissingRelationError(typedErr)) {
+          setSchemaMissing(true);
+        } else {
+          toast({
+            title: "Could not star message",
+            description: err instanceof Error ? err.message : "Please try again.",
+            variant: "destructive",
+          });
+        }
+        return false;
+      }
+    },
+    [userId, tokenReady, messages, toast],
+  );
+
+  const deleteMessage = useCallback(
+    async (messageId: string) => {
+      if (!userId || !messageId) return false;
+      const previous = messages;
+      const target = messages.find((m) => m.id === messageId);
+      setMessages((prev) => prev.filter((m) => m.id !== messageId));
+      try {
+        const { error: delErr } = await supabase
+          .from("direct_messages")
+          .delete()
+          .eq("id", messageId)
+          .eq("sender_id", userId);
+        if (delErr) throw delErr;
+        if (target?.media_path) {
+          void supabase.storage.from("dm-media").remove([target.media_path]);
+        }
+        void loadConversations();
+        return true;
+      } catch (err) {
+        setMessages(previous);
+        const typedErr = err as { code?: string; message?: string };
+        if (isMissingRelationError(typedErr)) {
+          setSchemaMissing(true);
+          return false;
+        }
+        toast({
+          title: "Could not delete message",
+          description: err instanceof Error ? err.message : "Please try again.",
+          variant: "destructive",
+        });
+        return false;
+      }
+    },
+    [userId, messages, loadConversations, toast],
   );
 
   const conversations: DirectConversationItem[] = useMemo(() => {
@@ -400,20 +1223,42 @@ export function useDirectMessages(activeConversationId?: string | null) {
     });
   }, [rawConversations, userId, profilesMap, unreadMap]);
 
+  const pendingIncomingCount = useMemo(() => {
+    if (!userId) return 0;
+    return conversations.filter((c) => c.status === "pending" && c.requested_by !== userId).length;
+  }, [conversations, userId]);
+
   const totalUnreadCount = useMemo(
-    () => Object.values(unreadMap).reduce((sum, count) => sum + count, 0),
-    [unreadMap],
+    () =>
+      Object.values(unreadMap).reduce((sum, count) => sum + count, 0) + pendingIncomingCount,
+    [unreadMap, pendingIncomingCount],
   );
 
   return {
     conversations,
     messages,
     totalUnreadCount,
+    pendingIncomingCount,
     loadingConversations,
     loadingMessages,
     sending,
+    respondingRequestId,
+    error,
+    schemaMissing,
+    onlineUserIds,
+    typingFromUserIds,
+    setTypingTo,
     openConversationWith,
+    respondToChatRequest,
     sendMessage,
+    sendImageMessage,
+    sendVoiceMessage,
+    sendDocumentMessage,
+    sendMeetingInvite,
+    respondToMeetingInvite,
+    toggleReaction,
+    toggleStar,
+    deleteMessage,
     markConversationRead,
     refreshConversations: loadConversations,
   };
@@ -421,28 +1266,50 @@ export function useDirectMessages(activeConversationId?: string | null) {
 
 export function useUnreadDmCount() {
   const { user, isSignedIn } = useUser();
+  const tokenReady = useClerkTokenReady();
   const userId = user?.id ?? null;
   const [count, setCount] = useState(0);
+  const [schemaMissing, setSchemaMissing] = useState(false);
 
   const refresh = useCallback(async () => {
-    if (!isSignedIn || !userId) {
-      setCount(0);
+    if (!isSignedIn || !userId || !tokenReady) {
+      if (!isSignedIn) {
+        setCount(0);
+        setSchemaMissing(false);
+      }
       return;
     }
-    const { count: unread } = await supabase
-      .from("direct_messages")
-      .select("*", { count: "exact", head: true })
-      .eq("recipient_id", userId)
-      .is("read_at", null);
-    setCount(unread ?? 0);
-  }, [isSignedIn, userId]);
+    const [{ count: unread, error: msgErr }, { count: pendingReq, error: reqErr }] =
+      await Promise.all([
+        supabase
+          .from("direct_messages")
+          .select("*", { count: "exact", head: true })
+          .eq("recipient_id", userId)
+          .is("read_at", null),
+        supabase
+          .from("direct_conversations")
+          .select("*", { count: "exact", head: true })
+          .or(`participant_a.eq.${userId},participant_b.eq.${userId}`)
+          .eq("status", "pending")
+          .neq("requested_by", userId),
+      ]);
+
+    if (msgErr || reqErr) {
+      if (isMissingRelationError(msgErr || reqErr)) {
+        setSchemaMissing(true);
+      }
+      return;
+    }
+    setSchemaMissing(false);
+    setCount((unread ?? 0) + (pendingReq ?? 0));
+  }, [isSignedIn, userId, tokenReady]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || !tokenReady || schemaMissing) return;
     const channel = supabase
       .channel(`dm-unread-${userId}`)
       .on(
@@ -457,11 +1324,22 @@ export function useUnreadDmCount() {
           void refresh();
         },
       )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "direct_conversations",
+        },
+        () => {
+          void refresh();
+        },
+      )
       .subscribe();
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [userId, refresh]);
+  }, [userId, tokenReady, schemaMissing, refresh]);
 
   return count;
 }

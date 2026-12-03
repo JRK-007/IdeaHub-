@@ -3459,8 +3459,11 @@ export type Database = {
           author_id: string
           body: string
           created_at: string
+          downvotes_count: number
+          followers_count: number
           id: string
           is_hidden: boolean
+          post_type: string
           tags: string[]
           title: string
           topic: string
@@ -3473,8 +3476,11 @@ export type Database = {
           author_id: string
           body?: string
           created_at?: string
+          downvotes_count?: number
+          followers_count?: number
           id?: string
           is_hidden?: boolean
+          post_type?: string
           tags?: string[]
           title: string
           topic?: string
@@ -3487,8 +3493,11 @@ export type Database = {
           author_id?: string
           body?: string
           created_at?: string
+          downvotes_count?: number
+          followers_count?: number
           id?: string
           is_hidden?: boolean
+          post_type?: string
           tags?: string[]
           title?: string
           topic?: string
@@ -3499,9 +3508,12 @@ export type Database = {
       }
       qa_answers: {
         Row: {
+          author_credential: string | null
           author_id: string
           body: string
+          comments_count: number
           created_at: string
+          downvotes_count: number
           id: string
           is_accepted: boolean
           is_hidden: boolean
@@ -3510,9 +3522,12 @@ export type Database = {
           upvotes_count: number
         }
         Insert: {
+          author_credential?: string | null
           author_id: string
           body: string
+          comments_count?: number
           created_at?: string
+          downvotes_count?: number
           id?: string
           is_accepted?: boolean
           is_hidden?: boolean
@@ -3521,9 +3536,12 @@ export type Database = {
           upvotes_count?: number
         }
         Update: {
+          author_credential?: string | null
           author_id?: string
           body?: string
+          comments_count?: number
           created_at?: string
+          downvotes_count?: number
           id?: string
           is_accepted?: boolean
           is_hidden?: boolean
@@ -3567,6 +3585,32 @@ export type Database = {
           },
         ]
       }
+      qa_question_downvotes: {
+        Row: {
+          created_at: string
+          question_id: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          question_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          question_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "qa_question_downvotes_question_id_fkey"
+            columns: ["question_id"]
+            isOneToOne: false
+            referencedRelation: "qa_questions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       qa_answer_upvotes: {
         Row: {
           answer_id: string
@@ -3593,9 +3637,180 @@ export type Database = {
           },
         ]
       }
-      direct_conversations: {
+      qa_answer_downvotes: {
+        Row: {
+          answer_id: string
+          created_at: string
+          user_id: string
+        }
+        Insert: {
+          answer_id: string
+          created_at?: string
+          user_id: string
+        }
+        Update: {
+          answer_id?: string
+          created_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "qa_answer_downvotes_answer_id_fkey"
+            columns: ["answer_id"]
+            isOneToOne: false
+            referencedRelation: "qa_answers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      qa_answer_comments: {
+        Row: {
+          answer_id: string
+          author_id: string
+          body: string
+          created_at: string
+          id: string
+          is_hidden: boolean
+          updated_at: string
+        }
+        Insert: {
+          answer_id: string
+          author_id: string
+          body: string
+          created_at?: string
+          id?: string
+          is_hidden?: boolean
+          updated_at?: string
+        }
+        Update: {
+          answer_id?: string
+          author_id?: string
+          body?: string
+          created_at?: string
+          id?: string
+          is_hidden?: boolean
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "qa_answer_comments_answer_id_fkey"
+            columns: ["answer_id"]
+            isOneToOne: false
+            referencedRelation: "qa_answers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      qa_bookmarks: {
         Row: {
           created_at: string
+          question_id: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          question_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          question_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "qa_bookmarks_question_id_fkey"
+            columns: ["question_id"]
+            isOneToOne: false
+            referencedRelation: "qa_questions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      qa_question_follows: {
+        Row: {
+          created_at: string
+          question_id: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          question_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          question_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "qa_question_follows_question_id_fkey"
+            columns: ["question_id"]
+            isOneToOne: false
+            referencedRelation: "qa_questions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      qa_topic_follows: {
+        Row: {
+          created_at: string
+          topic: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          topic: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          topic?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      qa_answer_requests: {
+        Row: {
+          created_at: string
+          id: string
+          question_id: string
+          requested_user_id: string
+          requester_id: string
+          status: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          question_id: string
+          requested_user_id: string
+          requester_id: string
+          status?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          question_id?: string
+          requested_user_id?: string
+          requester_id?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "qa_answer_requests_question_id_fkey"
+            columns: ["question_id"]
+            isOneToOne: false
+            referencedRelation: "qa_questions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      direct_conversations: {
+        Row: {
+          accepted_at: string | null
+          created_at: string
+          declined_at: string | null
           id: string
           last_message_at: string
           last_message_sender_id: string | null
@@ -3603,9 +3818,14 @@ export type Database = {
           participant_a: string
           participant_b: string
           participant_pair: string
+          request_note: string | null
+          requested_by: string | null
+          status: string
         }
         Insert: {
+          accepted_at?: string | null
           created_at?: string
+          declined_at?: string | null
           id?: string
           last_message_at?: string
           last_message_sender_id?: string | null
@@ -3613,9 +3833,14 @@ export type Database = {
           participant_a: string
           participant_b: string
           participant_pair?: string
+          request_note?: string | null
+          requested_by?: string | null
+          status?: string
         }
         Update: {
+          accepted_at?: string | null
           created_at?: string
+          declined_at?: string | null
           id?: string
           last_message_at?: string
           last_message_sender_id?: string | null
@@ -3623,6 +3848,9 @@ export type Database = {
           participant_a?: string
           participant_b?: string
           participant_pair?: string
+          request_note?: string | null
+          requested_by?: string | null
+          status?: string
         }
         Relationships: []
       }
@@ -3632,30 +3860,60 @@ export type Database = {
           conversation_id: string
           created_at: string
           id: string
+          media_duration_sec: number | null
+          media_mime: string | null
+          media_name: string | null
+          media_path: string | null
+          media_size_bytes: number | null
+          meeting_data: Json | null
+          message_type: string
+          reactions: Json
           read_at: string | null
           recipient_id: string
+          reply_to_message_id: string | null
           sender_id: string
           shared_question_id: string | null
+          starred_by: string[]
         }
         Insert: {
           body: string
           conversation_id: string
           created_at?: string
           id?: string
+          media_duration_sec?: number | null
+          media_mime?: string | null
+          media_name?: string | null
+          media_path?: string | null
+          media_size_bytes?: number | null
+          meeting_data?: Json | null
+          message_type?: string
+          reactions?: Json
           read_at?: string | null
           recipient_id: string
+          reply_to_message_id?: string | null
           sender_id: string
           shared_question_id?: string | null
+          starred_by?: string[]
         }
         Update: {
           body?: string
           conversation_id?: string
           created_at?: string
           id?: string
+          media_duration_sec?: number | null
+          media_mime?: string | null
+          media_name?: string | null
+          media_path?: string | null
+          media_size_bytes?: number | null
+          meeting_data?: Json | null
+          message_type?: string
+          reactions?: Json
           read_at?: string | null
           recipient_id?: string
+          reply_to_message_id?: string | null
           sender_id?: string
           shared_question_id?: string | null
+          starred_by?: string[]
         }
         Relationships: [
           {
@@ -3685,6 +3943,7 @@ export type Database = {
           education: Json | null
           experience: Json | null
           expertise: string[] | null
+          is_admin: boolean | null
           location: string | null
           professional_links: Json | null
           social_links: Json | null
@@ -3698,10 +3957,16 @@ export type Database = {
         Args: { p_answer_id: string; p_question_id: string }
         Returns: boolean
       }
+      is_account_admin: {
+        Args: { p_user_id: string }
+        Returns: boolean
+      }
       get_or_create_direct_conversation: {
-        Args: { p_other_user_id: string }
+        Args: { p_other_user_id: string; p_request_note?: string }
         Returns: {
+          accepted_at: string | null
           created_at: string
+          declined_at: string | null
           id: string
           last_message_at: string
           last_message_sender_id: string | null
@@ -3709,6 +3974,96 @@ export type Database = {
           participant_a: string
           participant_b: string
           participant_pair: string
+          request_note: string | null
+          requested_by: string | null
+          status: string
+        }
+      }
+      respond_to_chat_request: {
+        Args: { p_accept: boolean; p_conversation_id: string }
+        Returns: {
+          accepted_at: string | null
+          created_at: string
+          declined_at: string | null
+          id: string
+          last_message_at: string
+          last_message_sender_id: string | null
+          last_message_text: string | null
+          participant_a: string
+          participant_b: string
+          participant_pair: string
+          request_note: string | null
+          requested_by: string | null
+          status: string
+        }
+      }
+      respond_to_meeting_invite: {
+        Args: { p_message_id: string; p_response: string }
+        Returns: {
+          body: string
+          conversation_id: string
+          created_at: string
+          id: string
+          media_duration_sec: number | null
+          media_mime: string | null
+          media_name: string | null
+          media_path: string | null
+          media_size_bytes: number | null
+          meeting_data: Json | null
+          message_type: string
+          reactions: Json
+          read_at: string | null
+          recipient_id: string
+          reply_to_message_id: string | null
+          sender_id: string
+          shared_question_id: string | null
+          starred_by: string[]
+        }
+      }
+      toggle_dm_reaction: {
+        Args: { p_emoji: string; p_message_id: string }
+        Returns: {
+          body: string
+          conversation_id: string
+          created_at: string
+          id: string
+          media_duration_sec: number | null
+          media_mime: string | null
+          media_name: string | null
+          media_path: string | null
+          media_size_bytes: number | null
+          meeting_data: Json | null
+          message_type: string
+          reactions: Json
+          read_at: string | null
+          recipient_id: string
+          reply_to_message_id: string | null
+          sender_id: string
+          shared_question_id: string | null
+          starred_by: string[]
+        }
+      }
+      toggle_dm_star: {
+        Args: { p_message_id: string }
+        Returns: {
+          body: string
+          conversation_id: string
+          created_at: string
+          id: string
+          media_duration_sec: number | null
+          media_mime: string | null
+          media_name: string | null
+          media_path: string | null
+          media_size_bytes: number | null
+          meeting_data: Json | null
+          message_type: string
+          reactions: Json
+          read_at: string | null
+          recipient_id: string
+          reply_to_message_id: string | null
+          sender_id: string
+          shared_question_id: string | null
+          starred_by: string[]
         }
       }
       award_coins: {

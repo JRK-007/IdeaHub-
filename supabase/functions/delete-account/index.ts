@@ -628,12 +628,26 @@ Deno.serve(async (req) => {
     );
     await removeStoragePaths(supa, "user-backgrounds", backgroundPaths);
 
-    const [removedAvatars, removedResumes, removedPostMedia, removedStudyMaterials] = await Promise.all([
-      removeStoragePaths(supa, "avatars", ownOnly(avatarPaths)),
-      removeStoragePaths(supa, "resumes", ownOnly(resumePaths)),
-      removeStoragePaths(supa, "post-media", ownPostMedia),
-      removeStoragePaths(supa, "study-materials", ownOnly(studyMaterialPaths)),
-    ]);
+    // Clean dm-media files uploaded by this user (<conversation_id>/<user_id>/...)
+    const dmMediaPaths = new Set<string>();
+    const { data: userConvos } = await supa
+      .from("direct_conversations")
+      .select("id")
+      .or(`participant_a.eq.${userId},participant_b.eq.${userId}`);
+    for (const c of userConvos ?? []) {
+      const files = await listBucketPrefixFiles(supa, "dm-media", `${c.id as string}/${userId}`);
+      files.forEach((p) => dmMediaPaths.add(p));
+    }
+
+    const [removedAvatars, removedResumes, removedPostMedia, removedStudyMaterials, removedDmMedia] =
+      await Promise.all([
+        removeStoragePaths(supa, "avatars", ownOnly(avatarPaths)),
+        removeStoragePaths(supa, "resumes", ownOnly(resumePaths)),
+        removeStoragePaths(supa, "post-media", ownPostMedia),
+        removeStoragePaths(supa, "study-materials", ownOnly(studyMaterialPaths)),
+        removeStoragePaths(supa, "dm-media", dmMediaPaths),
+      ]);
+    void removedDmMedia;
 
     // 6. Delete all user-owned database rows
     const userPostIds = (userPosts ?? []).map((p) => p.id as string);
@@ -745,6 +759,14 @@ Deno.serve(async (req) => {
     await deleteRowsByEq(supa, "direct_messages", "recipient_id", userId, true);
     await deleteRowsByEq(supa, "direct_conversations", "participant_a", userId, true);
     await deleteRowsByEq(supa, "direct_conversations", "participant_b", userId, true);
+    await deleteRowsByEq(supa, "qa_answer_comments", "author_id", userId, true);
+    await deleteRowsByEq(supa, "qa_bookmarks", "user_id", userId, true);
+    await deleteRowsByEq(supa, "qa_question_follows", "user_id", userId, true);
+    await deleteRowsByEq(supa, "qa_topic_follows", "user_id", userId, true);
+    await deleteRowsByEq(supa, "qa_answer_requests", "requester_id", userId, true);
+    await deleteRowsByEq(supa, "qa_answer_requests", "requested_user_id", userId, true);
+    await deleteRowsByEq(supa, "qa_question_downvotes", "user_id", userId, true);
+    await deleteRowsByEq(supa, "qa_answer_downvotes", "user_id", userId, true);
     await deleteRowsByEq(supa, "qa_question_upvotes", "user_id", userId, true);
     await deleteRowsByEq(supa, "qa_answer_upvotes", "user_id", userId, true);
     await deleteRowsByEq(supa, "qa_answers", "author_id", userId, true);
