@@ -17,6 +17,8 @@ export interface MeetingInviteData {
   duration_min: number;
   call_type: "video" | "audio";
   room_url: string;
+  community_id?: string;
+  community_name?: string;
   notes?: string;
   rsvps?: Record<string, MeetingRsvpStatus>;
 }
@@ -198,12 +200,22 @@ const MESSAGE_SELECT =
 const CONVO_SELECT =
   "id, participant_a, participant_b, status, requested_by, request_note, accepted_at, declined_at, last_message_text, last_message_at, last_message_sender_id";
 
-export function useDirectMessages(activeConversationId?: string | null) {
+export interface DirectMessagePrivacyOptions {
+  showOnlineStatus?: boolean;
+  readReceiptsEnabled?: boolean;
+}
+
+export function useDirectMessages(
+  activeConversationId?: string | null,
+  options?: DirectMessagePrivacyOptions,
+) {
   const { user, isLoaded, isSignedIn } = useUser();
   const viewerIsAdmin = useIsAdmin();
   const tokenReady = useClerkTokenReady();
   const { toast } = useToast();
   const userId = user?.id ?? null;
+  const showOnlineStatus = options?.showOnlineStatus ?? true;
+  const readReceiptsEnabled = options?.readReceiptsEnabled ?? true;
 
   const [rawConversations, setRawConversations] = useState<DirectConversationRow[]>([]);
   const [profilesMap, setProfilesMap] = useState<Record<string, SocialMemberProfile>>({});
@@ -213,8 +225,12 @@ export function useDirectMessages(activeConversationId?: string | null) {
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [sending, setSending] = useState(false);
   const [respondingRequestId, setRespondingRequestId] = useState<string | null>(null);
+  const [deletingConversationId, setDeletingConversationId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [schemaMissing, setSchemaMissing] = useState(false);
+
+  // Track conversations viewed while read receipts are disabled so unread badge stays cleared locally
+  const locallyReadConvoIdsRef = useRef<Set<string>>(new Set());
 
   // Realtime Presence: online members & live typing indicators
   const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(new Set());
@@ -282,7 +298,9 @@ export function useDirectMessages(activeConversationId?: string | null) {
 
       const counts: Record<string, number> = {};
       for (const row of unreadRows ?? []) {
-        counts[row.conversation_id] = (counts[row.conversation_id] ?? 0) + 1;
+        if (!locallyReadConvoIdsRef.current.has(row.conversation_id)) {
+          counts[row.conversation_id] = (counts[row.conversation_id] ?? 0) + 1;
+        }
       }
       setUnreadMap(counts);
 
@@ -337,16 +355,18 @@ export function useDirectMessages(activeConversationId?: string | null) {
     const syncPresenceState = () => {
       const state = channel.presenceState<{
         user_id?: string;
+        online?: boolean;
         typing_to?: string | null;
       }>();
       const nextOnline = new Set<string>();
       const nextTyping = new Set<string>();
       for (const [key, presences] of Object.entries(state)) {
-        if (key && key !== userId) nextOnline.add(key);
         for (const p of presences) {
           const uid = p.user_id || key;
           if (uid && uid !== userId) {
-            nextOnline.add(uid);
+            if (p.online !== false) {
+              nextOnline.add(uid);
+            }
             if (p.typing_to === userId) {
               nextTyping.add(uid);
             }
@@ -365,6 +385,7 @@ export function useDirectMessages(activeConversationId?: string | null) {
         if (status === "SUBSCRIBED") {
           await channel.track({
             user_id: userId,
+            online: showOnlineStatus,
             online_at: new Date().toISOString(),
             typing_to: null,
           });
@@ -377,7 +398,7 @@ export function useDirectMessages(activeConversationId?: string | null) {
       presenceChannelRef.current = null;
       void supabase.removeChannel(channel);
     };
-  }, [userId, tokenReady]);
+  }, [userId, tokenReady, showOnlineStatus]);
 
   const setTypingTo = useCallback(
     (recipientId: string | null) => {
@@ -385,18 +406,22 @@ export function useDirectMessages(activeConversationId?: string | null) {
       if (!ch || !userId) return;
       void ch.track({
         user_id: userId,
+        online: showOnlineStatus,
         online_at: new Date().toISOString(),
         typing_to: recipientId,
       });
     },
-    [userId],
+    [userId, showOnlineStatus],
   );
 
   const markConversationRead = useCallback(
     async (conversationId: string) => {
       if (!userId || !tokenReady || !conversationId) return;
-      const nowIso = new Date().toISOString();
+      locallyReadConvoIdsRef.current.add(conversationId);
       setUnreadMap((prev) => ({ ...prev, [conversationId]: 0 }));
+      if (!readReceiptsEnabled) return;
+
+      const nowIso = new Date().toISOString();
       setMessages((prev) =>
         prev.map((m) =>
           m.conversation_id === conversationId && m.recipient_id === userId && !m.read_at
@@ -411,7 +436,7 @@ export function useDirectMessages(activeConversationId?: string | null) {
         .eq("recipient_id", userId)
         .is("read_at", null);
     },
-    [userId, tokenReady],
+    [userId, tokenReady, readReceiptsEnabled],
   );
 
   const loadMessagesForConversation = useCallback(
@@ -1210,6 +1235,55 @@ export function useDirectMessages(activeConversationId?: string | null) {
     [userId, messages, loadConversations, toast],
   );
 
+  const deleteConversation = useCallback(
+    async (conversationId: string) => {
+      if (!userId || !tokenReady || !conversationId) return false;
+      setDeletingConversationId(conversationId);
+      try {
+        const { error: rpcErr } = await supabase.rpc("delete_direct_conversation", {
+          p_conversation_id: conversationId,
+        });
+        if (rpcErr) throw rpcErr;
+
+        locallyReadConvoIdsRef.current.delete(conversationId);
+        setRawConversations((prev) => prev.filter((c) => c.id !== conversationId));
+        setUnreadMap((prev) => {
+          const next = { ...prev };
+          delete next[conversationId];
+          return next;
+        });
+        if (conversationId === activeConversationId) {
+          setMessages([]);
+        }
+        toast({
+          title: "Chat deleted",
+          description: "This conversation has been removed from your chat list.",
+        });
+        return true;
+      } catch (err) {
+        const typedErr = err as { code?: string; message?: string };
+        if (isMissingRelationError(typedErr)) {
+          setSchemaMissing(true);
+          toast({
+            title: "Migration needed",
+            description: "Apply the latest SQL migration to enable Delete Chat.",
+            variant: "destructive",
+          });
+          return false;
+        }
+        toast({
+          title: "Could not delete chat",
+          description: err instanceof Error ? err.message : "Please try again.",
+          variant: "destructive",
+        });
+        return false;
+      } finally {
+        setDeletingConversationId(null);
+      }
+    },
+    [userId, tokenReady, activeConversationId, toast],
+  );
+
   const conversations: DirectConversationItem[] = useMemo(() => {
     if (!userId) return [];
     return rawConversations.map((c) => {
@@ -1243,6 +1317,7 @@ export function useDirectMessages(activeConversationId?: string | null) {
     loadingMessages,
     sending,
     respondingRequestId,
+    deletingConversationId,
     error,
     schemaMissing,
     onlineUserIds,
@@ -1250,6 +1325,7 @@ export function useDirectMessages(activeConversationId?: string | null) {
     setTypingTo,
     openConversationWith,
     respondToChatRequest,
+    deleteConversation,
     sendMessage,
     sendImageMessage,
     sendVoiceMessage,

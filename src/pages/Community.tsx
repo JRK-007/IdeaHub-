@@ -53,13 +53,16 @@ import {
   Image as ImageIcon,
   Loader2,
   MessageSquare,
+  Phone,
   Send,
   Settings,
   Shield,
   Trash2,
   UserPlus,
   Users,
+  Video,
 } from 'lucide-react';
+import { generateMeetRoomCode } from '@/components/social/chatCalendarUtils';
 
 interface CommunityData {
   id: string;
@@ -182,6 +185,7 @@ const Community = () => {
     userId: string;
     name: string;
   } | null>(null);
+  const [startingCallMode, setStartingCallMode] = useState<'video' | 'audio' | null>(null);
 
   const MAX_MEDIA = 4;
   const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
@@ -682,6 +686,44 @@ const Community = () => {
     }
   };
 
+  const handleStartCommunityCall = async (mode: 'video' | 'audio') => {
+    if (!community || !user || !isMember || isSuspended) return;
+    await requirePolicyAcceptance(
+      mode === 'audio' ? 'start a community voice call' : 'start a community video call',
+      async () => {
+        setStartingCallMode(mode);
+        try {
+          const code = generateMeetRoomCode(community.id);
+          const { error } = await supabase.rpc('create_community_meet_room', {
+            p_room_id: code,
+            p_community_id: community.id,
+            p_title: `${community.name} ${mode === 'audio' ? 'Voice Call' : 'Video Meet'}`.slice(
+              0,
+              140,
+            ),
+            p_call_type: mode,
+          });
+          if (
+            error &&
+            !error.message?.toLowerCase().includes('function') &&
+            !error.message?.toLowerCase().includes('does not exist')
+          ) {
+            throw error;
+          }
+          navigate(`/meet/${code}?mode=${mode}`);
+        } catch (err) {
+          toast({
+            title: 'Could not start community call',
+            description: err instanceof Error ? err.message : 'Please try again.',
+            variant: 'destructive',
+          });
+        } finally {
+          setStartingCallMode(null);
+        }
+      },
+    );
+  };
+
   const visiblePosts = posts.filter((p) => !isBlocked(p.user_id));
   const visibleMembers = members.filter((m) => !isBlocked(m.user_id));
 
@@ -852,6 +894,34 @@ const Community = () => {
                   )
                 ) : (
                   <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={isSuspended || startingCallMode !== null}
+                      onClick={() => void handleStartCommunityCall('video')}
+                      className="gap-1.5"
+                    >
+                      {startingCallMode === 'video' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Video className="h-3.5 w-3.5 text-emerald-500" />
+                      )}
+                      Video Meet
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={isSuspended || startingCallMode !== null}
+                      onClick={() => void handleStartCommunityCall('audio')}
+                      className="gap-1.5"
+                    >
+                      {startingCallMode === 'audio' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Phone className="h-3.5 w-3.5 text-emerald-500" />
+                      )}
+                      Voice Call
+                    </Button>
                     {canAdmin && (
                       <Badge className="bg-yellow-100 text-yellow-800 border-yellow-200 dark:bg-yellow-900/30 dark:text-yellow-400 dark:border-yellow-800">
                         <Crown className="h-3 w-3 mr-1" />

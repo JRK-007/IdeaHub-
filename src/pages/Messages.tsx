@@ -10,6 +10,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useSocialGraph } from "@/hooks/useSocialGraph";
 import { useDirectMessages } from "@/hooks/useDirectMessages";
+import { useChatPreferences } from "@/hooks/useChatPreferences";
+import { useOfficialGuidelinesGroup } from "@/hooks/useOfficialGuidelinesGroup";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { useClerkTokenReady } from "@/integrations/supabase/clerkToken";
 import { WhatsAppChatPane } from "@/components/social/WhatsAppChatPane";
@@ -33,6 +35,7 @@ import socialMigrationSql from "../../supabase/migrations/20260824000000_quora_w
 import chatFeaturesMigrationSql from "../../supabase/migrations/20260825000000_chat_requests_media_voice_meetings.sql?raw";
 import fullQuoraWhatsappSql from "../../supabase/migrations/20260826000000_quora_full_whatsapp_ux.sql?raw";
 import docsMeetAdminLockSql from "../../supabase/migrations/20260827000000_docs_meet_admin_chat_lock.sql?raw";
+import deleteChatCommunityMeetGroupSql from "../../supabase/migrations/20260828000000_delete_chat_community_meet_guidelines_group.sql?raw";
 import { useToast } from "@/components/ui/use-toast";
 
 type ConnectTab = "chats" | "qa" | "people";
@@ -55,6 +58,9 @@ const Messages = () => {
 
   const [activeTab, setActiveTab] = useState<ConnectTab>(initialTab);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [selectedOfficialChannel, setSelectedOfficialChannel] = useState(
+    searchParams.get("channel") === "guidelines",
+  );
   const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(
     searchParams.get("q"),
   );
@@ -83,6 +89,9 @@ const Messages = () => {
     refresh: refreshGraph,
   } = useSocialGraph();
 
+  const chatPrefs = useChatPreferences();
+  const officialGroup = useOfficialGuidelinesGroup();
+
   const {
     conversations,
     messages,
@@ -91,6 +100,7 @@ const Messages = () => {
     loadingMessages,
     sending,
     respondingRequestId,
+    deletingConversationId,
     error: dmError,
     schemaMissing: dmSchemaMissing,
     onlineUserIds,
@@ -98,6 +108,7 @@ const Messages = () => {
     setTypingTo,
     openConversationWith,
     respondToChatRequest,
+    deleteConversation,
     sendMessage,
     sendImageMessage,
     sendVoiceMessage,
@@ -108,10 +119,18 @@ const Messages = () => {
     toggleStar,
     deleteMessage,
     refreshConversations,
-  } = useDirectMessages(activeConversationId);
+  } = useDirectMessages(activeConversationId, {
+    showOnlineStatus: chatPrefs.prefs.show_online_status,
+    readReceiptsEnabled: chatPrefs.prefs.read_receipts_enabled,
+  });
 
   const tokenReady = useClerkTokenReady();
-  const hasSchemaMissing = graphSchemaMissing || dmSchemaMissing || qaSchemaMissing;
+  const hasSchemaMissing =
+    graphSchemaMissing ||
+    dmSchemaMissing ||
+    qaSchemaMissing ||
+    chatPrefs.schemaMissing ||
+    officialGroup.schemaMissing;
   const activeError = graphError || dmError;
 
   const handleOpenChatWithUser = useCallback(
@@ -131,6 +150,7 @@ const Messages = () => {
         return;
       }
       setActiveTab("chats");
+      setSelectedOfficialChannel(false);
       const convo = await openConversationWith(targetUserId);
       if (convo) {
         setActiveConversationId(convo.id);
@@ -139,11 +159,17 @@ const Messages = () => {
     [viewerIsAdmin, dmSchemaMissing, openConversationWith, toast],
   );
 
-  // Sync URL query params (?tab=..., ?chat=<userId>, ?q=<questionId>, ?shareQuestion=<questionId>)
+  // Sync URL query params (?tab=..., ?chat=<userId>, ?channel=guidelines, ?q=<questionId>, ?shareQuestion=<questionId>)
   useEffect(() => {
     const t = searchParams.get("tab");
     if (t === "chats" || t === "qa" || t === "people") {
       setActiveTab(t);
+    }
+    const channelParam = searchParams.get("channel");
+    if (channelParam === "guidelines") {
+      setActiveTab("chats");
+      setSelectedOfficialChannel(true);
+      setActiveConversationId(null);
     }
     const qParam = searchParams.get("q");
     if (qParam) {
@@ -154,6 +180,7 @@ const Messages = () => {
     if (shareParam) {
       setPendingShareQuestionId(shareParam);
       setActiveTab("chats");
+      setSelectedOfficialChannel(false);
     }
   }, [searchParams]);
 
@@ -168,7 +195,7 @@ const Messages = () => {
 
   const handleCopyMigrationSql = useCallback(async () => {
     try {
-      const combinedSql = `${socialMigrationSql.trim()}\n\n${chatFeaturesMigrationSql.trim()}\n\n${fullQuoraWhatsappSql.trim()}\n\n${docsMeetAdminLockSql.trim()}\n`;
+      const combinedSql = `${socialMigrationSql.trim()}\n\n${chatFeaturesMigrationSql.trim()}\n\n${fullQuoraWhatsappSql.trim()}\n\n${docsMeetAdminLockSql.trim()}\n\n${deleteChatCommunityMeetGroupSql.trim()}\n`;
       await navigator.clipboard.writeText(combinedSql);
       setCopiedSql(true);
       toast({
@@ -180,7 +207,7 @@ const Messages = () => {
       toast({
         title: "Could not copy automatically",
         description:
-          "Run supabase/migrations/20260824000000 through 20260827000000 in Supabase SQL Editor.",
+          "Run supabase/migrations/20260824000000 through 20260828000000 in Supabase SQL Editor.",
       });
     }
   }, [toast]);
@@ -201,6 +228,7 @@ const Messages = () => {
     let cancelled = false;
     (async () => {
       setActiveTab("chats");
+      setSelectedOfficialChannel(false);
       const convo = await openConversationWith(chatTargetParam);
       if (!cancelled && convo) {
         setActiveConversationId(convo.id);
@@ -399,6 +427,8 @@ const Messages = () => {
                     setQaSchemaMissing(false);
                     void refreshGraph();
                     void refreshConversations();
+                    void chatPrefs.refresh();
+                    void officialGroup.refresh();
                   }}
                 >
                   Retry
@@ -432,10 +462,44 @@ const Messages = () => {
             conversations={conversations}
             messages={messages}
             activeConversationId={activeConversationId}
-            onSelectConversation={setActiveConversationId}
+            onSelectConversation={(id) => {
+              if (id) setSelectedOfficialChannel(false);
+              setActiveConversationId(id);
+            }}
             onOpenChatWithUser={handleOpenChatWithUser}
             onRespondToChatRequest={respondToChatRequest}
             respondingRequestId={respondingRequestId}
+            onDeleteConversation={deleteConversation}
+            deletingConversationId={deletingConversationId}
+            selectedOfficialChannel={selectedOfficialChannel}
+            onSelectOfficialChannel={(selected) => {
+              setSelectedOfficialChannel(selected);
+              if (selected) setActiveConversationId(null);
+            }}
+            chatPrefsProps={{
+              prefs: chatPrefs.prefs,
+              profile: chatPrefs.profile,
+              savingPrefs: chatPrefs.savingPrefs,
+              savingProfile: chatPrefs.savingProfile,
+              onUpdateChatPrefs: chatPrefs.updateChatPrefs,
+              onUpdateProfileDetails: chatPrefs.updateProfileDetails,
+              onUpdateProfileAvatar: chatPrefs.updateProfileAvatar,
+            }}
+            officialGroupProps={{
+              group: officialGroup.group,
+              owners: officialGroup.owners,
+              posts: officialGroup.posts,
+              followerCount: officialGroup.followerCount,
+              isFollowing: officialGroup.isFollowing,
+              isAdmin: officialGroup.isAdmin,
+              loading: officialGroup.loading,
+              togglingFollow: officialGroup.togglingFollow,
+              publishing: officialGroup.publishing,
+              schemaMissing: officialGroup.schemaMissing,
+              onToggleFollow: officialGroup.toggleFollow,
+              onPublishPost: officialGroup.publishPost,
+              onDeletePost: officialGroup.deletePost,
+            }}
             onSendMessage={sendMessage}
             onSendImageMessage={sendImageMessage}
             onSendVoiceMessage={sendVoiceMessage}

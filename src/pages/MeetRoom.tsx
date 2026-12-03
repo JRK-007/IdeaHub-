@@ -38,6 +38,7 @@ import {
   Info,
   Link2,
   Loader2,
+  Lock,
   MessageSquare,
   Mic,
   MicOff,
@@ -47,6 +48,7 @@ import {
   PinOff,
   RefreshCw,
   Send,
+  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   Smile,
@@ -57,6 +59,23 @@ import {
 } from "lucide-react";
 import { format } from "date-fns";
 import { buildDefaultMeetingUrl, generateMeetRoomCode } from "@/components/social/chatCalendarUtils";
+import { isMissingRelationError } from "@/hooks/useSocialGraph";
+import { usePolicyAcceptance } from "@/hooks/usePolicyAcceptance";
+import { PolicyAcceptanceDialog } from "@/components/safety/PolicyAcceptanceDialog";
+
+interface CommunityOption {
+  id: string;
+  name: string;
+}
+
+interface MeetRoomMeta {
+  id: string;
+  community_id: string;
+  title: string;
+  call_type: "video" | "audio";
+  created_by: string;
+  community_name: string | null;
+}
 
 interface MeetParticipant {
   user_id: string;
@@ -419,10 +438,31 @@ const MeetRoom = () => {
   const { user, isLoaded, isSignedIn } = useUser();
   const tokenReady = useClerkTokenReady();
   const { toast } = useToast();
+  const {
+    accepted: guidelinesAccepted,
+    gateOpen,
+    setGateOpen,
+    pendingActionLabel,
+    acceptPolicies,
+    isAccepting,
+    requirePolicyAcceptance,
+    isSuspended,
+    suspensionReason,
+  } = usePolicyAcceptance();
 
   // Lobby state (when visiting /meet without :roomId)
   const [joinInput, setJoinInput] = useState("");
   const [copiedCode, setCopiedCode] = useState(false);
+  const [joinedCommunities, setJoinedCommunities] = useState<CommunityOption[]>([]);
+  const [loadingCommunities, setLoadingCommunities] = useState(false);
+  const [selectedCommunityId, setSelectedCommunityId] = useState("");
+  const [creatingLobbyRoom, setCreatingLobbyRoom] = useState(false);
+
+  // Community-scoped room access check
+  const [roomMeta, setRoomMeta] = useState<MeetRoomMeta | null>(null);
+  const [roomAccessState, setRoomAccessState] = useState<
+    "idle" | "loading" | "allowed" | "denied" | "schema_missing"
+  >("idle");
 
   // Room state
   const isAudioDefault = searchParams.get("mode") === "audio";
@@ -933,15 +973,138 @@ const MeetRoom = () => {
     ],
   );
 
-  // Initialize local camera/mic preview when entering a room
+  // Load user's active communities for community-scoped room creation
   useEffect(() => {
-    if (!cleanRoomCode || !isLoaded || !isSignedIn) return;
+    if (!isLoaded || !isSignedIn || !userId || !tokenReady) return;
+    let active = true;
+    setLoadingCommunities(true);
+
+    (async () => {
+      try {
+        const [ownedRes, memberRes] = await Promise.all([
+          supabase
+            .from("communities")
+            .select("id, name, is_hidden")
+            .eq("admin_user_id", userId),
+          supabase
+            .from("community_members")
+            .select("community_id, communities(id, name, is_hidden)")
+            .eq("user_id", userId),
+        ]);
+
+        if (!active) return;
+
+        const map = new Map<string, CommunityOption>();
+        for (const c of ownedRes.data ?? []) {
+          if (c && !c.is_hidden) {
+            map.set(c.id, { id: c.id, name: c.name });
+          }
+        }
+        for (const row of memberRes.data ?? []) {
+          const comm = row.communities as unknown as {
+            id?: string;
+            name?: string;
+            is_hidden?: boolean | null;
+          } | null;
+          if (comm?.id && comm.name && !comm.is_hidden) {
+            map.set(comm.id, { id: comm.id, name: comm.name });
+          }
+        }
+
+        const list = Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+        setJoinedCommunities(list);
+        setSelectedCommunityId((prev) =>
+          prev && list.some((c) => c.id === prev) ? prev : (list[0]?.id ?? ""),
+        );
+      } finally {
+        if (active) setLoadingCommunities(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [isLoaded, isSignedIn, userId, tokenReady]);
+
+  // Verify room belongs to an active community the user is a member of
+  useEffect(() => {
+    if (!cleanRoomCode) {
+      setRoomMeta(null);
+      setRoomAccessState("idle");
+      return;
+    }
+    if (!isLoaded || !isSignedIn || !userId || !tokenReady) {
+      setRoomAccessState("loading");
+      return;
+    }
+
+    let active = true;
+    setRoomAccessState("loading");
+
+    (async () => {
+      const { data, error } = await supabase
+        .from("meet_rooms")
+        .select("id, community_id, title, call_type, created_by, communities(name)")
+        .eq("id", cleanRoomCode)
+        .maybeSingle();
+
+      if (!active) return;
+
+      if (error) {
+        if (isMissingRelationError(error)) {
+          setRoomMeta(null);
+          setRoomAccessState("schema_missing");
+        } else {
+          setRoomMeta(null);
+          setRoomAccessState("denied");
+        }
+        return;
+      }
+
+      if (!data) {
+        setRoomMeta(null);
+        setRoomAccessState("denied");
+        return;
+      }
+
+      const commName = (data.communities as { name?: string } | null)?.name ?? null;
+      const callTypeValue = data.call_type === "audio" ? "audio" : "video";
+      setRoomMeta({
+        id: data.id,
+        community_id: data.community_id,
+        title: data.title,
+        call_type: callTypeValue,
+        created_by: data.created_by,
+        community_name: commName,
+      });
+      if (callTypeValue === "audio") {
+        setCamOn(false);
+      }
+      setRoomAccessState("allowed");
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [cleanRoomCode, isLoaded, isSignedIn, userId, tokenReady]);
+
+  // Initialize local camera/mic preview only after community room access is verified
+  useEffect(() => {
+    if (
+      !cleanRoomCode ||
+      !isLoaded ||
+      !isSignedIn ||
+      isSuspended ||
+      (roomAccessState !== "allowed" && roomAccessState !== "schema_missing")
+    ) {
+      return;
+    }
     let cancelled = false;
 
     (async () => {
       await acquireMediaPermissions({
         wantAudio: true,
-        wantVideo: !isAudioDefault,
+        wantVideo: !isAudioDefault && roomMeta?.call_type !== "audio",
         silent: true,
       });
       if (cancelled) {
@@ -954,9 +1117,9 @@ const MeetRoom = () => {
       stopAllMedia();
       closeAllPeers();
     };
-    // Run only when entering/leaving a room or auth state changes
+    // Run when verified access is granted or room changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cleanRoomCode, isLoaded, isSignedIn, isAudioDefault]);
+  }, [cleanRoomCode, isLoaded, isSignedIn, isAudioDefault, roomAccessState, isSuspended]);
 
   // Call duration clock when joined
   useEffect(() => {
@@ -1596,6 +1759,52 @@ const MeetRoom = () => {
     );
   }
 
+  const handleCreateLobbyMeet = async () => {
+    if (isSuspended) {
+      toast({
+        title: "Account suspended",
+        description: suspensionReason || "Suspended accounts cannot start community calls.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const chosenCommunity = joinedCommunities.find((c) => c.id === selectedCommunityId) ?? null;
+    if (!chosenCommunity) {
+      toast({
+        title: "Join a community first",
+        description: "Meetings and voice calls can only be created inside a community you belong to.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    await requirePolicyAcceptance("start a community IdeaHub Meet", async () => {
+      setCreatingLobbyRoom(true);
+      try {
+        const code = generateMeetRoomCode(chosenCommunity.id);
+        const { error } = await supabase.rpc("create_community_meet_room", {
+          p_room_id: code,
+          p_community_id: chosenCommunity.id,
+          p_title: `${chosenCommunity.name} Meet`.slice(0, 140),
+          p_call_type: "video",
+        });
+        if (error && !isMissingRelationError(error)) {
+          throw error;
+        }
+        navigate(`/meet/${code}`);
+      } catch (err) {
+        toast({
+          title: "Could not start IdeaHub Meet",
+          description: err instanceof Error ? err.message : "Please try again.",
+          variant: "destructive",
+        });
+      } finally {
+        setCreatingLobbyRoom(false);
+      }
+    });
+  };
+
   // Case A: Standalone /meet launcher lobby (no :roomId yet)
   if (!cleanRoomCode) {
     return (
@@ -1605,22 +1814,69 @@ const MeetRoom = () => {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
             <div className="lg:col-span-7 space-y-6">
               <div className="inline-flex items-center gap-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1 rounded-full">
-                <Video className="w-3.5 h-3.5" /> IdeaHub Meet
+                <Video className="w-3.5 h-3.5" /> IdeaHub Meet · Community-Scoped
               </div>
               <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-foreground leading-tight">
-                Video calls and study meetings built right into IdeaHub+.
+                Video calls and study meetings inside your communities.
               </h1>
               <p className="text-base text-muted-foreground max-w-xl">
-                Start an instant HD video or voice room on IdeaHub Meet with camera, mic, screen sharing, captions, and Google Calendar invites.
+                Start an HD video or voice room strictly for members of your chosen community, protected by IdeaHub+ Community Guidelines.
               </p>
 
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-2">
+              {/* Community Selector */}
+              <div className="max-w-md space-y-2">
+                <Label htmlFor="lobby-community-select" className="text-xs font-medium text-muted-foreground">
+                  Select community for this meeting
+                </Label>
+                {loadingCommunities ? (
+                  <div className="h-10 px-3 rounded-md border border-border bg-muted/40 flex items-center gap-2 text-xs text-muted-foreground">
+                    <Loader2 className="w-4 h-4 animate-spin" /> Loading your communities…
+                  </div>
+                ) : joinedCommunities.length === 0 ? (
+                  <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs space-y-1.5">
+                    <p className="font-semibold text-amber-700 dark:text-amber-300">
+                      Join a community to host or join calls
+                    </p>
+                    <p className="text-muted-foreground">
+                      IdeaHub Meet rooms and voice calls only work inside communities you belong to.{" "}
+                      <Link to="/explore" className="text-primary underline font-medium">
+                        Explore communities
+                      </Link>
+                    </p>
+                  </div>
+                ) : (
+                  <Select value={selectedCommunityId} onValueChange={setSelectedCommunityId}>
+                    <SelectTrigger id="lobby-community-select" className="h-11">
+                      <SelectValue placeholder="Choose a community" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {joinedCommunities.map((comm) => (
+                        <SelectItem key={comm.id} value={comm.id}>
+                          {comm.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-1">
                 <Button
                   size="lg"
+                  disabled={
+                    creatingLobbyRoom ||
+                    loadingCommunities ||
+                    joinedCommunities.length === 0 ||
+                    isSuspended
+                  }
                   className="gap-2 bg-[#00a884] hover:bg-[#008f6f] text-white"
-                  onClick={() => navigate(`/meet/${generateMeetRoomCode()}`)}
+                  onClick={() => void handleCreateLobbyMeet()}
                 >
-                  <Video className="w-4 h-4" />
+                  {creatingLobbyRoom ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Video className="w-4 h-4" />
+                  )}
                   New IdeaHub Meet
                 </Button>
 
@@ -1630,7 +1886,7 @@ const MeetRoom = () => {
                     <Input
                       value={joinInput}
                       onChange={(e) => setJoinInput(e.target.value)}
-                      placeholder="Enter meeting code or link..."
+                      placeholder="Enter community room code or link..."
                       className="pl-9 h-11"
                     />
                   </div>
@@ -1642,7 +1898,7 @@ const MeetRoom = () => {
 
               <div className="pt-2 flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-emerald-500" /> Signed-in IdeaHub+ members only
+                  <ShieldCheck className="w-4 h-4 text-emerald-500" /> Same-community &amp; Guidelines enforced
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <MonitorUp className="w-4 h-4 text-primary" /> Screen sharing &amp; live captions
@@ -1662,19 +1918,74 @@ const MeetRoom = () => {
                     </div>
                     <p className="font-semibold text-sm">IdeaHub Meet Studio</p>
                     <p className="text-xs text-white/70 max-w-xs">
-                      Invite accepted contacts directly from any chat or paste your room link anywhere.
+                      Calls only connect members who belong to the same community and accept Community Guidelines.
                     </p>
                   </div>
                   <div className="flex items-center justify-between text-xs text-muted-foreground">
-                    <span>Need to schedule with someone?</span>
-                    <Link to="/messages" className="text-primary font-medium hover:underline">
-                      Open Messages →
+                    <span>Need to check Community Guidelines?</span>
+                    <Link to="/messages?channel=guidelines" className="text-primary font-medium hover:underline">
+                      Open Guidelines Group →
                     </Link>
                   </div>
                 </CardContent>
               </Card>
             </div>
           </div>
+        </main>
+
+        <PolicyAcceptanceDialog
+          open={gateOpen}
+          onOpenChange={setGateOpen}
+          actionLabel={pendingActionLabel}
+          isSubmitting={isAccepting}
+          onAccept={acceptPolicies}
+        />
+      </div>
+    );
+  }
+
+  // Room access verification gates
+  if (roomAccessState === "loading" || roomAccessState === "idle") {
+    return (
+      <div className="min-h-screen bg-[#202124] text-white flex flex-col items-center justify-center gap-3 px-4 text-center">
+        <Loader2 className="w-7 h-7 animate-spin text-[#25D366]" />
+        <p className="text-sm font-medium">Verifying community membership &amp; room access…</p>
+      </div>
+    );
+  }
+
+  if (roomAccessState === "denied" || isSuspended) {
+    return (
+      <div className="min-h-screen bg-background flex flex-col">
+        <Header />
+        <main className="flex-1 container mx-auto max-w-lg px-4 py-16">
+          <Card className="border-destructive/40">
+            <CardContent className="py-10 px-6 text-center space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-destructive/15 text-destructive flex items-center justify-center mx-auto">
+                {isSuspended ? <ShieldAlert className="w-6 h-6" /> : <Lock className="w-6 h-6" />}
+              </div>
+              <h1 className="text-xl font-bold">
+                {isSuspended ? "Account Suspended" : "Community-Only Access Restricted"}
+              </h1>
+              <p className="text-sm text-muted-foreground leading-relaxed">
+                {isSuspended
+                  ? suspensionReason ||
+                    "Your account is currently suspended from joining IdeaHub Meet calls."
+                  : "Voice calls and IdeaHub Meet rooms are restricted strictly to members of the same community, in compliance with Community Guidelines. You do not belong to this room's community or the room no longer exists."}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                <Button asChild variant="default">
+                  <Link to="/meet">IdeaHub Meet Lobby</Link>
+                </Button>
+                <Button asChild variant="outline">
+                  <Link to="/explore">Explore Communities</Link>
+                </Button>
+                <Button asChild variant="ghost">
+                  <Link to="/messages">Back to Messages</Link>
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
         </main>
       </div>
     );
@@ -2030,8 +2341,18 @@ const MeetRoom = () => {
             </div>
 
             <div className="lg:col-span-5 space-y-5 text-center lg:text-left">
-              <div className="space-y-1.5">
-                <h1 className="text-2xl font-bold">Ready to join?</h1>
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-center lg:justify-start gap-2">
+                  {roomMeta?.community_name && (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#00a884]/20 border border-[#00a884]/40 text-[#25D366] text-[11px] font-semibold">
+                      <Users className="w-3 h-3" /> {roomMeta.community_name}
+                    </span>
+                  )}
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/10 text-white/80 text-[11px]">
+                    <ShieldCheck className="w-3 h-3 text-[#25D366]" /> Guidelines Enforced
+                  </span>
+                </div>
+                <h1 className="text-2xl font-bold">{roomMeta?.title || "Ready to join?"}</h1>
                 <p className="text-sm text-white/75">
                   Room <span className="font-mono text-white">{cleanRoomCode}</span> on IdeaHub Meet
                 </p>
@@ -2078,8 +2399,10 @@ const MeetRoom = () => {
                   size="lg"
                   className="h-12 rounded-full bg-[#00a884] hover:bg-[#008f6f] text-white font-semibold gap-2 px-8"
                   onClick={() => {
-                    if (isAudioDefault) setCamOn(false);
-                    setStage("joined");
+                    void requirePolicyAcceptance("join this community IdeaHub Meet call", () => {
+                      if (isAudioDefault || roomMeta?.call_type === "audio") setCamOn(false);
+                      setStage("joined");
+                    });
                   }}
                 >
                   <Video className="w-4 h-4" />
@@ -2099,11 +2422,21 @@ const MeetRoom = () => {
               {renderDeviceSettingsControls()}
 
               <p className="text-[11px] text-white/55">
-                Signed in as {displayName}. Audio &amp; video connect via encrypted WebRTC peer connection.
+                {guidelinesAccepted
+                  ? `Signed in as ${displayName}. Encrypted WebRTC · Same-community members only.`
+                  : `Signed in as ${displayName}. You will confirm Community Guidelines before joining.`}
               </p>
             </div>
           </div>
         </main>
+
+        <PolicyAcceptanceDialog
+          open={gateOpen}
+          onOpenChange={setGateOpen}
+          actionLabel={pendingActionLabel}
+          isSubmitting={isAccepting}
+          onAccept={acceptPolicies}
+        />
       </div>
     );
   }
@@ -2452,7 +2785,27 @@ const MeetRoom = () => {
               <ScrollArea className="flex-1 p-3.5">{renderDeviceSettingsControls()}</ScrollArea>
             ) : (
               <ScrollArea className="flex-1 p-4 space-y-4">
-                <div className="space-y-2 text-xs">
+                <div className="space-y-3 text-xs">
+                  {roomMeta?.community_name && (
+                    <div className="rounded-lg bg-[#00a884]/15 border border-[#00a884]/35 p-2.5 space-y-1">
+                      <p className="font-semibold text-[#25D366] flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5" /> Community-Scoped Room
+                      </p>
+                      <p className="text-white/90">{roomMeta.community_name}</p>
+                    </div>
+                  )}
+                  <div className="rounded-lg bg-white/5 border border-white/10 p-2.5 space-y-1">
+                    <p className="font-semibold text-white flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#25D366]" /> Community Guidelines
+                    </p>
+                    <p className="text-white/70">
+                      Only members of this community may join. Be respectful and report unsafe behavior via{" "}
+                      <Link to="/messages?channel=guidelines" className="text-[#25D366] underline">
+                        Guidelines &amp; Safety
+                      </Link>
+                      .
+                    </p>
+                  </div>
                   <p className="font-semibold text-white">Joining info</p>
                   <p className="font-mono text-[11px] text-white/75 break-all bg-black/25 p-2.5 rounded-lg border border-white/10">
                     {shareUrl}

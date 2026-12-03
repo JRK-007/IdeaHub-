@@ -33,8 +33,19 @@ export function registerExtensionErrorGuard(): void {
     (event) => {
       const reason = event.reason;
       const message =
-        reason instanceof Error ? reason.message : typeof reason === "string" ? reason : "";
-      const stack = reason instanceof Error ? reason.stack : undefined;
+        reason instanceof Error
+          ? reason.message
+          : typeof reason === "string"
+            ? reason
+            : reason && typeof reason === "object" && "message" in reason
+              ? String((reason as { message?: unknown }).message ?? "")
+              : "";
+      const stack =
+        reason instanceof Error
+          ? reason.stack
+          : reason && typeof reason === "object" && "stack" in reason
+            ? String((reason as { stack?: unknown }).stack ?? "")
+            : undefined;
       if (isExtensionError(message, undefined, stack)) {
         event.preventDefault();
         event.stopImmediatePropagation();

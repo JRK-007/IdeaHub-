@@ -3811,6 +3811,8 @@ export type Database = {
           accepted_at: string | null
           created_at: string
           declined_at: string | null
+          deleted_for_a_at: string | null
+          deleted_for_b_at: string | null
           id: string
           last_message_at: string
           last_message_sender_id: string | null
@@ -3826,6 +3828,8 @@ export type Database = {
           accepted_at?: string | null
           created_at?: string
           declined_at?: string | null
+          deleted_for_a_at?: string | null
+          deleted_for_b_at?: string | null
           id?: string
           last_message_at?: string
           last_message_sender_id?: string | null
@@ -3841,6 +3845,8 @@ export type Database = {
           accepted_at?: string | null
           created_at?: string
           declined_at?: string | null
+          deleted_for_a_at?: string | null
+          deleted_for_b_at?: string | null
           id?: string
           last_message_at?: string
           last_message_sender_id?: string | null
@@ -3932,6 +3938,165 @@ export type Database = {
           },
         ]
       }
+      meet_rooms: {
+        Row: {
+          call_type: string
+          community_id: string
+          created_at: string
+          created_by: string
+          id: string
+          title: string
+        }
+        Insert: {
+          call_type?: string
+          community_id: string
+          created_at?: string
+          created_by: string
+          id: string
+          title?: string
+        }
+        Update: {
+          call_type?: string
+          community_id?: string
+          created_at?: string
+          created_by?: string
+          id?: string
+          title?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "meet_rooms_community_id_fkey"
+            columns: ["community_id"]
+            isOneToOne: false
+            referencedRelation: "communities"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      official_group_followers: {
+        Row: {
+          created_at: string
+          group_id: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          group_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          group_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "official_group_followers_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "official_groups"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      official_group_posts: {
+        Row: {
+          author_id: string
+          body: string
+          category: string
+          created_at: string
+          group_id: string
+          id: string
+          is_pinned: boolean
+          title: string
+        }
+        Insert: {
+          author_id: string
+          body: string
+          category?: string
+          created_at?: string
+          group_id: string
+          id?: string
+          is_pinned?: boolean
+          title: string
+        }
+        Update: {
+          author_id?: string
+          body?: string
+          category?: string
+          created_at?: string
+          group_id?: string
+          id?: string
+          is_pinned?: boolean
+          title?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "official_group_posts_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "official_groups"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      official_groups: {
+        Row: {
+          created_at: string
+          description: string
+          id: string
+          name: string
+          slug: string
+        }
+        Insert: {
+          created_at?: string
+          description: string
+          id?: string
+          name: string
+          slug: string
+        }
+        Update: {
+          created_at?: string
+          description?: string
+          id?: string
+          name?: string
+          slug?: string
+        }
+        Relationships: []
+      }
+      user_chat_preferences: {
+        Row: {
+          chat_wallpaper: string
+          created_at: string
+          enter_to_send: boolean
+          read_receipts_enabled: boolean
+          show_online_status: boolean
+          sound_effects_enabled: boolean
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          chat_wallpaper?: string
+          created_at?: string
+          enter_to_send?: boolean
+          read_receipts_enabled?: boolean
+          show_online_status?: boolean
+          sound_effects_enabled?: boolean
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          chat_wallpaper?: string
+          created_at?: string
+          enter_to_send?: boolean
+          read_receipts_enabled?: boolean
+          show_online_status?: boolean
+          sound_effects_enabled?: boolean
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       public_profiles: {
@@ -3967,6 +4132,8 @@ export type Database = {
           accepted_at: string | null
           created_at: string
           declined_at: string | null
+          deleted_for_a_at: string | null
+          deleted_for_b_at: string | null
           id: string
           last_message_at: string
           last_message_sender_id: string | null
@@ -3985,6 +4152,8 @@ export type Database = {
           accepted_at: string | null
           created_at: string
           declined_at: string | null
+          deleted_for_a_at: string | null
+          deleted_for_b_at: string | null
           id: string
           last_message_at: string
           last_message_sender_id: string | null
@@ -3996,6 +4165,54 @@ export type Database = {
           requested_by: string | null
           status: string
         }
+      }
+      create_community_meet_room: {
+        Args: {
+          p_call_type?: string
+          p_community_id: string
+          p_room_id: string
+          p_title?: string
+        }
+        Returns: {
+          call_type: string
+          community_id: string
+          created_at: string
+          created_by: string
+          id: string
+          title: string
+        }
+      }
+      delete_direct_conversation: {
+        Args: { p_conversation_id: string }
+        Returns: boolean
+      }
+      get_official_group_owners: {
+        Args: never
+        Returns: {
+          avatar_url: string | null
+          background: string
+          display_name: string
+          user_id: string
+        }[]
+      }
+      get_shared_communities: {
+        Args: { p_other_user_id: string }
+        Returns: {
+          id: string
+          name: string
+        }[]
+      }
+      has_accepted_guidelines: {
+        Args: { p_user_id: string }
+        Returns: boolean
+      }
+      is_active_community_member: {
+        Args: { p_community_id: string; p_user_id: string }
+        Returns: boolean
+      }
+      shares_community_with: {
+        Args: { p_user_a: string; p_user_b: string }
+        Returns: boolean
       }
       respond_to_meeting_invite: {
         Args: { p_message_id: string; p_response: string }

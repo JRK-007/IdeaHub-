@@ -268,7 +268,7 @@ GRANT EXECUTE ON FUNCTION public.delete_direct_conversation(uuid) TO authenticat
 -- -------------------------------------------------------------------------
 -- 3. Community-Scoped Meetings & Calls + Community Guidelines Enforcement
 -- -------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public.is_community_member(p_community_id uuid, p_user_id text)
+CREATE OR REPLACE FUNCTION public.is_active_community_member(p_community_id uuid, p_user_id text)
 RETURNS boolean
 LANGUAGE sql
 STABLE
@@ -295,8 +295,8 @@ AS $$
   END;
 $$;
 
-REVOKE ALL ON FUNCTION public.is_community_member(uuid, text) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.is_community_member(uuid, text) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.is_active_community_member(uuid, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.is_active_community_member(uuid, text) TO authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.shares_community_with(p_user_a text, p_user_b text)
 RETURNS boolean
@@ -309,8 +309,8 @@ AS $$
     SELECT 1
     FROM public.communities c
     WHERE COALESCE(c.is_hidden, false) = false
-      AND public.is_community_member(c.id, p_user_a)
-      AND public.is_community_member(c.id, p_user_b)
+      AND public.is_active_community_member(c.id, p_user_a)
+      AND public.is_active_community_member(c.id, p_user_b)
   );
 $$;
 
@@ -328,8 +328,8 @@ AS $$
   FROM public.communities c
   WHERE COALESCE(c.is_hidden, false) = false
     AND public.clerk_user_id() IS NOT NULL
-    AND public.is_community_member(c.id, public.clerk_user_id())
-    AND public.is_community_member(c.id, p_other_user_id)
+    AND public.is_active_community_member(c.id, public.clerk_user_id())
+    AND public.is_active_community_member(c.id, p_other_user_id)
   ORDER BY c.name ASC;
 $$;
 
@@ -377,7 +377,7 @@ DROP POLICY IF EXISTS "meet_rooms community member read" ON public.meet_rooms;
 CREATE POLICY "meet_rooms community member read"
   ON public.meet_rooms FOR SELECT TO authenticated
   USING (
-    public.is_community_member(community_id, public.clerk_user_id())
+    public.is_active_community_member(community_id, public.clerk_user_id())
   );
 
 DROP POLICY IF EXISTS "meet_rooms community member insert" ON public.meet_rooms;
@@ -386,7 +386,7 @@ CREATE POLICY "meet_rooms community member insert"
   WITH CHECK (
     created_by = public.clerk_user_id()
     AND NOT public.is_user_suspended(public.clerk_user_id())
-    AND public.is_community_member(community_id, public.clerk_user_id())
+    AND public.is_active_community_member(community_id, public.clerk_user_id())
     AND public.has_accepted_guidelines(public.clerk_user_id())
   );
 
@@ -417,7 +417,7 @@ BEGIN
   IF public.is_user_suspended(v_uid) THEN
     RAISE EXCEPTION 'Your account is currently suspended';
   END IF;
-  IF NOT public.is_community_member(p_community_id, v_uid) THEN
+  IF NOT public.is_active_community_member(p_community_id, v_uid) THEN
     RAISE EXCEPTION 'Meetings and voice calls can only be created inside a community you belong to';
   END IF;
   IF NOT public.has_accepted_guidelines(v_uid) THEN
@@ -474,8 +474,8 @@ BEGIN
       RAISE EXCEPTION 'Invalid community for meeting invite';
     END;
 
-    IF NOT public.is_community_member(v_comm_id, NEW.sender_id)
-       OR NOT public.is_community_member(v_comm_id, NEW.recipient_id) THEN
+    IF NOT public.is_active_community_member(v_comm_id, NEW.sender_id)
+       OR NOT public.is_active_community_member(v_comm_id, NEW.recipient_id) THEN
       RAISE EXCEPTION 'Meetings and voice calls are restricted to members of the same community';
     END IF;
   END IF;

@@ -14,10 +14,32 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   ArrowLeft,
+  Bell,
+  BellRing,
   Calendar,
   CalendarPlus,
+  Camera,
   Check,
   CheckCheck,
   Clock,
@@ -36,17 +58,22 @@ import {
   MoreVertical,
   Paperclip,
   Phone,
+  Pin,
   Reply,
   Search,
   Send,
+  Settings,
+  ShieldAlert,
   ShieldBan,
   ShieldCheck,
   SmilePlus,
   Square,
   Star,
   Trash2,
+  User,
   UserCheck,
   UserPlus,
+  Users,
   Video,
   X,
 } from "lucide-react";
@@ -59,6 +86,20 @@ import type {
   MeetingRsvpStatus,
 } from "@/hooks/useDirectMessages";
 import type { SocialMemberProfile } from "@/hooks/useSocialGraph";
+import {
+  ABOUT_PRESETS,
+  CHAT_WALLPAPERS,
+  getWallpaperOption,
+  type ChatPreferences,
+  type ChatProfileDetails,
+  type ChatWallpaperId,
+} from "@/hooks/useChatPreferences";
+import type {
+  OfficialGroupCategory,
+  OfficialGroupInfo,
+  OfficialGroupOwner,
+  OfficialGroupPost,
+} from "@/hooks/useOfficialGuidelinesGroup";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { ReportDialog, type ReportTarget } from "@/components/safety/ReportDialog";
 import { useUserBlocks } from "@/hooks/useUserBlocks";
@@ -137,12 +178,50 @@ interface WhatsAppChatPaneProps {
   isFollowing: (userId: string) => boolean;
   onToggleFollow: (userId: string) => Promise<boolean>;
   togglingUserId: string | null;
+  onDeleteConversation?: (conversationId: string) => Promise<boolean>;
+  deletingConversationId?: string | null;
+  selectedOfficialChannel?: boolean;
+  onSelectOfficialChannel?: (selected: boolean) => void;
+  chatPrefsProps?: {
+    prefs: ChatPreferences;
+    profile: ChatProfileDetails;
+    savingPrefs: boolean;
+    savingProfile: boolean;
+    onUpdateChatPrefs: (patch: Partial<ChatPreferences>) => Promise<boolean>;
+    onUpdateProfileDetails: (args: {
+      displayName: string;
+      aboutMe: string;
+      background?: string;
+    }) => Promise<boolean>;
+    onUpdateProfileAvatar: (file: File) => Promise<boolean>;
+  };
+  officialGroupProps?: {
+    group: OfficialGroupInfo;
+    owners: OfficialGroupOwner[];
+    posts: OfficialGroupPost[];
+    followerCount: number;
+    isFollowing: boolean;
+    isAdmin: boolean;
+    loading: boolean;
+    togglingFollow: boolean;
+    publishing: boolean;
+    schemaMissing: boolean;
+    onToggleFollow: () => Promise<boolean>;
+    onPublishPost: (args: {
+      category: OfficialGroupCategory;
+      title: string;
+      body: string;
+      isPinned?: boolean;
+    }) => Promise<boolean>;
+    onDeletePost: (postId: string) => Promise<boolean>;
+  };
   pendingShareQuestionId: string | null;
   onClearPendingShare: () => void;
   onOpenQuestion: (questionId: string) => void;
 }
 
-type RailTab = "all" | "unread" | "requests" | "people";
+type RailTab = "all" | "unread" | "requests" | "updates" | "people";
+type LeftDrawerView = "chats" | "profile" | "settings";
 type InfoDrawerTab = "media" | "docs" | "calls" | "starred";
 
 const QUICK_REACTIONS = ["❤️", "👍", "😂", "😮", "🙏", "🎉"] as const;
@@ -419,6 +498,13 @@ function DmMeetingCard({
         <span>{formattedTime}</span>
       </div>
 
+      {meeting.community_name && (
+        <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+          <Users className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">Community: {meeting.community_name}</span>
+        </div>
+      )}
+
       {meeting.notes && (
         <p className="text-xs opacity-85 whitespace-pre-wrap break-words">{meeting.notes}</p>
       )}
@@ -528,6 +614,12 @@ export function WhatsAppChatPane({
   isFollowing,
   onToggleFollow,
   togglingUserId,
+  onDeleteConversation,
+  deletingConversationId,
+  selectedOfficialChannel = false,
+  onSelectOfficialChannel,
+  chatPrefsProps,
+  officialGroupProps,
   pendingShareQuestionId,
   onClearPendingShare,
   onOpenQuestion,
@@ -539,11 +631,27 @@ export function WhatsAppChatPane({
   const userId = user?.id ?? "";
 
   const [railTab, setRailTab] = useState<RailTab>("all");
+  const [leftDrawerView, setLeftDrawerView] = useState<LeftDrawerView>("chats");
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState("");
   const [replyToMsg, setReplyToMsg] = useState<DirectMessageItem | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [reactionPickerForId, setReactionPickerForId] = useState<string | null>(null);
+
+  // Delete chat confirmation state
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+
+  // In-chat Profile & About form state
+  const [editDisplayName, setEditDisplayName] = useState("");
+  const [editAboutMe, setEditAboutMe] = useState("");
+  const [editBackground, setEditBackground] = useState("");
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+
+  // Official Group admin post composer state
+  const [officialCategory, setOfficialCategory] = useState<OfficialGroupCategory>("update");
+  const [officialTitle, setOfficialTitle] = useState("");
+  const [officialBody, setOfficialBody] = useState("");
+  const [officialPinned, setOfficialPinned] = useState(false);
 
   // Thread search & Starred filter + Contact Info drawer
   const [threadSearchOpen, setThreadSearchOpen] = useState(false);
@@ -591,6 +699,23 @@ export function WhatsAppChatPane({
     [conversations, activeConversationId],
   );
 
+  const wallpaper = useMemo(
+    () => getWallpaperOption(chatPrefsProps?.prefs.chat_wallpaper),
+    [chatPrefsProps?.prefs.chat_wallpaper],
+  );
+
+  // Sync in-chat profile form fields when profile updates
+  useEffect(() => {
+    if (!chatPrefsProps?.profile) return;
+    setEditDisplayName(chatPrefsProps.profile.displayName);
+    setEditAboutMe(chatPrefsProps.profile.aboutMe);
+    setEditBackground(chatPrefsProps.profile.background);
+  }, [
+    chatPrefsProps?.profile.displayName,
+    chatPrefsProps?.profile.aboutMe,
+    chatPrefsProps?.profile.background,
+  ]);
+
   // Reset per-thread UI state when switching conversations
   useEffect(() => {
     setReplyToMsg(null);
@@ -598,8 +723,9 @@ export function WhatsAppChatPane({
     setThreadSearchOpen(false);
     setThreadSearch("");
     setStarredOnlyFilter(false);
+    setDeleteConfirmOpen(false);
     onTypingChange?.(null);
-  }, [activeConversationId, onTypingChange]);
+  }, [activeConversationId, selectedOfficialChannel, onTypingChange]);
 
   useEffect(() => {
     if (!pendingShareQuestionId) {
@@ -1014,326 +1140,1007 @@ export function WhatsAppChatPane({
     [mainChats],
   );
 
+  const hasCenterSelection = Boolean(activeConversation || selectedOfficialChannel);
+  const showOfficialInRail = Boolean(
+    officialGroupProps &&
+      (railTab === "all" || railTab === "updates") &&
+      (!query ||
+        "ideahub guidelines rules safety official admin updates"
+          .toLowerCase()
+          .includes(query)),
+  );
+  const myAvatarUrl = chatPrefsProps?.profile.avatarUrl || user?.imageUrl || "";
+  const myDisplayName =
+    chatPrefsProps?.profile.displayName || user?.fullName || user?.firstName || "User";
+  const myAboutMe = chatPrefsProps?.profile.aboutMe || "Available";
+
   return (
     <div
       className={`grid grid-cols-1 border border-border rounded-xl bg-card overflow-hidden min-h-[580px] h-[min(740px,calc(100dvh-11.5rem))] shadow-xs ${
-        infoDrawerOpen && activeConversation
-          ? "md:grid-cols-[330px_1fr] xl:grid-cols-[330px_1fr_300px]"
+        infoDrawerOpen && hasCenterSelection
+          ? "md:grid-cols-[330px_1fr] xl:grid-cols-[330px_1fr_310px]"
           : "md:grid-cols-[330px_1fr]"
       }`}
     >
-      {/* Left Rail: Authentic WhatsApp Web Sidebar */}
+      {/* Left Rail: Authentic WhatsApp Web Sidebar (Chats / Profile / Settings) */}
       <aside
         className={`flex flex-col border-b md:border-b-0 md:border-r border-border bg-card min-h-0 ${
-          activeConversationId ? "hidden md:flex" : "flex"
+          hasCenterSelection ? "hidden md:flex" : "flex"
         }`}
       >
-        {/* WhatsApp Top Profile & Action Bar */}
-        <div className="px-3.5 py-2.5 bg-[#f0f2f5] dark:bg-[#202c33] border-b border-border flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Avatar className="h-9 w-9 shrink-0 ring-1 ring-black/10 dark:ring-white/10">
-              <AvatarImage src={user?.imageUrl || ""} />
-              <AvatarFallback>{(user?.firstName || "U")[0]}</AvatarFallback>
-            </Avatar>
-            <span className="font-semibold text-base text-foreground truncate">Chats</span>
-          </div>
-          <div className="flex items-center gap-1">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8 rounded-full"
-              onClick={() => setRailTab(railTab === "people" ? "all" : "people")}
-              title="Start new chat"
-              aria-label="Start new chat"
-            >
-              <MessageSquarePlus className="w-4 h-4" />
-            </Button>
-          </div>
-        </div>
-
-        {/* Search & Filter Chips */}
-        <div className="px-3 py-2.5 border-b border-border space-y-2 bg-card">
-          <div className="relative">
-            <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search or start new chat"
-              className="pl-9 h-9 text-sm bg-[#f0f2f5] dark:bg-[#202c33] border-transparent focus-visible:border-emerald-500 rounded-lg"
-              aria-label="Search chats or people"
-            />
-          </div>
-
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            {(
-              [
-                { id: "all", label: "All", badge: 0 },
-                { id: "unread", label: "Unread", badge: unreadChatsCount },
-                { id: "requests", label: "Requests", badge: pendingIncomingCount },
-                { id: "people", label: "People", badge: 0 },
-              ] as const
-            ).map((item) => (
-              <button
-                key={item.id}
+        {leftDrawerView === "profile" && chatPrefsProps ? (
+          <>
+            <div className="px-4 py-3 bg-[#008069] dark:bg-[#202c33] text-white flex items-center gap-3 shrink-0">
+              <Button
                 type="button"
-                onClick={() => setRailTab(item.id)}
-                className={`px-2.5 py-1 text-xs font-medium rounded-full transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
-                  railTab === item.id
-                    ? "bg-emerald-600/15 text-emerald-700 dark:text-emerald-300"
-                    : "bg-muted/70 text-muted-foreground hover:text-foreground"
-                }`}
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 rounded-full text-white hover:bg-white/15"
+                onClick={() => setLeftDrawerView("chats")}
+                aria-label="Back to chats"
               >
-                <span>{item.label}</span>
-                {item.badge > 0 && (
-                  <span className="min-w-4 h-4 px-1 rounded-full bg-[#25D366] text-white text-[10px] font-semibold inline-flex items-center justify-center tabular-nums">
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
-        </div>
+                <ArrowLeft className="w-4 h-4" />
+              </Button>
+              <span className="font-semibold text-base">Chat Profile &amp; About</span>
+            </div>
 
-        {pendingIncomingCount > 0 && railTab !== "requests" && (
-          <button
-            type="button"
-            onClick={() => setRailTab("requests")}
-            className="px-3.5 py-2 bg-emerald-500/10 border-b border-emerald-500/20 text-left flex items-center justify-between text-xs font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15 transition-colors"
-          >
-            <span>
-              {pendingIncomingCount} chat {pendingIncomingCount === 1 ? "request" : "requests"} waiting
-            </span>
-            <span className="underline shrink-0 ml-2">Review</span>
-          </button>
-        )}
+            <ScrollArea className="flex-1 p-4">
+              <div className="space-y-5">
+                <div className="flex flex-col items-center gap-2">
+                  <div className="relative group">
+                    <Avatar className="h-24 w-24 ring-2 ring-[#00a884]/40">
+                      <AvatarImage src={myAvatarUrl} />
+                      <AvatarFallback className="text-2xl">{myDisplayName[0] || "U"}</AvatarFallback>
+                    </Avatar>
+                    <button
+                      type="button"
+                      disabled={chatPrefsProps.savingProfile}
+                      onClick={() => avatarInputRef.current?.click()}
+                      className="absolute inset-0 rounded-full bg-black/50 text-white opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1 text-[11px] font-medium"
+                      aria-label="Change profile picture"
+                    >
+                      {chatPrefsProps.savingProfile ? (
+                        <Loader2 className="w-5 h-5 animate-spin" />
+                      ) : (
+                        <>
+                          <Camera className="w-5 h-5" />
+                          <span>Change</span>
+                        </>
+                      )}
+                    </button>
+                    <input
+                      ref={avatarInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) void chatPrefsProps.onUpdateProfileAvatar(file);
+                        e.target.value = "";
+                      }}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 text-xs gap-1.5"
+                    disabled={chatPrefsProps.savingProfile}
+                    onClick={() => avatarInputRef.current?.click()}
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    Change profile picture
+                  </Button>
+                </div>
 
-        {pendingSharePreview && !activeConversationId && (
-          <div className="px-3 py-2 bg-primary/10 border-b border-primary/20 flex items-center justify-between gap-2 text-xs">
-            <span className="truncate font-medium text-foreground">
-              Select an accepted chat to share: {pendingSharePreview.title}
-            </span>
-            <button
-              type="button"
-              onClick={onClearPendingShare}
-              aria-label="Cancel sharing question"
-              className="text-muted-foreground hover:text-foreground shrink-0"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
+                <div className="space-y-1.5">
+                  <Label htmlFor="chat-profile-name" className="text-xs font-medium text-[#008069] dark:text-[#00a884]">
+                    Your Name
+                  </Label>
+                  <Input
+                    id="chat-profile-name"
+                    value={editDisplayName}
+                    onChange={(e) => setEditDisplayName(e.target.value.slice(0, 80))}
+                    placeholder="Display name"
+                    className="h-9 text-sm"
+                  />
+                </div>
 
-        <ScrollArea className="flex-1">
-          {railTab !== "people" ? (
-            loadingConversations ? (
-              <div className="flex items-center justify-center py-12 text-sm text-muted-foreground gap-2">
-                <Loader2 className="w-4 h-4 animate-spin" /> Loading chats…
+                <div className="space-y-1.5">
+                  <Label htmlFor="chat-profile-about" className="text-xs font-medium text-[#008069] dark:text-[#00a884]">
+                    About (Status shown to contacts)
+                  </Label>
+                  <Textarea
+                    id="chat-profile-about"
+                    value={editAboutMe}
+                    onChange={(e) => setEditAboutMe(e.target.value.slice(0, 300))}
+                    placeholder="Available, Studying, Open to collaborate…"
+                    rows={3}
+                    className="text-sm resize-none"
+                  />
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {ABOUT_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setEditAboutMe(preset)}
+                        className={`text-[11px] px-2 py-0.5 rounded-md border transition-colors ${
+                          editAboutMe.trim() === preset
+                            ? "bg-[#00a884]/15 border-[#00a884] text-[#008069] dark:text-[#00a884] font-medium"
+                            : "bg-muted/50 border-border text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="chat-profile-bg" className="text-xs font-medium text-[#008069] dark:text-[#00a884]">
+                    Headline / Role
+                  </Label>
+                  <Input
+                    id="chat-profile-bg"
+                    value={editBackground}
+                    onChange={(e) => setEditBackground(e.target.value.slice(0, 120))}
+                    placeholder="e.g., CS Student · ML Researcher"
+                    className="h-9 text-sm"
+                  />
+                </div>
+
+                <Button
+                  type="button"
+                  className="w-full bg-[#00a884] hover:bg-[#008f6f] text-white gap-1.5"
+                  disabled={chatPrefsProps.savingProfile}
+                  onClick={() =>
+                    void chatPrefsProps.onUpdateProfileDetails({
+                      displayName: editDisplayName,
+                      aboutMe: editAboutMe,
+                      background: editBackground,
+                    })
+                  }
+                >
+                  {chatPrefsProps.savingProfile && <Loader2 className="w-4 h-4 animate-spin" />}
+                  Save Chat Profile
+                </Button>
               </div>
-            ) : filteredConversations.length === 0 ? (
-              <div className="p-6 text-center space-y-3">
-                <p className="text-sm text-muted-foreground">
-                  {query
-                    ? "No matching chats."
-                    : railTab === "requests"
-                      ? "No incoming chat requests."
-                      : railTab === "unread"
-                        ? "You're all caught up — no unread chats."
-                        : "No chats yet. Click People to message a peer."}
-                </p>
-                {railTab !== "people" && (
-                  <Button variant="outline" size="sm" onClick={() => setRailTab("people")}>
-                    Find People
+            </ScrollArea>
+          </>
+        ) : leftDrawerView === "settings" && chatPrefsProps ? (
+          <>
+            <div className="px-4 py-3 bg-[#008069] dark:bg-[#202c33] text-white flex items-center gap-3 shrink-0">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 rounded-full text-white hover:bg-white/15"
+                onClick={() => setLeftDrawerView("chats")}
+                aria-label="Back to chats"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </Button>
+              <span className="font-semibold text-base">WhatsApp Chat Settings</span>
+            </div>
+
+            <ScrollArea className="flex-1 p-4">
+              <div className="space-y-5">
+                <button
+                  type="button"
+                  onClick={() => setLeftDrawerView("profile")}
+                  className="w-full flex items-center gap-3 p-2.5 rounded-xl border border-border hover:bg-muted/40 transition-colors text-left"
+                >
+                  <Avatar className="h-12 w-12 shrink-0">
+                    <AvatarImage src={myAvatarUrl} />
+                    <AvatarFallback>{myDisplayName[0] || "U"}</AvatarFallback>
+                  </Avatar>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-sm text-foreground truncate">{myDisplayName}</p>
+                    <p className="text-xs text-muted-foreground truncate">{myAboutMe}</p>
+                  </div>
+                  <span className="text-xs text-[#00a884] font-medium shrink-0">Edit</span>
+                </button>
+
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Chat Wallpaper
+                    </Label>
+                    {chatPrefsProps.savingPrefs && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-muted-foreground" />
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2">
+                    {CHAT_WALLPAPERS.map((wp) => {
+                      const active = chatPrefsProps.prefs.chat_wallpaper === wp.id;
+                      return (
+                        <button
+                          key={wp.id}
+                          type="button"
+                          onClick={() =>
+                            void chatPrefsProps.onUpdateChatPrefs({
+                              chat_wallpaper: wp.id as ChatWallpaperId,
+                            })
+                          }
+                          className={`flex items-center gap-3 p-2.5 rounded-lg border text-left transition-colors ${
+                            active
+                              ? "border-[#00a884] bg-[#00a884]/10"
+                              : "border-border hover:bg-muted/40"
+                          }`}
+                        >
+                          <span
+                            className={`w-8 h-8 rounded-md border border-border shrink-0 ${wp.swatchClass}`}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-foreground">{wp.label}</p>
+                            <p className="text-[11px] text-muted-foreground truncate">
+                              {wp.description}
+                            </p>
+                          </div>
+                          {active && <Check className="w-4 h-4 text-[#00a884] shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-3 pt-2 border-t border-border">
+                  <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground block">
+                    Messaging &amp; Privacy
+                  </Label>
+
+                  <div className="flex items-center justify-between gap-3 py-1">
+                    <div>
+                      <p className="text-xs font-medium text-foreground">Enter key sends message</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Press Shift+Enter for a new line
+                      </p>
+                    </div>
+                    <Switch
+                      checked={chatPrefsProps.prefs.enter_to_send}
+                      onCheckedChange={(val) =>
+                        void chatPrefsProps.onUpdateChatPrefs({ enter_to_send: val })
+                      }
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 py-1">
+                    <div>
+                      <p className="text-xs font-medium text-foreground">Show online status</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Share live green dot presence in chats
+                      </p>
+                    </div>
+                    <Switch
+                      checked={chatPrefsProps.prefs.show_online_status}
+                      onCheckedChange={(val) =>
+                        void chatPrefsProps.onUpdateChatPrefs({ show_online_status: val })
+                      }
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 py-1">
+                    <div>
+                      <p className="text-xs font-medium text-foreground">Read receipts</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Show double-blue ticks when you read messages
+                      </p>
+                    </div>
+                    <Switch
+                      checked={chatPrefsProps.prefs.read_receipts_enabled}
+                      onCheckedChange={(val) =>
+                        void chatPrefsProps.onUpdateChatPrefs({ read_receipts_enabled: val })
+                      }
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 py-1">
+                    <div>
+                      <p className="text-xs font-medium text-foreground">Message sound alerts</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Play subtle chime cues for new chat activity
+                      </p>
+                    </div>
+                    <Switch
+                      checked={chatPrefsProps.prefs.sound_effects_enabled}
+                      onCheckedChange={(val) =>
+                        void chatPrefsProps.onUpdateChatPrefs({ sound_effects_enabled: val })
+                      }
+                    />
+                  </div>
+                </div>
+
+                {officialGroupProps && (
+                  <div className="pt-2 border-t border-border">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="w-full gap-1.5 text-xs"
+                      onClick={() => {
+                        setLeftDrawerView("chats");
+                        onSelectConversation(null);
+                        onSelectOfficialChannel?.(true);
+                      }}
+                    >
+                      <ShieldCheck className="w-4 h-4 text-[#00a884]" />
+                      Community Guidelines &amp; Safety Group
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </ScrollArea>
+          </>
+        ) : (
+          <>
+            {/* WhatsApp Top Profile & Action Bar */}
+            <div className="px-3.5 py-2.5 bg-[#f0f2f5] dark:bg-[#202c33] border-b border-border flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => chatPrefsProps && setLeftDrawerView("profile")}
+                className="flex items-center gap-2.5 min-w-0 text-left group"
+                title="Edit your chat profile & About"
+              >
+                <Avatar className="h-9 w-9 shrink-0 ring-1 ring-black/10 dark:ring-white/10">
+                  <AvatarImage src={myAvatarUrl} />
+                  <AvatarFallback>{myDisplayName[0] || "U"}</AvatarFallback>
+                </Avatar>
+                <div className="min-w-0">
+                  <p className="font-semibold text-sm text-foreground truncate group-hover:underline">
+                    {myDisplayName}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground truncate">{myAboutMe}</p>
+                </div>
+              </button>
+              <div className="flex items-center gap-0.5 shrink-0">
+                {officialGroupProps && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className={`h-8 w-8 rounded-full ${
+                      selectedOfficialChannel ? "bg-[#00a884]/15 text-[#00a884]" : ""
+                    }`}
+                    onClick={() => {
+                      onSelectConversation(null);
+                      onSelectOfficialChannel?.(true);
+                    }}
+                    title="Official Guidelines, Rules & Safety Group"
+                    aria-label="Open Official Guidelines Group"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
                   </Button>
                 )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8 rounded-full"
+                  onClick={() => setRailTab(railTab === "people" ? "all" : "people")}
+                  title="Start new chat"
+                  aria-label="Start new chat"
+                >
+                  <MessageSquarePlus className="w-4 h-4" />
+                </Button>
+                {chatPrefsProps && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 rounded-full"
+                        aria-label="Chat menu"
+                      >
+                        <MoreVertical className="w-4 h-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onClick={() => setLeftDrawerView("profile")}>
+                        <User className="w-4 h-4 mr-2" />
+                        Profile &amp; About
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => setLeftDrawerView("settings")}>
+                        <Settings className="w-4 h-4 mr-2" />
+                        Chat Settings &amp; Wallpaper
+                      </DropdownMenuItem>
+                      {officialGroupProps && (
+                        <>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            onClick={() => {
+                              onSelectConversation(null);
+                              onSelectOfficialChannel?.(true);
+                            }}
+                          >
+                            <ShieldCheck className="w-4 h-4 mr-2 text-[#00a884]" />
+                            Guidelines, Rules &amp; Safety Group
+                          </DropdownMenuItem>
+                        </>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
               </div>
-            ) : (
-              <div className="divide-y divide-border/50">
-                {filteredConversations.map((convo) => {
-                  const name = convo.otherProfile?.display_name || "Member";
-                  const isSelected = convo.id === activeConversationId;
-                  const isOnline = Boolean(onlineUserIds?.has(convo.otherUserId));
-                  const isTyping = Boolean(typingFromUserIds?.has(convo.otherUserId));
+            </div>
+
+            {/* Search & Filter Chips */}
+            <div className="px-3 py-2.5 border-b border-border space-y-2 bg-card">
+              <div className="relative">
+                <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search or start new chat"
+                  className="pl-9 h-9 text-sm bg-[#f0f2f5] dark:bg-[#202c33] border-transparent focus-visible:border-emerald-500 rounded-lg"
+                  aria-label="Search chats or people"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {(
+                  [
+                    { id: "all", label: "All", badge: 0 },
+                    { id: "unread", label: "Unread", badge: unreadChatsCount },
+                    { id: "requests", label: "Requests", badge: pendingIncomingCount },
+                    { id: "updates", label: "Guidelines", badge: 0 },
+                    { id: "people", label: "People", badge: 0 },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setRailTab(item.id)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
+                      railTab === item.id
+                        ? "bg-emerald-600/15 text-emerald-700 dark:text-emerald-300"
+                        : "bg-muted/70 text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    {item.badge > 0 && (
+                      <span className="min-w-4 h-4 px-1 rounded-full bg-[#25D366] text-white text-[10px] font-semibold inline-flex items-center justify-center tabular-nums">
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {pendingIncomingCount > 0 && railTab !== "requests" && (
+              <button
+                type="button"
+                onClick={() => setRailTab("requests")}
+                className="px-3.5 py-2 bg-emerald-500/10 border-b border-emerald-500/20 text-left flex items-center justify-between text-xs font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15 transition-colors"
+              >
+                <span>
+                  {pendingIncomingCount} chat {pendingIncomingCount === 1 ? "request" : "requests"} waiting
+                </span>
+                <span className="underline shrink-0 ml-2">Review</span>
+              </button>
+            )}
+
+            {pendingSharePreview && !activeConversationId && (
+              <div className="px-3 py-2 bg-primary/10 border-b border-primary/20 flex items-center justify-between gap-2 text-xs">
+                <span className="truncate font-medium text-foreground">
+                  Select an accepted chat to share: {pendingSharePreview.title}
+                </span>
+                <button
+                  type="button"
+                  onClick={onClearPendingShare}
+                  aria-label="Cancel sharing question"
+                  className="text-muted-foreground hover:text-foreground shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            <ScrollArea className="flex-1">
+              {railTab !== "people" ? (
+                loadingConversations && !showOfficialInRail ? (
+                  <div className="flex items-center justify-center py-12 text-sm text-muted-foreground gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin" /> Loading chats…
+                  </div>
+                ) : (
+                  <div className="divide-y divide-border/50">
+                    {/* Pinned Official Admin-Owned Guidelines, Rules & Safety Group */}
+                    {showOfficialInRail && officialGroupProps && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectConversation(null);
+                          onSelectOfficialChannel?.(true);
+                        }}
+                        className={`w-full text-left px-3.5 py-3 flex items-center gap-3 transition-colors hover:bg-[#f5f6f6] dark:hover:bg-[#202c33]/70 ${
+                          selectedOfficialChannel ? "bg-[#f0f2f5] dark:bg-[#2a3942]" : ""
+                        }`}
+                      >
+                        <div className="h-11 w-11 rounded-full bg-[#00a884]/15 text-[#00a884] border border-[#00a884]/30 flex items-center justify-center shrink-0">
+                          <ShieldCheck className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-sm text-foreground truncate flex items-center gap-1">
+                              <Pin className="w-3 h-3 text-[#00a884] shrink-0" />
+                              <span className="truncate">{officialGroupProps.group.name}</span>
+                            </span>
+                            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[#00a884]/15 text-[#008069] dark:text-[#00a884] shrink-0">
+                              Official
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 mt-0.5">
+                            <span className="text-xs text-muted-foreground truncate">
+                              All admins are owners · {officialGroupProps.followerCount} followers
+                            </span>
+                            {officialGroupProps.isFollowing && (
+                              <span className="text-[10px] font-medium text-[#00a884] shrink-0">
+                                Following
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+                    )}
+
+                    {railTab !== "updates" &&
+                      (filteredConversations.length === 0 ? (
+                        <div className="p-6 text-center space-y-3">
+                          <p className="text-sm text-muted-foreground">
+                            {query
+                              ? "No matching chats."
+                              : railTab === "requests"
+                                ? "No incoming chat requests."
+                                : railTab === "unread"
+                                  ? "You're all caught up — no unread chats."
+                                  : "No direct chats yet. Click People to message a peer."}
+                          </p>
+                          <Button variant="outline" size="sm" onClick={() => setRailTab("people")}>
+                            Find People
+                          </Button>
+                        </div>
+                      ) : (
+                        filteredConversations.map((convo) => {
+                          const name = convo.otherProfile?.display_name || "Member";
+                          const isSelected = !selectedOfficialChannel && convo.id === activeConversationId;
+                          const isOnline = Boolean(onlineUserIds?.has(convo.otherUserId));
+                          const isTyping = Boolean(typingFromUserIds?.has(convo.otherUserId));
+
+                          return (
+                            <button
+                              key={convo.id}
+                              type="button"
+                              onClick={() => {
+                                onSelectOfficialChannel?.(false);
+                                onSelectConversation(convo.id);
+                              }}
+                              className={`w-full text-left px-3.5 py-3 flex items-center gap-3 transition-colors hover:bg-[#f5f6f6] dark:hover:bg-[#202c33]/70 ${
+                                isSelected ? "bg-[#f0f2f5] dark:bg-[#2a3942]" : ""
+                              }`}
+                            >
+                              <div className="relative shrink-0">
+                                <Avatar className="h-11 w-11">
+                                  <AvatarImage src={convo.otherProfile?.avatar_url || ""} />
+                                  <AvatarFallback>{name[0] || "M"}</AvatarFallback>
+                                </Avatar>
+                                {isOnline && convo.status === "accepted" && (
+                                  <span
+                                    className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-[#25D366] ring-2 ring-card"
+                                    title="Online"
+                                  />
+                                )}
+                              </div>
+
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-semibold text-sm text-foreground truncate">
+                                    {name}
+                                  </span>
+                                  <span
+                                    className={`text-[11px] tabular-nums shrink-0 ${
+                                      convo.unreadCount > 0
+                                        ? "text-emerald-600 dark:text-emerald-400 font-semibold"
+                                        : "text-muted-foreground"
+                                    }`}
+                                  >
+                                    {formatShortTime(convo.last_message_at)}
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-between gap-2 mt-0.5">
+                                  <div className="flex items-center gap-1 min-w-0 text-xs text-muted-foreground">
+                                    {isTyping ? (
+                                      <span className="text-emerald-600 dark:text-emerald-400 font-medium truncate">
+                                        typing…
+                                      </span>
+                                    ) : convo.status === "pending" ? (
+                                      <span className="truncate">
+                                        {convo.requested_by === userId
+                                          ? "Waiting for acceptance"
+                                          : "Chat request · tap to accept"}
+                                      </span>
+                                    ) : convo.status === "declined" ? (
+                                      <span className="truncate">Request declined</span>
+                                    ) : (
+                                      <>
+                                        {convo.last_message_sender_id === userId && (
+                                          <CheckCheck className="w-3.5 h-3.5 text-[#53bdeb] shrink-0" />
+                                        )}
+                                        <span className="truncate">
+                                          {convo.last_message_text || "Accepted · say hello"}
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+
+                                  {convo.status === "pending" && convo.requested_by !== userId ? (
+                                    <span className="px-1.5 py-0.5 rounded bg-[#25D366] text-white text-[10px] font-semibold shrink-0">
+                                      Request
+                                    </span>
+                                  ) : convo.unreadCount > 0 ? (
+                                    <span className="min-w-[1.25rem] h-5 px-1.5 rounded-full bg-[#25D366] text-white text-[11px] font-semibold flex items-center justify-center tabular-nums shrink-0">
+                                      {convo.unreadCount > 99 ? "99+" : convo.unreadCount}
+                                    </span>
+                                  ) : null}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })
+                      ))}
+                  </div>
+                )
+              ) : filteredPeople.length === 0 ? (
+                <div className="p-6 text-center text-sm text-muted-foreground">
+                  No members found matching your search.
+                </div>
+              ) : (
+                <div className="divide-y divide-border/50">
+                  {filteredPeople.map((member) => {
+                    const name = member.display_name || "Member";
+                    const followed = isFollowing(member.user_id);
+                    const isOnline = Boolean(onlineUserIds?.has(member.user_id));
+                    return (
+                      <div
+                        key={member.user_id}
+                        className="px-3.5 py-3 flex items-center justify-between gap-2.5 hover:bg-muted/40 transition-colors"
+                      >
+                        <Link
+                          to={`/user/${member.user_id}`}
+                          className="flex items-center gap-2.5 min-w-0 flex-1"
+                        >
+                          <div className="relative shrink-0">
+                            <Avatar className="h-9 w-9">
+                              <AvatarImage src={member.avatar_url || ""} />
+                              <AvatarFallback>{name[0] || "M"}</AvatarFallback>
+                            </Avatar>
+                            {isOnline && (
+                              <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-[#25D366] ring-2 ring-card" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-foreground truncate hover:underline flex items-center gap-1.5">
+                              <span className="truncate">{name}</span>
+                              {member.is_admin && (
+                                <span className="inline-flex items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded bg-primary/10 text-primary shrink-0">
+                                  <ShieldCheck className="w-2.5 h-2.5" /> Admin
+                                </span>
+                              )}
+                            </p>
+                            <p className="text-xs text-muted-foreground truncate">
+                              {member.is_admin
+                                ? "Follow only · no direct chat"
+                                : member.background ||
+                                  member.expertise?.slice(0, 2).join(" · ") ||
+                                  "IdeaHub+ member"}
+                            </p>
+                          </div>
+                        </Link>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <Button
+                            variant={followed ? "secondary" : "outline"}
+                            size="icon"
+                            className="h-8 w-8"
+                            disabled={togglingUserId === member.user_id}
+                            onClick={() => void onToggleFollow(member.user_id)}
+                            title={followed ? "Unfollow" : "Follow"}
+                            aria-label={followed ? `Unfollow ${name}` : `Follow ${name}`}
+                          >
+                            {followed ? (
+                              <UserCheck className="w-3.5 h-3.5" />
+                            ) : (
+                              <UserPlus className="w-3.5 h-3.5" />
+                            )}
+                          </Button>
+                          {!member.is_admin && !viewerIsAdmin && (
+                            <Button
+                              size="icon"
+                              className="h-8 w-8 bg-[#00a884] hover:bg-[#008f6f] text-white"
+                              onClick={() => {
+                                setRailTab("all");
+                                onSelectOfficialChannel?.(false);
+                                void onOpenChatWithUser(member.user_id);
+                              }}
+                              title={`Message ${name}`}
+                              aria-label={`Message ${name}`}
+                            >
+                              <MessageSquare className="w-3.5 h-3.5" />
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </ScrollArea>
+          </>
+        )}
+      </aside>
+
+      {/* Center Pane: Authentic WhatsApp Thread Canvas OR Official Guidelines Group */}
+      <section
+        className={`flex flex-col min-h-0 ${wallpaper.canvasClass} relative ${
+          hasCenterSelection ? "flex" : "hidden md:flex"
+        }`}
+      >
+        {selectedOfficialChannel && officialGroupProps ? (
+          <>
+            <header className="px-3.5 py-2.5 border-b border-border bg-[#f0f2f5] dark:bg-[#202c33] flex items-center justify-between gap-2 shrink-0 z-10">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="md:hidden h-9 w-9 shrink-0"
+                  onClick={() => onSelectOfficialChannel?.(false)}
+                  aria-label="Back to chat list"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setInfoDrawerOpen((v) => !v)}
+                  className="flex items-center gap-2.5 min-w-0 text-left group"
+                >
+                  <div className="h-10 w-10 rounded-full bg-[#00a884]/15 text-[#00a884] border border-[#00a884]/30 flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="font-semibold text-sm text-foreground truncate group-hover:underline">
+                      {officialGroupProps.group.name}
+                    </p>
+                    <p className="text-xs text-muted-foreground truncate">
+                      {officialGroupProps.owners.length > 0
+                        ? `${officialGroupProps.owners.length} admin ${officialGroupProps.owners.length === 1 ? "owner" : "owners"}`
+                        : "All admins are owners"}{" "}
+                      · {officialGroupProps.followerCount}{" "}
+                      {officialGroupProps.followerCount === 1 ? "follower" : "followers"}
+                    </p>
+                  </div>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={officialGroupProps.isFollowing ? "secondary" : "default"}
+                  className={`h-8 text-xs gap-1.5 ${
+                    !officialGroupProps.isFollowing ? "bg-[#00a884] hover:bg-[#008f6f] text-white" : ""
+                  }`}
+                  disabled={officialGroupProps.togglingFollow}
+                  onClick={() => void officialGroupProps.onToggleFollow()}
+                >
+                  {officialGroupProps.togglingFollow ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : officialGroupProps.isFollowing ? (
+                    <BellRing className="w-3.5 h-3.5 text-[#00a884]" />
+                  ) : (
+                    <Bell className="w-3.5 h-3.5" />
+                  )}
+                  {officialGroupProps.isFollowing ? "Following" : "Follow Updates"}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className={`h-9 w-9 rounded-full ${infoDrawerOpen ? "bg-black/10 dark:bg-white/10" : ""}`}
+                  onClick={() => setInfoDrawerOpen((v) => !v)}
+                  title="Group owners & info"
+                  aria-label="Group owners and info"
+                >
+                  <Info className="w-4 h-4" />
+                </Button>
+              </div>
+            </header>
+
+            <ScrollArea
+              className="flex-1 px-3 sm:px-6 py-4"
+              style={wallpaper.showDoodle ? { backgroundImage: WHATSAPP_PATTERN_DATA_URI } : undefined}
+            >
+              <div className="max-w-2xl mx-auto space-y-4">
+                <div className="rounded-xl bg-[#fff5c4] dark:bg-[#182229] border border-amber-500/20 px-4 py-3 text-xs text-[#54656f] dark:text-[#e9edef] shadow-xs space-y-1">
+                  <p className="font-semibold flex items-center gap-1.5 text-foreground">
+                    <ShieldCheck className="w-4 h-4 text-[#00a884]" />
+                    Official Admin-Owned Guidelines, Rules &amp; Safety Channel
+                  </p>
+                  <p className="leading-relaxed">
+                    All IdeaHub+ administrators are joint owners of this group. Follow to receive notifications whenever community guidelines, safety rules, or updates are published.
+                  </p>
+                </div>
+
+                {officialGroupProps.posts.map((post) => {
+                  const categoryStyles: Record<OfficialGroupCategory, string> = {
+                    guidelines: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+                    rules: "bg-sky-500/15 text-sky-700 dark:text-sky-300",
+                    safety: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+                    update: "bg-primary/15 text-primary",
+                  };
+                  const categoryLabel: Record<OfficialGroupCategory, string> = {
+                    guidelines: "Community Guidelines",
+                    rules: "Community Rules",
+                    safety: "User Safety",
+                    update: "Admin Update",
+                  };
 
                   return (
-                    <button
-                      key={convo.id}
-                      type="button"
-                      onClick={() => onSelectConversation(convo.id)}
-                      className={`w-full text-left px-3.5 py-3 flex items-center gap-3 transition-colors hover:bg-[#f5f6f6] dark:hover:bg-[#202c33]/70 ${
-                        isSelected ? "bg-[#f0f2f5] dark:bg-[#2a3942]" : ""
-                      }`}
+                    <div
+                      key={post.id}
+                      className="rounded-xl bg-white dark:bg-[#202c33] border border-border/70 p-4 shadow-xs space-y-2"
                     >
-                      <div className="relative shrink-0">
-                        <Avatar className="h-11 w-11">
-                          <AvatarImage src={convo.otherProfile?.avatar_url || ""} />
-                          <AvatarFallback>{name[0] || "M"}</AvatarFallback>
-                        </Avatar>
-                        {isOnline && convo.status === "accepted" && (
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span
-                            className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-[#25D366] ring-2 ring-card"
-                            title="Online"
-                          />
+                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${categoryStyles[post.category]}`}
+                          >
+                            {categoryLabel[post.category]}
+                          </span>
+                          {post.is_pinned && (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                              <Pin className="w-3 h-3 text-[#00a884]" /> Pinned
+                            </span>
+                          )}
+                        </div>
+                        {officialGroupProps.isAdmin && post.author_id !== "system_admin" && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                            onClick={() => void officialGroupProps.onDeletePost(post.id)}
+                            title="Delete post"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
                         )}
                       </div>
 
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-sm text-foreground truncate">
-                            {name}
-                          </span>
-                          <span
-                            className={`text-[11px] tabular-nums shrink-0 ${
-                              convo.unreadCount > 0
-                                ? "text-emerald-600 dark:text-emerald-400 font-semibold"
-                                : "text-muted-foreground"
-                            }`}
-                          >
-                            {formatShortTime(convo.last_message_at)}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between gap-2 mt-0.5">
-                          <div className="flex items-center gap-1 min-w-0 text-xs text-muted-foreground">
-                            {isTyping ? (
-                              <span className="text-emerald-600 dark:text-emerald-400 font-medium truncate">
-                                typing…
-                              </span>
-                            ) : convo.status === "pending" ? (
-                              <span className="truncate">
-                                {convo.requested_by === userId
-                                  ? "Waiting for acceptance"
-                                  : "Chat request · tap to accept"}
-                              </span>
-                            ) : convo.status === "declined" ? (
-                              <span className="truncate">Request declined</span>
-                            ) : (
-                              <>
-                                {convo.last_message_sender_id === userId && (
-                                  <CheckCheck className="w-3.5 h-3.5 text-[#53bdeb] shrink-0" />
-                                )}
-                                <span className="truncate">
-                                  {convo.last_message_text || "Accepted · say hello"}
-                                </span>
-                              </>
-                            )}
-                          </div>
+                      <h3 className="text-sm sm:text-base font-semibold text-foreground leading-snug">
+                        {post.title}
+                      </h3>
+                      <p className="text-xs sm:text-sm text-foreground/90 whitespace-pre-wrap leading-relaxed">
+                        {post.body}
+                      </p>
 
-                          {convo.status === "pending" && convo.requested_by !== userId ? (
-                            <span className="px-1.5 py-0.5 rounded bg-[#25D366] text-white text-[10px] font-semibold shrink-0">
-                              Request
-                            </span>
-                          ) : convo.unreadCount > 0 ? (
-                            <span className="min-w-[1.25rem] h-5 px-1.5 rounded-full bg-[#25D366] text-white text-[11px] font-semibold flex items-center justify-center tabular-nums shrink-0">
-                              {convo.unreadCount > 99 ? "99+" : convo.unreadCount}
-                            </span>
-                          ) : null}
-                        </div>
+                      <div className="pt-2 border-t border-border/60 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                        <span className="flex items-center gap-1.5">
+                          <ShieldCheck className="w-3.5 h-3.5 text-[#00a884]" />
+                          {post.author_name || "IdeaHub+ Admin"}
+                        </span>
+                        <span>{format(new Date(post.created_at), "MMM d, yyyy · p")}</span>
                       </div>
-                    </button>
+                    </div>
                   );
                 })}
               </div>
-            )
-          ) : filteredPeople.length === 0 ? (
-            <div className="p-6 text-center text-sm text-muted-foreground">
-              No members found matching your search.
-            </div>
-          ) : (
-            <div className="divide-y divide-border/50">
-              {filteredPeople.map((member) => {
-                const name = member.display_name || "Member";
-                const followed = isFollowing(member.user_id);
-                const isOnline = Boolean(onlineUserIds?.has(member.user_id));
-                return (
-                  <div
-                    key={member.user_id}
-                    className="px-3.5 py-3 flex items-center justify-between gap-2.5 hover:bg-muted/40 transition-colors"
-                  >
-                    <Link
-                      to={`/user/${member.user_id}`}
-                      className="flex items-center gap-2.5 min-w-0 flex-1"
-                    >
-                      <div className="relative shrink-0">
-                        <Avatar className="h-9 w-9">
-                          <AvatarImage src={member.avatar_url || ""} />
-                          <AvatarFallback>{name[0] || "M"}</AvatarFallback>
-                        </Avatar>
-                        {isOnline && (
-                          <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-[#25D366] ring-2 ring-card" />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-foreground truncate hover:underline flex items-center gap-1.5">
-                          <span className="truncate">{name}</span>
-                          {member.is_admin && (
-                            <span className="inline-flex items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded bg-primary/10 text-primary shrink-0">
-                              <ShieldCheck className="w-2.5 h-2.5" /> Admin
-                            </span>
-                          )}
-                        </p>
-                        <p className="text-xs text-muted-foreground truncate">
-                          {member.is_admin
-                            ? "Follow only · no direct chat"
-                            : member.background ||
-                              member.expertise?.slice(0, 2).join(" · ") ||
-                              "IdeaHub+ member"}
-                        </p>
-                      </div>
-                    </Link>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <Button
-                        variant={followed ? "secondary" : "outline"}
-                        size="icon"
-                        className="h-8 w-8"
-                        disabled={togglingUserId === member.user_id}
-                        onClick={() => void onToggleFollow(member.user_id)}
-                        title={followed ? "Unfollow" : "Follow"}
-                        aria-label={followed ? `Unfollow ${name}` : `Follow ${name}`}
-                      >
-                        {followed ? (
-                          <UserCheck className="w-3.5 h-3.5" />
-                        ) : (
-                          <UserPlus className="w-3.5 h-3.5" />
-                        )}
-                      </Button>
-                      {!member.is_admin && !viewerIsAdmin && (
-                        <Button
-                          size="icon"
-                          className="h-8 w-8 bg-[#00a884] hover:bg-[#008f6f] text-white"
-                          onClick={() => {
-                            setRailTab("all");
-                            void onOpenChatWithUser(member.user_id);
-                          }}
-                          title={`Message ${name}`}
-                          aria-label={`Message ${name}`}
-                        >
-                          <MessageSquare className="w-3.5 h-3.5" />
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </ScrollArea>
-      </aside>
+            </ScrollArea>
 
-      {/* Center Pane: Authentic WhatsApp Thread Canvas */}
-      <section
-        className={`flex flex-col min-h-0 bg-[#efeae2] dark:bg-[#0b141a] relative ${
-          activeConversationId ? "flex" : "hidden md:flex"
-        }`}
-      >
-        {!activeConversation ? (
+            {officialGroupProps.isAdmin ? (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const ok = await officialGroupProps.onPublishPost({
+                    category: officialCategory,
+                    title: officialTitle,
+                    body: officialBody,
+                    isPinned: officialPinned,
+                  });
+                  if (ok) {
+                    setOfficialTitle("");
+                    setOfficialBody("");
+                    setOfficialPinned(false);
+                  }
+                }}
+                className="p-3 border-t border-border bg-[#f0f2f5] dark:bg-[#202c33] space-y-2 shrink-0"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <Select
+                    value={officialCategory}
+                    onValueChange={(v) => setOfficialCategory(v as OfficialGroupCategory)}
+                  >
+                    <SelectTrigger className="h-8 w-44 text-xs bg-background">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="update">Admin Update</SelectItem>
+                      <SelectItem value="guidelines">Community Guidelines</SelectItem>
+                      <SelectItem value="rules">Community Rules</SelectItem>
+                      <SelectItem value="safety">User Safety</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    value={officialTitle}
+                    onChange={(e) => setOfficialTitle(e.target.value.slice(0, 180))}
+                    placeholder="Announcement or rule title…"
+                    className="h-8 flex-1 min-w-[180px] text-xs bg-background"
+                    required
+                  />
+                  <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer px-1">
+                    <input
+                      type="checkbox"
+                      checked={officialPinned}
+                      onChange={(e) => setOfficialPinned(e.target.checked)}
+                      className="rounded border-border"
+                    />
+                    Pin
+                  </label>
+                </div>
+                <div className="flex items-end gap-2">
+                  <Textarea
+                    value={officialBody}
+                    onChange={(e) => setOfficialBody(e.target.value.slice(0, 6000))}
+                    placeholder="Write guidelines, safety guidance, or platform update for all followers…"
+                    rows={2}
+                    className="min-h-[44px] max-h-28 resize-none flex-1 text-xs bg-background"
+                    required
+                  />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={officialGroupProps.publishing}
+                    className="h-10 px-4 bg-[#00a884] hover:bg-[#008f6f] text-white gap-1.5 shrink-0"
+                  >
+                    {officialGroupProps.publishing ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Send className="w-4 h-4" />
+                    )}
+                    Notify Followers
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <div className="px-4 py-3 border-t border-border bg-[#f0f2f5] dark:bg-[#202c33] flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground shrink-0">
+                <span className="flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-[#00a884]" />
+                  Only IdeaHub+ Admins can post in this official group. Follow above to get notified of updates.
+                </span>
+              </div>
+            )}
+          </>
+        ) : !activeConversation ? (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3 bg-[#f0f2f5] dark:bg-[#222e35]">
             <div className="w-16 h-16 rounded-full bg-[#00a884]/15 text-[#00a884] flex items-center justify-center">
               <MessageSquare className="w-8 h-8" />
             </div>
             <h2 className="text-xl font-semibold text-foreground">IdeaHub+ Web Messaging</h2>
             <p className="text-sm text-muted-foreground max-w-md leading-relaxed">
-              Send text replies, emoji reactions, photos, voice notes, and schedule video calls or calendar meetings once your chat request is accepted.
+              Send text replies, emoji reactions, photos, documents, voice notes, and schedule community-scoped IdeaHub Meet calls once your chat request is accepted.
             </p>
+            {officialGroupProps && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                onClick={() => {
+                  onSelectConversation(null);
+                  onSelectOfficialChannel?.(true);
+                }}
+              >
+                <ShieldCheck className="w-4 h-4 text-[#00a884]" />
+                Read Community Guidelines &amp; Safety Group
+              </Button>
+            )}
           </div>
         ) : (
           <>
@@ -1494,6 +2301,18 @@ export function WhatsAppChatPane({
                         Block user
                       </DropdownMenuItem>
                     )}
+                    {onDeleteConversation && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          className="text-destructive focus:text-destructive"
+                          onClick={() => setDeleteConfirmOpen(true)}
+                        >
+                          <Trash2 className="w-4 h-4 mr-2" />
+                          Delete chat
+                        </DropdownMenuItem>
+                      </>
+                    )}
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
@@ -1556,7 +2375,7 @@ export function WhatsAppChatPane({
             {!isAccepted ? (
               <div
                 className="flex-1 flex items-center justify-center p-6"
-                style={{ backgroundImage: WHATSAPP_PATTERN_DATA_URI }}
+                style={wallpaper.showDoodle ? { backgroundImage: WHATSAPP_PATTERN_DATA_URI } : undefined}
               >
                 <div className="max-w-md w-full rounded-2xl border border-border bg-card p-6 text-center space-y-4 shadow-sm">
                   <div className="w-12 h-12 rounded-2xl bg-[#00a884]/15 text-[#00a884] flex items-center justify-center mx-auto">
@@ -1692,7 +2511,7 @@ export function WhatsAppChatPane({
               <>
                 <ScrollArea
                   className="flex-1 px-3 sm:px-6 py-4"
-                  style={{ backgroundImage: WHATSAPP_PATTERN_DATA_URI }}
+                  style={wallpaper.showDoodle ? { backgroundImage: WHATSAPP_PATTERN_DATA_URI } : undefined}
                 >
                   {loadingMessages ? (
                     <div className="flex items-center justify-center py-16 text-sm text-muted-foreground gap-2">
@@ -2195,7 +3014,8 @@ export function WhatsAppChatPane({
                       value={draft}
                       onChange={(e) => handleDraftChange(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey) {
+                        const enterSends = chatPrefsProps?.prefs.enter_to_send ?? true;
+                        if (enterSends && e.key === "Enter" && !e.shiftKey) {
                           e.preventDefault();
                           void handleSend();
                         }
@@ -2245,8 +3065,110 @@ export function WhatsAppChatPane({
         )}
       </section>
 
-      {/* Right Slide-in Contact Info & Shared Media Drawer */}
-      {infoDrawerOpen && activeConversation && (
+      {/* Right Slide-in Info Drawer: Official Group Owners OR 1-on-1 Contact Info */}
+      {infoDrawerOpen && selectedOfficialChannel && officialGroupProps && (
+        <aside className="hidden xl:flex flex-col border-l border-border bg-card min-h-0">
+          <div className="px-4 py-3 bg-[#f0f2f5] dark:bg-[#202c33] border-b border-border flex items-center justify-between">
+            <span className="font-semibold text-sm text-foreground">Group Info</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7"
+              onClick={() => setInfoDrawerOpen(false)}
+              aria-label="Close group info"
+            >
+              <X className="w-4 h-4" />
+            </Button>
+          </div>
+
+          <ScrollArea className="flex-1 p-4">
+            <div className="space-y-5">
+              <div className="text-center space-y-2 pb-4 border-b border-border">
+                <div className="h-20 w-20 rounded-full bg-[#00a884]/15 text-[#00a884] border border-[#00a884]/30 flex items-center justify-center mx-auto">
+                  <ShieldCheck className="w-9 h-9" />
+                </div>
+                <h3 className="font-semibold text-base text-foreground">
+                  {officialGroupProps.group.name}
+                </h3>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  {officialGroupProps.group.description}
+                </p>
+                <div className="pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={officialGroupProps.isFollowing ? "secondary" : "default"}
+                    className={`h-8 text-xs gap-1.5 ${
+                      !officialGroupProps.isFollowing ? "bg-[#00a884] hover:bg-[#008f6f] text-white" : ""
+                    }`}
+                    disabled={officialGroupProps.togglingFollow}
+                    onClick={() => void officialGroupProps.onToggleFollow()}
+                  >
+                    {officialGroupProps.isFollowing ? "Following" : "Follow for Updates"}
+                  </Button>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground flex items-center gap-1.5">
+                  <ShieldAlert className="w-3.5 h-3.5 text-[#00a884]" />
+                  Group Owners · All Admins ({officialGroupProps.owners.length})
+                </p>
+                {officialGroupProps.owners.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    All IdeaHub+ administrators manage this group.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {officialGroupProps.owners.map((owner) => {
+                      const ownerFollowed = isFollowing(owner.user_id);
+                      return (
+                        <div
+                          key={owner.user_id}
+                          className="flex items-center justify-between gap-2 p-2 rounded-lg border border-border/70 bg-muted/20"
+                        >
+                          <Link
+                            to={`/user/${owner.user_id}`}
+                            className="flex items-center gap-2 min-w-0 flex-1"
+                          >
+                            <Avatar className="h-8 w-8 shrink-0">
+                              <AvatarImage src={owner.avatar_url || ""} />
+                              <AvatarFallback>{owner.display_name[0] || "A"}</AvatarFallback>
+                            </Avatar>
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-foreground truncate hover:underline">
+                                {owner.display_name}
+                              </p>
+                              <p className="text-[10px] text-muted-foreground truncate">
+                                Admin · Owner · Follow only
+                              </p>
+                            </div>
+                          </Link>
+                          {owner.user_id !== userId && (
+                            <Button
+                              type="button"
+                              variant={ownerFollowed ? "secondary" : "outline"}
+                              size="sm"
+                              className="h-7 px-2 text-[11px] shrink-0"
+                              disabled={togglingUserId === owner.user_id}
+                              onClick={() => void onToggleFollow(owner.user_id)}
+                            >
+                              {ownerFollowed ? "Following" : "Follow"}
+                            </Button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </ScrollArea>
+        </aside>
+      )}
+
+      {infoDrawerOpen && activeConversation && !selectedOfficialChannel && (
         <aside className="hidden xl:flex flex-col border-l border-border bg-card min-h-0">
           <div className="px-4 py-3 bg-[#f0f2f5] dark:bg-[#202c33] border-b border-border flex items-center justify-between">
             <span className="font-semibold text-sm text-foreground">Contact Info</span>
@@ -2289,6 +3211,15 @@ export function WhatsAppChatPane({
                     <Link to={`/user/${recipientId}`}>Profile</Link>
                   </Button>
                 </div>
+              </div>
+
+              <div className="rounded-lg bg-muted/30 border border-border/60 p-3 space-y-1">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  About
+                </p>
+                <p className="text-xs text-foreground leading-relaxed">
+                  {recipient?.about_me || "Hey there! I am on IdeaHub+."}
+                </p>
               </div>
 
               {/* Drawer Tabs: Media / Docs / Meetings / Starred */}
@@ -2428,6 +3359,21 @@ export function WhatsAppChatPane({
                   ))}
                 </div>
               )}
+
+              {onDeleteConversation && (
+                <div className="pt-4 border-t border-border">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full text-destructive border-destructive/30 hover:bg-destructive/10 gap-1.5"
+                    onClick={() => setDeleteConfirmOpen(true)}
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    Delete Chat
+                  </Button>
+                </div>
+              )}
             </div>
           </ScrollArea>
         </aside>
@@ -2438,6 +3384,7 @@ export function WhatsAppChatPane({
           open={meetingDialogOpen}
           onOpenChange={setMeetingDialogOpen}
           conversationId={activeConversation.id}
+          recipientUserId={activeConversation.otherUserId}
           recipientName={recipientName}
           sending={sending}
           initialCallType={meetingInitialCallType}
@@ -2452,6 +3399,39 @@ export function WhatsAppChatPane({
           }
         />
       )}
+
+      <AlertDialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete chat with {recipientName}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This deletes this conversation and clears its message history from your WhatsApp chat list.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={Boolean(deletingConversationId)}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              disabled={Boolean(deletingConversationId)}
+              onClick={async (e) => {
+                e.preventDefault();
+                if (!activeConversation || !onDeleteConversation) return;
+                const ok = await onDeleteConversation(activeConversation.id);
+                if (ok) {
+                  setDeleteConfirmOpen(false);
+                  setInfoDrawerOpen(false);
+                  onSelectConversation(null);
+                }
+              }}
+            >
+              {deletingConversationId === activeConversation?.id ? (
+                <Loader2 className="w-4 h-4 animate-spin mr-1.5" />
+              ) : null}
+              Delete Chat
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <Dialog open={zoomImageUrl !== null} onOpenChange={(open) => !open && setZoomImageUrl(null)}>
         <DialogContent className="sm:max-w-3xl p-2 bg-background">
