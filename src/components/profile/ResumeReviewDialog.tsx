@@ -15,6 +15,7 @@ import { Separator } from "@/components/ui/separator";
 import { Loader2, Sparkles, ArrowDown, Pencil, Check, RotateCcw, AlertTriangle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { validateParsedResume, type ResumeWarning } from "@/lib/resumeValidation";
+import { deduplicateEducationList } from "@/lib/educationDedup";
 
 export type ResumeExperienceEntry = {
   title?: string;
@@ -162,13 +163,18 @@ export function ResumeReviewDialog({ open, onOpenChange, parsed, current, onAppl
     setNameCustom(parsed.full_name ?? "");
     setAboutCustom(parsed.about_me ?? "");
     setBgCustom(parsed.primary_domain ?? "");
-    setSkills(parsed.skills ?? []);
-    setExperience(parsed.experience ?? []);
-    setEducation(parsed.education ?? []);
-    setProjects(parsed.projects ?? []);
-    setCertifications(parsed.certifications ?? []);
-    setLanguages(parsed.languages ?? []);
-    setLinks(parsed.links ?? []);
+    setSkills(uniqueBy(parsed.skills ?? [], (s) => norm(s.name)));
+    setExperience(
+      uniqueBy(
+        parsed.experience ?? [],
+        (it) => [norm(it?.company), norm(it?.title), norm(it?.start_date ?? it?.start)].join("|"),
+      ),
+    );
+    setEducation(deduplicateEducationList(parsed.education ?? []));
+    setProjects(uniqueBy(parsed.projects ?? [], (it) => norm(it?.title)));
+    setCertifications(uniqueBy(parsed.certifications ?? [], (it) => [norm(it?.name), norm(it?.issuer)].join("|")));
+    setLanguages(uniqueBy(parsed.languages ?? [], (it) => norm(it?.name)));
+    setLinks(uniqueBy(parsed.links ?? [], (it) => norm(it?.url)));
   }, [parsed, open]);
 
   const resolveScalar = (
@@ -210,9 +216,12 @@ export function ResumeReviewDialog({ open, onOpenChange, parsed, current, onAppl
         full_name: resolveScalar(nameChoice, parsed.full_name, current?.full_name, nameCustom),
         about_me: resolveScalar(aboutChoice, parsed.about_me, current?.about_me, aboutCustom),
         background: resolveScalar(bgChoice, parsed.primary_domain, current?.background, bgCustom),
-        skills,
-        experience,
-        education,
+        skills: uniqueBy(skills, (s) => norm(s.name)),
+        experience: uniqueBy(
+          experience,
+          (it) => [norm(it?.company), norm(it?.title), norm(it?.start_date ?? it?.start)].join("|"),
+        ),
+        education: deduplicateEducationList(education),
         projects,
         certifications,
         languages,

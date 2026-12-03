@@ -21,6 +21,8 @@ import { CompanyCombobox } from "./CompanyCombobox";
 import { VerificationBadge } from "./VerificationBadge";
 import { PENDING_ROLE_KEY } from "@/components/auth/RoleChooser";
 import { toLinks } from "../../../supabase/functions/_shared/profileShape";
+import { isRealUuid } from "@/lib/locationCatalog";
+import { deduplicateEducationList, normalizeEducationKey } from "@/lib/educationDedup";
 
 const STEPS = [
   { key: "type", title: "You are…", subtitle: "Pick the option that describes you today" },
@@ -143,31 +145,82 @@ export function OnboardingWizard() {
     setSubmitting(true);
     try {
       const interestsList = interests.split(",").map((s) => s.trim()).filter(Boolean);
+      const locationLabel = [
+        location.city_name,
+        location.district_name,
+        location.state_name,
+        location.country_name,
+      ]
+        .filter((part, idx, arr) => Boolean(part) && arr.indexOf(part) === idx)
+        .join(", ");
+
+      const existingProfileRes = await supabase
+        .from("profiles")
+        .select("education, professional_links, background")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      const existingEdu = Array.isArray(existingProfileRes.data?.education)
+        ? (existingProfileRes.data.education as Array<Record<string, unknown>>)
+        : [];
+
+      let nextEducation = existingEdu;
+      let duplicateEducationNotice = false;
+      if (isStudentType && institution?.name) {
+        const incomingEdu = {
+          school: institution.name,
+          degree: program.trim() || (userType === "school_student" ? "School" : "Degree"),
+          field: gradeYear.trim() || program.trim(),
+          start: startYear.trim(),
+          end: endYear.trim(),
+          ...(locationLabel ? { location: locationLabel } : {}),
+        };
+        const incomingKey = normalizeEducationKey(incomingEdu);
+        const alreadyPresent = existingEdu.some((item) => normalizeEducationKey(item) === incomingKey);
+        if (alreadyPresent) {
+          duplicateEducationNotice = true;
+        }
+        nextEducation = deduplicateEducationList([...existingEdu, incomingEdu]);
+      }
+
+      const given = toLinks([linkedin, website].filter((url) => url.trim()).map((url) => ({ url })));
+      const mergedLinks = given.length
+        ? (toLinks([...toLinks(existingProfileRes.data?.professional_links), ...given]) as never)
+        : undefined;
+
       await update.mutateAsync({
         user_type: userType || null,
-        country_id: location.country_id,
-        state_id: location.state_id,
-        district_id: location.district_id,
-        city_id: location.city_id,
+        country_id: isRealUuid(location.country_id) ? location.country_id : null,
+        state_id: isRealUuid(location.state_id) ? location.state_id : null,
+        district_id: isRealUuid(location.district_id) ? location.district_id : null,
+        city_id: isRealUuid(location.city_id) ? location.city_id : null,
         expertise: interestsList,
+        education: nextEducation as never,
+        ...(mergedLinks ? { professional_links: mergedLinks } : {}),
         onboarding_step: STEPS.length,
         onboarding_completed_at: new Date().toISOString(),
       });
+
+      if (duplicateEducationNotice) {
+        toast.info("This education entry matched your existing record and was not duplicated.");
+      }
 
       if (isStudentType && institution) {
         // Replace the current entry so that pressing Finish again does not duplicate it.
         const removed = await supabase.from("user_education").delete().eq("user_id", user.id).eq("is_current", true);
         if (removed.error) throw removed.error;
-        const added = await supabase.from("user_education").insert({
-          user_id: user.id,
-          institution_id: institution.id,
-          degree: program || null,
-          class: gradeYear || null,
-          department: program || null,
-          graduation_year: /^\d{4}$/.test(endYear.trim()) ? Number(endYear) : null,
-          is_current: true,
-        });
-        if (added.error) throw added.error;
+        if (isRealUuid(institution.id)) {
+          const added = await supabase.from("user_education").insert({
+            user_id: user.id,
+            institution_id: institution.id,
+            degree: program || null,
+            class: gradeYear || null,
+            department: program || null,
+            graduation_year: /^\d{4}$/.test(endYear.trim()) ? Number(endYear) : null,
+            is_current: true,
+          });
+          if (added.error) throw added.error;
+        }
       }
       if (isPro || isFaculty || isResearcher) {
         const saved = await supabase.from("professional_profile").upsert({
@@ -182,16 +235,6 @@ export function OnboardingWizard() {
           research_area: isResearcher ? program || null : null,
         }, { onConflict: "user_id" });
         if (saved.error) throw saved.error;
-      }
-
-      // Show any links given here on the profile page as well.
-      const given = toLinks([linkedin, website].filter((url) => url.trim()).map((url) => ({ url })));
-      if (given.length) {
-        const current = await supabase.from("profiles").select("professional_links").eq("user_id", user.id).maybeSingle();
-        if (current.error) throw current.error;
-        await update.mutateAsync({
-          professional_links: toLinks([...toLinks(current.data?.professional_links), ...given]) as never,
-        });
       }
 
       toast.success("Welcome aboard!");
@@ -280,8 +323,13 @@ export function OnboardingWizard() {
                         <InstitutionCombobox
                           value={institution}
                           onChange={setInstitution}
+                          countryId={location.country_id}
+                          countryName={location.country_name}
                           stateId={location.state_id}
-                          typeKey={userType === "school_student" ? "school" : undefined}
+                          stateName={location.state_name}
+                          cityId={location.city_id}
+                          cityName={location.city_name}
+                          typeKey={userType === "school_student" ? "school" : "higher_education"}
                           placeholder={userType === "school_student" ? "Search your school…" : "Search your college / institute…"}
                         />
                       </div>

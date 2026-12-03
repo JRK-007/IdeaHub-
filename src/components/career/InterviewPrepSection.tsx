@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { useUser } from "@clerk/react";
+import { useAuth, useUser } from "@clerk/react";
 import { toast } from "sonner";
 import { useClerkSupabase } from "@/hooks/useClerkSupabase";
 import { useAiQuota } from "@/hooks/useAiQuota";
@@ -75,7 +75,8 @@ export function InterviewPrepSection({
   onRetryAdminLists,
   refreshSignal = 0,
 }: InterviewPrepSectionProps) {
-  const { isSignedIn, isLoaded } = useUser();
+  const { user, isSignedIn, isLoaded } = useUser();
+  const { getToken } = useAuth();
   const { invokeFunction } = useClerkSupabase();
   const generateQuota = useAiQuota("interview_generate");
   const feedbackQuota = useAiQuota("interview_feedback");
@@ -146,7 +147,21 @@ export function InterviewPrepSection({
     }
 
     const snap = data.profileSnapshot ?? null;
-    const loadedSets = data.sets ?? [];
+    let localSets: PersonalizedInterviewSet[] = [];
+    if (user?.id) {
+      try {
+        const raw = localStorage.getItem(`ideahub_local_interview_sets_${user.id}`);
+        const parsed = raw ? (JSON.parse(raw) as PersonalizedInterviewSet[]) : [];
+        if (Array.isArray(parsed)) localSets = parsed;
+      } catch {
+        // Ignore
+      }
+    }
+    const remoteSets = data.sets ?? [];
+    const loadedSets = [
+      ...remoteSets,
+      ...localSets.filter((ls) => !remoteSets.some((rs) => rs.id === ls.id)),
+    ];
     const loadedFeedbacks = data.feedbacks ?? [];
 
     setProfileSnapshot(snap);
@@ -319,27 +334,95 @@ export function InterviewPrepSection({
         resumeProjects,
       },
     });
-    setGenerating(false);
 
     if (data?.quota) {
       generateQuota.applyServerQuota(data.quota);
     }
 
-    if (error || !data?.success || !data.set) {
-      const msg = error?.message || data?.error || "Could not generate interview questions.";
-      if (msg.toLowerCase().includes("daily limit")) {
-        generateQuota.markLimitReached();
-      }
-      toast.error(msg);
+    if (!error && data?.success && data.set) {
+      setGenerating(false);
+      const created = data.set;
+      setSets((prev) => [created, ...prev.filter((s) => s.id !== created.id)]);
+      setSelectedSetId(created.id);
+      setAiCategoryFilter("all");
+      setAiDifficultyFilter("all");
+      toast.success("Personalized practice questions ready.");
       return;
     }
 
-    const created = data.set;
-    setSets((prev) => [created, ...prev.filter((s) => s.id !== created.id)]);
-    setSelectedSetId(created.id);
-    setAiCategoryFilter("all");
-    setAiDifficultyFilter("all");
-    toast.success("Personalized practice questions ready.");
+    try {
+      const token = await getToken();
+      if (token) {
+        const res = await fetch("/api/ai/career-interview", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ targetRole: role, level, skills, resumeProjects }),
+        });
+        const localJson = (await res.json().catch(() => ({}))) as {
+          success?: boolean;
+          questions?: Array<{
+            category: "Technical" | "Project" | "HR";
+            difficulty: "Beginner" | "Intermediate" | "Advanced";
+            prompt: string;
+            what_good_answer_covers: string[];
+            sample_answer: string;
+          }>;
+        };
+        if (res.ok && localJson.success && localJson.questions?.length) {
+          const nowIso = new Date().toISOString();
+          const localSet: PersonalizedInterviewSet = {
+            id: `local-set-${Date.now()}`,
+            user_id: user?.id ?? "local",
+            target_role: role,
+            level: level as "Beginner" | "Intermediate" | "Advanced",
+            skills,
+            resume_projects: resumeProjects,
+            questions: localJson.questions.map((q, idx) => ({
+              id: `q-${idx + 1}`,
+              category: q.category || "Technical",
+              difficulty: q.difficulty || "Intermediate",
+              prompt: q.prompt,
+              whatGoodAnswerCovers: q.what_good_answer_covers ?? [],
+              sampleAnswer: q.sample_answer,
+              label: AI_INTERVIEW_PRACTICE_LABEL,
+            })),
+            created_at: nowIso,
+            updated_at: nowIso,
+          };
+          if (user?.id) {
+            try {
+              const prevRaw = localStorage.getItem(`ideahub_local_interview_sets_${user.id}`);
+              const prevArr = prevRaw ? (JSON.parse(prevRaw) as PersonalizedInterviewSet[]) : [];
+              localStorage.setItem(
+                `ideahub_local_interview_sets_${user.id}`,
+                JSON.stringify([localSet, ...(Array.isArray(prevArr) ? prevArr : [])].slice(0, 12)),
+              );
+            } catch {
+              // Ignore
+            }
+          }
+          setSets((prev) => [localSet, ...prev]);
+          setSelectedSetId(localSet.id);
+          setAiCategoryFilter("all");
+          setAiDifficultyFilter("all");
+          setGenerating(false);
+          toast.success("Personalized practice questions ready.");
+          return;
+        }
+      }
+    } catch {
+      // Fall through
+    }
+
+    setGenerating(false);
+    const msg = error?.message || data?.error || "Could not generate interview questions.";
+    if (msg.toLowerCase().includes("daily limit")) {
+      generateQuota.markLimitReached();
+    }
+    toast.error(msg);
   };
 
   const handleEvaluateAnswer = async (params: {
@@ -365,45 +448,147 @@ export function InterviewPrepSection({
     }
 
     setEvaluatingKey(params.questionKey);
-    const { data, error } = await invokeFunction<{
-      success: boolean;
-      feedback?: InterviewAnswerFeedback;
-      quota?: { used: number; limit: number; remaining: number; resetAt: string };
-      error?: string;
-    }>("career", {
-      body: {
-        action: "evaluate_interview_answer",
-        questionSource: params.questionSource,
-        adminQuestionId: params.adminQuestionId,
-        personalizedSetId: params.personalizedSetId,
-        questionId: params.questionId,
-        answerText: answer,
-      },
-    });
-    setEvaluatingKey(null);
+    const isLocalSet = params.personalizedSetId?.startsWith("local-set-");
+    let edgeResult: {
+      data: {
+        success: boolean;
+        feedback?: InterviewAnswerFeedback;
+        quota?: { used: number; limit: number; remaining: number; resetAt: string };
+        error?: string;
+      } | null;
+      error: Error | null;
+    } = { data: null, error: null };
 
-    if (data?.quota) {
-      feedbackQuota.applyServerQuota(data.quota);
+    if (!isLocalSet) {
+      edgeResult = await invokeFunction("career", {
+        body: {
+          action: "evaluate_interview_answer",
+          questionSource: params.questionSource,
+          adminQuestionId: params.adminQuestionId,
+          personalizedSetId: params.personalizedSetId,
+          questionId: params.questionId,
+          answerText: answer,
+        },
+      });
     }
 
-    if (error || !data?.success || !data.feedback) {
-      const msg = error?.message || data?.error || "Could not evaluate your answer.";
-      if (msg.toLowerCase().includes("daily limit")) {
-        feedbackQuota.markLimitReached();
-      }
-      toast.error(msg);
+    if (edgeResult.data?.quota) {
+      feedbackQuota.applyServerQuota(edgeResult.data.quota);
+    }
+
+    if (!isLocalSet && !edgeResult.error && edgeResult.data?.success && edgeResult.data.feedback) {
+      setEvaluatingKey(null);
+      setFeedbackByKey((prev) => ({
+        ...prev,
+        [params.questionKey]: edgeResult.data!.feedback as InterviewAnswerFeedback,
+      }));
+      toast.success("Feedback updated with strengths and gaps.");
       return;
     }
 
-    setFeedbackByKey((prev) => ({
-      ...prev,
-      [params.questionKey]: data.feedback as InterviewAnswerFeedback,
-    }));
-    toast.success("Feedback updated with strengths and gaps.");
+    // Fallback to local Express Gemini feedback endpoint
+    try {
+      const token = await getToken();
+      if (token) {
+        let promptText = "";
+        let guidanceText = "";
+        let sampleAns = "";
+        if (params.questionSource === "admin" && params.adminQuestionId) {
+          for (const lst of interviewLists) {
+            const found = lst.questions.find((q) => q.id === params.adminQuestionId);
+            if (found) {
+              promptText = found.prompt;
+              guidanceText = found.key_points ?? "";
+              sampleAns = found.sample_answer;
+              break;
+            }
+          }
+        } else if (params.personalizedSetId && params.questionId) {
+          const s = sets.find((x) => x.id === params.personalizedSetId);
+          const found = s?.questions.find((q) => q.id === params.questionId);
+          if (found) {
+            promptText = found.prompt;
+            guidanceText = found.whatGoodAnswerCovers.join("; ");
+            sampleAns = found.sampleAnswer;
+          }
+        }
+
+        const fbRes = await fetch("/api/ai/career-feedback", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            questionPrompt: promptText,
+            expectedGuidance: guidanceText,
+            referenceAnswer: sampleAns,
+            answerText: answer,
+          }),
+        });
+        const fbJson = (await fbRes.json().catch(() => ({}))) as {
+          success?: boolean;
+          data?: { summary?: string; strengths?: string[]; gaps?: string[] };
+        };
+        if (fbRes.ok && fbJson.success && fbJson.data) {
+          const nowIso = new Date().toISOString();
+          const localFb: InterviewAnswerFeedback = {
+            id: `local-fb-${Date.now()}`,
+            question_source: params.questionSource,
+            admin_question_id: params.adminQuestionId ?? null,
+            personalized_set_id: params.personalizedSetId ?? null,
+            question_key: params.questionKey,
+            question_prompt: promptText,
+            answer_text: answer,
+            summary: fbJson.data.summary ?? "",
+            strengths: fbJson.data.strengths ?? [],
+            gaps: fbJson.data.gaps ?? [],
+            created_at: nowIso,
+            updated_at: nowIso,
+          };
+          setEvaluatingKey(null);
+          setFeedbackByKey((prev) => ({ ...prev, [params.questionKey]: localFb }));
+          toast.success("Feedback updated with strengths and gaps.");
+          return;
+        }
+      }
+    } catch {
+      // Fall through
+    }
+
+    setEvaluatingKey(null);
+    const msg = edgeResult.error?.message || edgeResult.data?.error || "Could not evaluate your answer.";
+    if (msg.toLowerCase().includes("daily limit")) {
+      feedbackQuota.markLimitReached();
+    }
+    toast.error(msg);
   };
 
   const handleDeleteSet = async () => {
     if (!deleteTarget) return;
+    if (deleteTarget.id.startsWith("local-set-")) {
+      if (user?.id) {
+        try {
+          const prevRaw = localStorage.getItem(`ideahub_local_interview_sets_${user.id}`);
+          const prevArr = prevRaw ? (JSON.parse(prevRaw) as PersonalizedInterviewSet[]) : [];
+          localStorage.setItem(
+            `ideahub_local_interview_sets_${user.id}`,
+            JSON.stringify(prevArr.filter((s) => s.id !== deleteTarget.id)),
+          );
+        } catch {
+          // Ignore
+        }
+      }
+      const remainingSets = sets.filter((s) => s.id !== deleteTarget.id);
+      setSets(remainingSets);
+      if (selectedSetId === deleteTarget.id) {
+        setSelectedSetId(remainingSets[0]?.id ?? null);
+      }
+      setDeleteTarget(null);
+      toast.success("Practice set deleted.");
+      return;
+    }
+
     setDeletingSet(true);
     const { data, error } = await invokeFunction<{ success: boolean; error?: string }>("career", {
       body: { action: "delete_personalized_interview_set", setId: deleteTarget.id },

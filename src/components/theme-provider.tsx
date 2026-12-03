@@ -9,8 +9,11 @@ import {
 import { useUser } from "@clerk/react";
 import { supabase } from "@/integrations/supabase/client";
 import {
+  AMBIENT_WALLPAPERS,
   type BackgroundSourceType,
   type ColorModePreference,
+  CORNER_RADIUS_OPTIONS,
+  type CornerRadiusStyle,
   mapUserTypeToRoleTheme,
   type RoleTheme,
   type RoleThemePreference,
@@ -29,6 +32,12 @@ export interface AppearanceRecord {
   customAccentDarkHsl: string | null;
   customOverlayOpacity: number;
   accentBlockedByCors: boolean;
+  // Opera-style studio extensions persisted per user
+  presetId: string;
+  cornerRadius: CornerRadiusStyle;
+  ambientWallpaperId: string | null;
+  customAccentHex: string | null;
+  localBgDataUrl?: string | null;
 }
 
 export interface AppearancePreviewOverride {
@@ -38,6 +47,8 @@ export interface AppearancePreviewOverride {
   customAccentLightHsl: string | null;
   customAccentDarkHsl: string | null;
   overlayOpacity: number;
+  cornerRadius?: CornerRadiusStyle;
+  ambientWallpaperId?: string | null;
 }
 
 const DEFAULT_RECORD: AppearanceRecord = {
@@ -50,7 +61,40 @@ const DEFAULT_RECORD: AppearanceRecord = {
   customAccentDarkHsl: null,
   customOverlayOpacity: 0.82,
   accentBlockedByCors: false,
+  presetId: "classic-auto",
+  cornerRadius: "balanced",
+  ambientWallpaperId: "none",
+  customAccentHex: null,
+  localBgDataUrl: null,
 };
+
+function studioStorageKey(userId: string) {
+  return `ideahub_appearance_v2_${userId}`;
+}
+
+export function saveStudioLocalAppearance(userId: string, record: AppearanceRecord) {
+  try {
+    localStorage.setItem(studioStorageKey(userId), JSON.stringify(record));
+  } catch {
+    // Ignore quota errors if very large; strip localBgDataUrl and retry
+    try {
+      const compact = { ...record, localBgDataUrl: null };
+      localStorage.setItem(studioStorageKey(userId), JSON.stringify(compact));
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+export function loadStudioLocalAppearance(userId: string): Partial<AppearanceRecord> | null {
+  try {
+    const raw = localStorage.getItem(studioStorageKey(userId));
+    if (!raw) return null;
+    return JSON.parse(raw) as Partial<AppearanceRecord>;
+  } catch {
+    return null;
+  }
+}
 
 type ThemeProviderProps = {
   children: React.ReactNode;
@@ -67,6 +111,7 @@ type ThemeProviderState = {
   appearance: AppearanceRecord;
   appearanceLoaded: boolean;
   activeBackgroundUrl: string | null;
+  activeAmbientWallpaperCss: string | null;
   activeOverlayOpacity: number;
   hasCustomAccent: boolean;
   setAppearanceState: (next: AppearanceRecord, resolvedBgUrl?: string | null) => void;
@@ -83,6 +128,7 @@ const initialState: ThemeProviderState = {
   appearance: DEFAULT_RECORD,
   appearanceLoaded: false,
   activeBackgroundUrl: null,
+  activeAmbientWallpaperCss: null,
   activeOverlayOpacity: 0.82,
   hasCustomAccent: false,
   setAppearanceState: () => null,
@@ -162,6 +208,8 @@ export function ThemeProvider({
       return;
     }
 
+    const localExtra = loadStudioLocalAppearance(user.id);
+
     try {
       const [{ data: profileRow }, { data: appearanceRow }] = await Promise.all([
         supabase
@@ -180,18 +228,37 @@ export function ThemeProvider({
         mapUserTypeToRoleTheme((profileRow as { user_type?: string | null } | null)?.user_type),
       );
 
-      if (appearanceRow) {
+      if (appearanceRow || localExtra) {
         const next: AppearanceRecord = {
           roleThemePreference:
-            (appearanceRow.role_theme as RoleThemePreference) || "auto",
-          colorMode: (appearanceRow.color_mode as ColorModePreference) || "system",
-          bgSource: (appearanceRow.bg_source as BackgroundSourceType) || "none",
-          bgStoragePath: appearanceRow.bg_storage_path ?? null,
-          bgExternalUrl: appearanceRow.bg_external_url ?? null,
-          customAccentLightHsl: appearanceRow.custom_accent_light_hsl ?? null,
-          customAccentDarkHsl: appearanceRow.custom_accent_dark_hsl ?? null,
-          customOverlayOpacity: Number(appearanceRow.custom_overlay_opacity ?? 0.82),
-          accentBlockedByCors: Boolean(appearanceRow.accent_blocked_by_cors),
+            (appearanceRow?.role_theme as RoleThemePreference) ||
+            localExtra?.roleThemePreference ||
+            "auto",
+          colorMode:
+            (appearanceRow?.color_mode as ColorModePreference) ||
+            localExtra?.colorMode ||
+            "system",
+          bgSource:
+            (appearanceRow?.bg_source as BackgroundSourceType) ||
+            localExtra?.bgSource ||
+            "none",
+          bgStoragePath: appearanceRow?.bg_storage_path ?? localExtra?.bgStoragePath ?? null,
+          bgExternalUrl: appearanceRow?.bg_external_url ?? localExtra?.bgExternalUrl ?? null,
+          customAccentLightHsl:
+            appearanceRow?.custom_accent_light_hsl ?? localExtra?.customAccentLightHsl ?? null,
+          customAccentDarkHsl:
+            appearanceRow?.custom_accent_dark_hsl ?? localExtra?.customAccentDarkHsl ?? null,
+          customOverlayOpacity: Number(
+            appearanceRow?.custom_overlay_opacity ?? localExtra?.customOverlayOpacity ?? 0.82,
+          ),
+          accentBlockedByCors: Boolean(
+            appearanceRow?.accent_blocked_by_cors ?? localExtra?.accentBlockedByCors,
+          ),
+          presetId: localExtra?.presetId ?? "classic-auto",
+          cornerRadius: localExtra?.cornerRadius ?? "balanced",
+          ambientWallpaperId: localExtra?.ambientWallpaperId ?? "none",
+          customAccentHex: localExtra?.customAccentHex ?? null,
+          localBgDataUrl: localExtra?.localBgDataUrl ?? null,
         };
         setAppearance(next);
         if (next.colorMode === "light" || next.colorMode === "dark" || next.colorMode === "system") {
@@ -207,7 +274,9 @@ export function ThemeProvider({
           const { data: signedData } = await supabase.storage
             .from("user-backgrounds")
             .createSignedUrl(next.bgStoragePath, 3600);
-          setSignedBgUrl(signedData?.signedUrl ?? null);
+          setSignedBgUrl(signedData?.signedUrl ?? next.localBgDataUrl ?? null);
+        } else if (next.bgSource === "upload" && next.localBgDataUrl) {
+          setSignedBgUrl(next.localBgDataUrl);
         } else if (next.bgSource === "url" && next.bgExternalUrl) {
           const checked = validateHttpsImageUrl(next.bgExternalUrl);
           setSignedBgUrl(checked.valid && checked.normalized ? checked.normalized : null);
@@ -220,6 +289,11 @@ export function ThemeProvider({
       }
     } catch (err) {
       console.error("[ThemeProvider] refreshAppearance error:", err);
+      if (localExtra) {
+        const fallback: AppearanceRecord = { ...DEFAULT_RECORD, ...localExtra };
+        setAppearance(fallback);
+        setSignedBgUrl(fallback.localBgDataUrl ?? fallback.bgExternalUrl ?? null);
+      }
     } finally {
       setAppearanceLoaded(true);
     }
@@ -263,16 +337,30 @@ export function ThemeProvider({
         ? signedBgUrl
         : null;
 
+  const effectiveAmbientId =
+    previewOverride?.ambientWallpaperId !== undefined
+      ? previewOverride.ambientWallpaperId
+      : appearance.ambientWallpaperId;
+
+  const activeAmbientWallpaperCss = useMemo(() => {
+    if (!isSignedIn || activeBackgroundUrl) return null;
+    if (!effectiveAmbientId || effectiveAmbientId === "none") return null;
+    const found = AMBIENT_WALLPAPERS.find((w) => w.id === effectiveAmbientId);
+    return found && found.cssBackground !== "none" ? found.cssBackground : null;
+  }, [isSignedIn, activeBackgroundUrl, effectiveAmbientId]);
+
   const activeOverlayOpacity =
     previewOverride !== null
       ? previewOverride.overlayOpacity
       : appearance.customOverlayOpacity;
 
+  const effectiveCornerRadius = previewOverride?.cornerRadius ?? appearance.cornerRadius;
+
   const hasCustomAccent = Boolean(
     isSignedIn && (resolvedTheme === "dark" ? activeAccentDark : activeAccentLight),
   );
 
-  // Apply color mode class, role theme attribute, and contrast-verified accent variables
+  // Apply color mode class, role theme attribute, corner radius, and contrast-verified accent variables
   useEffect(() => {
     const root = window.document.documentElement;
     root.classList.remove("light", "dark");
@@ -282,7 +370,15 @@ export function ThemeProvider({
     if (!isSignedIn) {
       clearCustomAccentCssVars(root);
       root.style.removeProperty("--private-bg-overlay");
+      root.style.removeProperty("--radius");
       return;
+    }
+
+    const radiusObj = CORNER_RADIUS_OPTIONS.find((r) => r.id === effectiveCornerRadius);
+    if (radiusObj) {
+      root.style.setProperty("--radius", radiusObj.cssValue);
+    } else {
+      root.style.removeProperty("--radius");
     }
 
     root.style.setProperty("--private-bg-overlay", String(activeOverlayOpacity));
@@ -306,6 +402,7 @@ export function ThemeProvider({
     activeAccentLight,
     activeAccentDark,
     activeOverlayOpacity,
+    effectiveCornerRadius,
     isSignedIn,
   ]);
 
@@ -317,7 +414,11 @@ export function ThemeProvider({
         /* ignore */
       }
       setThemeState(nextTheme);
-      setAppearance((prev) => ({ ...prev, colorMode: nextTheme }));
+      setAppearance((prev) => {
+        const updated = { ...prev, colorMode: nextTheme };
+        if (user?.id) saveStudioLocalAppearance(user.id, updated);
+        return updated;
+      });
 
       if (isSignedIn && user?.id) {
         void supabase
@@ -348,11 +449,14 @@ export function ThemeProvider({
       } catch {
         /* ignore */
       }
+      if (user?.id) {
+        saveStudioLocalAppearance(user.id, next);
+      }
       if (resolvedBgUrl !== undefined) {
         setSignedBgUrl(resolvedBgUrl);
       }
     },
-    [storageKey],
+    [storageKey, user?.id],
   );
 
   const value = useMemo<ThemeProviderState>(
@@ -365,6 +469,7 @@ export function ThemeProvider({
       appearance,
       appearanceLoaded,
       activeBackgroundUrl,
+      activeAmbientWallpaperCss,
       activeOverlayOpacity,
       hasCustomAccent,
       setAppearanceState,
@@ -380,6 +485,7 @@ export function ThemeProvider({
       appearance,
       appearanceLoaded,
       activeBackgroundUrl,
+      activeAmbientWallpaperCss,
       activeOverlayOpacity,
       hasCustomAccent,
       setAppearanceState,

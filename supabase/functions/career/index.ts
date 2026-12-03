@@ -255,22 +255,46 @@ async function loadUserProfileCareerContext(
     }
   }
 
+  const { data: userEduRows } = await supa
+    .from("user_education")
+    .select("degree, department, class, institutions(name)")
+    .eq("user_id", userId);
+
   const profileEdu = Array.isArray(profile?.education) ? profile.education : [];
   const parsedEdu =
     parsedData && Array.isArray(parsedData.education) ? parsedData.education : [];
-  const eduLines = new Set<string>();
-  for (const e of [...profileEdu, ...parsedEdu]) {
+  const normalizedEdu = [
+    ...profileEdu,
+    ...parsedEdu,
+    ...((userEduRows ?? []).map((row: Record<string, unknown>) => {
+      const inst = row.institutions as { name?: string } | null;
+      return {
+        degree: row.degree || row.class || "",
+        field: row.department || "",
+        school: inst?.name || "",
+      };
+    })),
+  ];
+
+  const eduMap = new Map<string, string>();
+  for (const e of normalizedEdu) {
     const line = summarizeRecordLine(e, ["degree", "field", "institution", "school"]);
-    if (line) eduLines.add(line);
+    if (line) {
+      const key = line.toLowerCase().replace(/\s+/g, " ").trim();
+      if (!eduMap.has(key)) eduMap.set(key, line);
+    }
   }
 
   const profileExp = Array.isArray(profile?.experience) ? profile.experience : [];
   const parsedExp =
     parsedData && Array.isArray(parsedData.experience) ? parsedData.experience : [];
-  const expLines = new Set<string>();
+  const expMap = new Map<string, string>();
   for (const ex of [...profileExp, ...parsedExp]) {
     const line = summarizeRecordLine(ex, ["title", "role", "company"]);
-    if (line) expLines.add(line);
+    if (line) {
+      const key = line.toLowerCase().replace(/\s+/g, " ").trim();
+      if (!expMap.has(key)) expMap.set(key, line);
+    }
   }
 
   const resumeProjects: string[] = [];
@@ -296,10 +320,10 @@ async function loadUserProfileCareerContext(
   return {
     snapshot: {
       skills: Array.from(skillsSet.values()).slice(0, 40),
-      educationCount: Math.max(profileEdu.length, parsedEdu.length, eduLines.size),
-      experienceCount: Math.max(profileExp.length, parsedExp.length, expLines.size),
-      educationSummary: Array.from(eduLines).slice(0, 6),
-      experienceSummary: Array.from(expLines).slice(0, 8),
+      educationCount: eduMap.size,
+      experienceCount: expMap.size,
+      educationSummary: Array.from(eduMap.values()).slice(0, 10),
+      experienceSummary: Array.from(expMap.values()).slice(0, 8),
       resumeProjects: resumeProjects.slice(0, 8),
       hasParsedResume: Boolean(parsedData),
       parsedResumeSkillsCount,
@@ -986,7 +1010,7 @@ ${sourcesPromptJson}`;
           "Lovable-API-Key": LOVABLE_API_KEY,
         },
         body: JSON.stringify({
-          model: "openai/gpt-5.5",
+          model: "google/gemini-3.5-flash-lite",
           messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: `Build personalized roadmap for:\n${userPrompt}` },
@@ -1442,7 +1466,7 @@ MANDATORY RULES:
           "Lovable-API-Key": LOVABLE_API_KEY,
         },
         body: JSON.stringify({
-          model: "openai/gpt-5.5",
+          model: "google/gemini-3.5-flash-lite",
           messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: `Generate personalized interview questions:\n${userPrompt}` },
@@ -1758,7 +1782,7 @@ Return ONLY JSON matching the schema.`;
           "Lovable-API-Key": LOVABLE_API_KEY,
         },
         body: JSON.stringify({
-          model: "openai/gpt-5.5",
+          model: "google/gemini-3.5-flash-lite",
           messages: [
             { role: "system", content: feedbackSystem },
             { role: "user", content: feedbackUser },

@@ -60,11 +60,26 @@ import {
   rankQuizzesByInterests,
   splitExplanationAndSource,
 } from "@/lib/quizzes";
+import { FlashcardStudyMode, type StudyCardItem } from "@/components/quizzes/FlashcardStudyMode";
+import {
+  buildQuizStudyNotesText,
+  loadBookmarkedQuestions,
+  loadMasteredMistakeIds,
+  saveMasteredMistakeIds,
+  toggleBookmarkedQuestion,
+  triggerTextDownload,
+  type BookmarkedQuizQuestion,
+} from "@/lib/quizBookmarks";
 import {
   AlertTriangle,
+  BarChart3,
   BookOpen,
+  Bookmark,
+  BookmarkCheck,
+  Brain,
   CheckCircle2,
   Coins,
+  Download,
   Eye,
   Flag,
   History,
@@ -125,7 +140,13 @@ export default function Quizzes() {
   const [activeTab, setActiveTab] = useState<string>("browse");
   const [activeQuiz, setActiveQuiz] = useState<PublicQuizSummary | null>(null);
   const [createAiOpen, setCreateAiOpen] = useState(false);
+  const [prefillAiTopic, setPrefillAiTopic] = useState<string>("");
   const autoRestoredSessionRef = useRef(false);
+
+  const openAiQuizForTopic = useCallback((topicText: string) => {
+    setPrefillAiTopic(topicText.trim());
+    setCreateAiOpen(true);
+  }, []);
 
   const openQuiz = useCallback(
     (qz: PublicQuizSummary) => {
@@ -177,6 +198,20 @@ export default function Quizzes() {
   const [reportReason, setReportReason] = useState("Marked answer key is incorrect");
   const [reporting, setReporting] = useState(false);
   const [reportedIds, setReportedIds] = useState<Record<string, boolean>>({});
+
+  // Study Lab state (bookmarks, mastered mistakes, flashcard view)
+  const [bookmarks, setBookmarks] = useState<BookmarkedQuizQuestion[]>(() =>
+    loadBookmarkedQuestions(user?.id),
+  );
+  const [masteredIds, setMasteredIds] = useState<string[]>(() =>
+    loadMasteredMistakeIds(user?.id),
+  );
+  const [studyLabMode, setStudyLabMode] = useState<"mistakes" | "bookmarks">("mistakes");
+
+  useEffect(() => {
+    setBookmarks(loadBookmarkedQuestions(user?.id));
+    setMasteredIds(loadMasteredMistakeIds(user?.id));
+  }, [user?.id]);
 
   // Member interests from profiles.expertise
   const { data: userInterests = [] } = useQuery<string[]>({
@@ -495,6 +530,7 @@ export default function Quizzes() {
 
   const handleQuizCompleted = (result: QuizSubmitResponse) => {
     queryClient.setQueryData<number>(["user-coins-balance", user?.id ?? "anon"], result.totalCoins);
+    setBookmarks(loadBookmarkedQuestions(user?.id));
     void refetchQuizzes();
     void refetchAttempts();
     void queryClient.invalidateQueries({ queryKey: ["quiz-active-session-id"] });
@@ -502,6 +538,76 @@ export default function Quizzes() {
       void refetchLeaderboard();
     }
   };
+
+  // Compute weak-topic analytics & unique mistake flashcards from attempt history
+  const { mistakeCards, domainStats, weakestDomain, overallAccuracy } = useMemo(() => {
+    const masteredSet = new Set(masteredIds);
+    const seenPrompts = new Set<string>();
+    const mistakes: StudyCardItem[] = [];
+    const byDomain = new Map<string, { attempts: number; totalCorrect: number; totalQuestions: number }>();
+
+    for (const att of attempts) {
+      const cat = att.quiz_category || "General";
+      const cur = byDomain.get(cat) ?? { attempts: 0, totalCorrect: 0, totalQuestions: 0 };
+      cur.attempts += 1;
+      cur.totalCorrect += Number(att.correct_count || 0);
+      cur.totalQuestions += Number(att.total_questions || 0);
+      byDomain.set(cat, cur);
+
+      for (const ans of att.answers ?? []) {
+        if (!ans.isCorrect) {
+          const id = ans.questionId || `${att.quiz_id}-${ans.prompt.slice(0, 32)}`;
+          const promptKey = ans.prompt.trim().toLowerCase();
+          if (!masteredSet.has(id) && !seenPrompts.has(promptKey)) {
+            seenPrompts.add(promptKey);
+            mistakes.push({
+              id,
+              quizTitle: att.quiz_title,
+              category: cat,
+              prompt: ans.prompt,
+              options: ans.options ?? [],
+              correctIndex: ans.correctIndex,
+              explanation: ans.explanation,
+            });
+          }
+        }
+      }
+    }
+
+    const stats = Array.from(byDomain.entries())
+      .map(([domain, v]) => ({
+        domain,
+        attempts: v.attempts,
+        accuracy: v.totalQuestions > 0 ? Math.round((v.totalCorrect / v.totalQuestions) * 100) : 0,
+        totalQuestions: v.totalQuestions,
+      }))
+      .sort((a, b) => a.accuracy - b.accuracy);
+
+    const totalQ = stats.reduce((s, d) => s + d.totalQuestions, 0);
+    const totalCorrect = Array.from(byDomain.values()).reduce((s, d) => s + d.totalCorrect, 0);
+    const overall = totalQ > 0 ? Math.round((totalCorrect / totalQ) * 100) : 0;
+
+    return {
+      mistakeCards: mistakes,
+      domainStats: stats,
+      weakestDomain: stats[0] && stats[0].accuracy < 85 ? stats[0] : null,
+      overallAccuracy: overall,
+    };
+  }, [attempts, masteredIds]);
+
+  const bookmarkCards: StudyCardItem[] = useMemo(
+    () =>
+      bookmarks.map((b) => ({
+        id: b.id,
+        quizTitle: b.quizTitle,
+        category: b.category,
+        prompt: b.prompt,
+        options: b.options,
+        correctIndex: b.correctIndex,
+        explanation: b.explanation,
+      })),
+    [bookmarks],
+  );
 
   const handleAdminQuizzesChanged = () => {
     void refetchQuizzes();
@@ -664,6 +770,15 @@ export default function Quizzes() {
                   <BookOpen className="h-4 w-4" />
                   Browse Quizzes
                 </TabsTrigger>
+                <TabsTrigger value="study-lab" className="gap-1.5">
+                  <Brain className="h-4 w-4" />
+                  Study Lab
+                  {mistakeCards.length + bookmarkCards.length > 0 && (
+                    <span className="ml-1 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary tabular-nums">
+                      {mistakeCards.length + bookmarkCards.length}
+                    </span>
+                  )}
+                </TabsTrigger>
                 <TabsTrigger value="history" className="gap-1.5">
                   <History className="h-4 w-4" />
                   Attempt History
@@ -771,7 +886,60 @@ export default function Quizzes() {
                       </span>
                     )}
                   </div>
+
+                  {/* Quick Any-Topic Global Chips */}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-border/60">
+                    <span className="text-[11px] text-muted-foreground mr-1">
+                      Explore any topic:
+                    </span>
+                    {[
+                      "Quantum Computing",
+                      "Constitutional Law",
+                      "Macroeconomics",
+                      "Organic Chemistry",
+                      "World History",
+                      "Linear Algebra",
+                      "Human Anatomy",
+                      "Embedded Systems",
+                      "Artificial Intelligence",
+                      "System Design",
+                    ].map((sampleTopic) => (
+                      <Button
+                        key={sampleTopic}
+                        type="button"
+                        variant={searchQuery.toLowerCase() === sampleTopic.toLowerCase() ? "secondary" : "ghost"}
+                        size="sm"
+                        className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                        onClick={() => setSearchQuery(sampleTopic)}
+                      >
+                        {sampleTopic}
+                      </Button>
+                    ))}
+                  </div>
                 </div>
+
+                {/* Universal Any-Topic Quiz Generator CTA when searching */}
+                {searchQuery.trim().length >= 2 && (
+                  <div className="rounded-lg border border-primary/30 bg-primary/5 p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-0.5 min-w-0">
+                      <p className="text-sm font-semibold text-foreground">
+                        Attempt an analytical quiz on &ldquo;{searchQuery.trim()}&rdquo;
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Generate thought-provoking questions on any topic worldwide and enter fullscreen audio/video proctored mode.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => openAiQuizForTopic(searchQuery)}
+                      className="gap-1.5 shrink-0"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Generate &amp; Start Quiz
+                    </Button>
+                  </div>
+                )}
 
                 {loadingQuizzes ? (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -817,9 +985,15 @@ export default function Quizzes() {
                               Clear Filters
                             </Button>
                           )}
-                          <Button size="sm" onClick={() => setCreateAiOpen(true)} className="gap-1.5">
+                          <Button
+                            size="sm"
+                            onClick={() => openAiQuizForTopic(searchQuery)}
+                            className="gap-1.5"
+                          >
                             <Sparkles className="h-3.5 w-3.5" />
-                            Create AI Quiz
+                            {searchQuery.trim().length >= 2
+                              ? `Generate Quiz on "${searchQuery.trim()}"`
+                              : "Create AI Quiz"}
                           </Button>
                         </div>
                       </div>
@@ -1251,6 +1425,167 @@ export default function Quizzes() {
                 )}
               </TabsContent>
 
+              {/* 3b. Productive Study Lab Tab (Analytics + Mistake Drills + Flashcards + Bookmarks) */}
+              <TabsContent value="study-lab" className="space-y-6">
+                {!isSignedIn ? (
+                  <div className="rounded-lg border border-border bg-card p-8 text-center space-y-3">
+                    <Brain className="h-8 w-8 text-muted-foreground mx-auto" />
+                    <p className="text-sm text-muted-foreground">
+                      Sign in to unlock weak-topic analytics, mistake practice flashcards, and bookmarked revision notes.
+                    </p>
+                    <Link to="/sign-in">
+                      <Button size="sm">Sign In</Button>
+                    </Link>
+                  </div>
+                ) : (
+                  <>
+                    {/* Domain Mastery Overview */}
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                      <div className="rounded-lg border border-border bg-card p-5 space-y-3">
+                        <div className="flex items-center gap-2 text-sm font-semibold">
+                          <BarChart3 className="h-4 w-4 text-primary" />
+                          Performance Summary
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                          <div className="rounded border border-border p-2">
+                            <p className="text-lg font-bold">{attempts.length}</p>
+                            <p className="text-[11px] text-muted-foreground">Quizzes</p>
+                          </div>
+                          <div className="rounded border border-border p-2">
+                            <p className="text-lg font-bold">{overallAccuracy}%</p>
+                            <p className="text-[11px] text-muted-foreground">Accuracy</p>
+                          </div>
+                          <div className="rounded border border-border p-2">
+                            <p className="text-lg font-bold">{mistakeCards.length}</p>
+                            <p className="text-[11px] text-muted-foreground">To Review</p>
+                          </div>
+                        </div>
+                        {weakestDomain && (
+                          <div className="rounded-md border border-primary/30 bg-primary/5 p-3 space-y-2">
+                            <p className="text-xs text-foreground">
+                              Weakest area:{" "}
+                              <span className="font-semibold">
+                                {weakestDomain.domain} ({weakestDomain.accuracy}%)
+                              </span>
+                            </p>
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => openAiQuizForTopic(weakestDomain.domain)}
+                              className="w-full h-8 text-xs gap-1.5"
+                            >
+                              <Sparkles className="h-3.5 w-3.5" />
+                              Practice {weakestDomain.domain} Quiz
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="lg:col-span-2 rounded-lg border border-border bg-card p-5 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <h2 className="text-sm font-semibold">Domain Accuracy Breakdown</h2>
+                          {masteredIds.length > 0 && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                setMasteredIds([]);
+                                saveMasteredMistakeIds(user?.id, []);
+                              }}
+                              className="h-7 px-2 text-xs text-muted-foreground"
+                            >
+                              Restore {masteredIds.length} Mastered Mistakes
+                            </Button>
+                          )}
+                        </div>
+                        {domainStats.length === 0 ? (
+                          <p className="text-xs text-muted-foreground py-4">
+                            Complete at least one quiz to see per-domain accuracy and targeted recommendations.
+                          </p>
+                        ) : (
+                          <div className="space-y-2.5 max-h-48 overflow-y-auto pr-1">
+                            {domainStats.map((d) => (
+                              <div key={d.domain} className="space-y-1 text-xs">
+                                <div className="flex items-center justify-between tabular-nums">
+                                  <span className="font-medium text-foreground">{d.domain}</span>
+                                  <span className="text-muted-foreground">
+                                    {d.accuracy}% · {d.totalQuestions} Qs
+                                  </span>
+                                </div>
+                                <div className="h-2 rounded-full bg-muted overflow-hidden">
+                                  <div
+                                    className="h-full bg-primary rounded-full transition-all"
+                                    style={{ width: `${d.accuracy}%` }}
+                                  />
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Interactive Flashcards Switcher */}
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="inline-flex rounded-md border border-border bg-muted/30 p-0.5 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => setStudyLabMode("mistakes")}
+                            className={`rounded px-3 py-1.5 font-medium transition-colors ${
+                              studyLabMode === "mistakes"
+                                ? "bg-background text-foreground shadow-xs"
+                                : "text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            Missed Questions ({mistakeCards.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setStudyLabMode("bookmarks")}
+                            className={`rounded px-3 py-1.5 font-medium transition-colors ${
+                              studyLabMode === "bookmarks"
+                                ? "bg-background text-foreground shadow-xs"
+                                : "text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            Saved Bookmarks ({bookmarkCards.length})
+                          </button>
+                        </div>
+                      </div>
+
+                      {studyLabMode === "mistakes" ? (
+                        <FlashcardStudyMode
+                          cards={mistakeCards}
+                          modeLabel="Mistake Drill"
+                          onMarkMastered={(id) => {
+                            const next = Array.from(new Set([...masteredIds, id]));
+                            setMasteredIds(next);
+                            saveMasteredMistakeIds(user?.id, next);
+                            toast({ title: "Marked as mastered" });
+                          }}
+                          onGenerateFocusedQuiz={(topic) => openAiQuizForTopic(topic)}
+                        />
+                      ) : (
+                        <FlashcardStudyMode
+                          cards={bookmarkCards}
+                          modeLabel="Saved Flashcards"
+                          onRemoveBookmark={(id) => {
+                            const found = bookmarks.find((b) => b.id === id);
+                            if (!found) return;
+                            const { bookmarks: next } = toggleBookmarkedQuestion(user?.id, found);
+                            setBookmarks(next);
+                            toast({ title: "Bookmark removed" });
+                          }}
+                          onGenerateFocusedQuiz={(topic) => openAiQuizForTopic(topic)}
+                        />
+                      )}
+                    </div>
+                  </>
+                )}
+              </TabsContent>
+
               {/* 4. Admin Quiz Studio Tab */}
               {isAdmin && (
                 <TabsContent value="admin">
@@ -1267,8 +1602,12 @@ export default function Quizzes() {
       {/* Create AI Quiz Dialog */}
       <CreateAiQuizDialog
         open={createAiOpen}
-        onOpenChange={setCreateAiOpen}
+        onOpenChange={(next) => {
+          setCreateAiOpen(next);
+          if (!next) setPrefillAiTopic("");
+        }}
         defaultDomain={selectedDomain !== "all" ? selectedDomain : undefined}
+        initialTopic={prefillAiTopic}
         onCreated={handleAiQuizCreated}
       />
 
@@ -1313,7 +1652,31 @@ export default function Quizzes() {
       >
         <DialogContent className="sm:max-w-[680px] max-h-[85vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{reviewAttempt?.quiz_title}</DialogTitle>
+            <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
+              <DialogTitle>{reviewAttempt?.quiz_title}</DialogTitle>
+              {reviewAttempt && (reviewAttempt.answers ?? []).length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const txt = buildQuizStudyNotesText(
+                      reviewAttempt.quiz_title,
+                      reviewAttempt.score_percent,
+                      reviewAttempt.answers,
+                    );
+                    triggerTextDownload(
+                      `${reviewAttempt.quiz_title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-notes.txt`,
+                      txt,
+                    );
+                  }}
+                  className="h-7 px-2.5 text-xs gap-1.5"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export Notes (.txt)
+                </Button>
+              )}
+            </div>
             <DialogDescription className="tabular-nums">
               Scored {reviewAttempt?.score_percent}% ({reviewAttempt?.correct_count}/
               {reviewAttempt?.total_questions} correct) ·{" "}
@@ -1391,7 +1754,41 @@ export default function Quizzes() {
                       </div>
                     )}
                     {reviewAttempt && r.questionId && (
-                      <div className="flex justify-end pt-1">
+                      <div className="flex flex-wrap justify-end gap-1 pt-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            const { bookmarks: next, saved } = toggleBookmarkedQuestion(user?.id, {
+                              id: r.questionId,
+                              quizId: reviewAttempt.quiz_id,
+                              quizTitle: reviewAttempt.quiz_title,
+                              category: reviewAttempt.quiz_category,
+                              prompt: r.prompt,
+                              options: r.options,
+                              correctIndex: r.correctIndex,
+                              explanation: r.explanation,
+                            });
+                            setBookmarks(next);
+                            toast({
+                              title: saved ? "Saved to Flashcards" : "Removed from Flashcards",
+                            });
+                          }}
+                          className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground gap-1"
+                        >
+                          {bookmarks.some((b) => b.id === r.questionId) ? (
+                            <>
+                              <BookmarkCheck className="h-3 w-3 text-primary" />
+                              Saved
+                            </>
+                          ) : (
+                            <>
+                              <Bookmark className="h-3 w-3" />
+                              Bookmark
+                            </>
+                          )}
+                        </Button>
                         <Button
                           type="button"
                           variant="ghost"

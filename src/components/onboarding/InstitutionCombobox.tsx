@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Building2, Loader2, MapPin, Plus, Search } from "lucide-react";
+import { Building2, Check, Loader2, MapPin, Plus, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useUser } from "@clerk/react";
@@ -15,6 +15,13 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  INSTITUTIONS_CATALOG,
+  canonicalCountryName,
+  isRealUuid,
+  makeCatalogId,
+  searchCatalogInstitutions,
+} from "@/lib/locationCatalog";
 
 type Result = {
   id: string;
@@ -22,24 +29,55 @@ type Result = {
   short_name: string | null;
   aliases: string[];
   logo_url: string | null;
+  country_name?: string | null;
   city_name: string | null;
   state_name: string | null;
   type_key: string | null;
 };
 
+type InstitutionTableRow = {
+  id: string;
+  name: string;
+  short_name: string | null;
+  aliases: string[] | null;
+  logo_url: string | null;
+  countries?: { name?: string | null } | null;
+  states?: { name?: string | null } | null;
+  cities?: { name?: string | null } | null;
+  institution_types?: { key?: string | null } | null;
+};
+
 const RECENT_KEY = "onb.recent.institutions";
+
+function inferCatalogCountry(instName: string): string | null {
+  const lower = instName.trim().toLowerCase();
+  const match = INSTITUTIONS_CATALOG.find(
+    (c) => c.name.toLowerCase() === lower || (c.short_name && c.short_name.toLowerCase() === lower),
+  );
+  return match?.country ?? null;
+}
 
 export function InstitutionCombobox({
   value,
   onChange,
   typeKey,
+  countryId,
+  countryName,
   stateId,
+  stateName,
+  cityId,
+  cityName,
   placeholder = "Search institution…",
 }: {
   value: { id: string; name: string } | null;
   onChange: (v: { id: string; name: string } | null) => void;
   typeKey?: string;
+  countryId?: string | null;
+  countryName?: string | null;
   stateId?: string | null;
+  stateName?: string | null;
+  cityId?: string | null;
+  cityName?: string | null;
   placeholder?: string;
 }) {
   const [q, setQ] = useState("");
@@ -51,37 +89,162 @@ export function InstitutionCombobox({
   const containerRef = useRef<HTMLDivElement>(null);
   const { user } = useUser();
 
+  const targetCountry = useMemo(() => canonicalCountryName(countryName), [countryName]);
+
   const recent = useMemo<Result[]>(() => {
     try {
-      return JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+      const parsed = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]") as Result[];
+      return parsed.filter((r) => {
+        if (typeKey === "school" && r.type_key && r.type_key !== "school") return false;
+        if (typeKey === "higher_education" && r.type_key === "school") return false;
+        if (targetCountry) {
+          const rowCountry = canonicalCountryName(r.country_name || inferCatalogCountry(r.name));
+          if (rowCountry && rowCountry.toLowerCase() !== targetCountry.toLowerCase()) return false;
+        }
+        return true;
+      });
     } catch {
       return [];
     }
-  }, [open]);
+  }, [open, targetCountry, typeKey]);
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
     const t = setTimeout(async () => {
       setLoading(true);
-      const { data, error } = await supabase.rpc("search_institutions", {
-        q: q,
-        p_state_id: stateId ?? null,
-        p_type_key: typeKey ?? null,
-        p_limit: 15,
+      const safeQ = q.trim();
+      const targetCountryLower = targetCountry.toLowerCase();
+      const targetStateLower = (stateName ?? "").trim().toLowerCase();
+      const targetCityLower = (cityName ?? "").trim().toLowerCase();
+
+      // 1. Authoritative curated catalog scoped strictly to selected country/state/city & school/college type
+      const catalogMatches: Result[] = searchCatalogInstitutions({
+        query: safeQ,
+        countryName: targetCountry || null,
+        stateName: stateName ?? null,
+        cityName: cityName ?? null,
+        typeKey: typeKey ?? null,
+        limit: 25,
       });
-      if (!cancelled) {
-        if (error) console.error(error);
-        setResults((data as Result[]) ?? []);
-        setHighlight(0);
-        setLoading(false);
+
+      // 2. Query Supabase institutions with relational location metadata so we never leak other countries
+      let dbMatches: Result[] = [];
+      try {
+        let req = supabase
+          .from("institutions")
+          .select(
+            "id, name, short_name, aliases, logo_url, countries(name), states(name), cities(name), institution_types(key)",
+          )
+          .eq("status", "active")
+          .order("popularity", { ascending: false })
+          .limit(40);
+
+        if (safeQ) {
+          const cleanFilter = safeQ.replace(/[%_,()]/g, " ");
+          req = req.or(`name.ilike.%${cleanFilter}%,short_name.ilike.%${cleanFilter}%`);
+        }
+
+        const { data: tableData, error: tableErr } = await req;
+        if (!tableErr && Array.isArray(tableData)) {
+          dbMatches = (tableData as unknown as InstitutionTableRow[])
+            .map((row) => {
+              const rowCountry =
+                canonicalCountryName(row.countries?.name) || inferCatalogCountry(row.name) || null;
+              return {
+                id: row.id,
+                name: row.name,
+                short_name: row.short_name,
+                aliases: row.aliases ?? [],
+                logo_url: row.logo_url,
+                country_name: rowCountry,
+                city_name: row.cities?.name ?? null,
+                state_name: row.states?.name ?? null,
+                type_key: row.institution_types?.key ?? null,
+              };
+            })
+            .filter((r) => {
+              if (typeKey === "school" && r.type_key && r.type_key !== "school") return false;
+              if (typeKey && typeKey !== "school" && r.type_key === "school") return false;
+              if (targetCountryLower) {
+                const rowCountryLower = (r.country_name ?? "").toLowerCase();
+                if (!rowCountryLower || rowCountryLower !== targetCountryLower) return false;
+              }
+              return true;
+            });
+        } else {
+          // Fallback to existing RPC if relational query fails
+          const { data: rpcData } = await supabase.rpc("search_institutions", {
+            q: safeQ,
+            p_state_id: isRealUuid(stateId) ? stateId : null,
+            p_type_key: typeKey === "school" ? "school" : null,
+            p_limit: 20,
+          });
+          dbMatches = ((rpcData as Result[]) ?? []).filter((r) => {
+            if (typeKey && typeKey !== "school" && r.type_key === "school") return false;
+            if (targetCountryLower) {
+              const inferred = canonicalCountryName(r.country_name || inferCatalogCountry(r.name));
+              if (!inferred || inferred.toLowerCase() !== targetCountryLower) return false;
+            }
+            return true;
+          });
+        }
+      } catch (err) {
+        console.error(err);
       }
-    }, 180);
+
+      if (cancelled) return;
+
+      // Merge DB results first (real Postgres UUIDs take precedence over synthetic catalog IDs)
+      const byName = new Map<string, Result>();
+      for (const r of dbMatches) {
+        byName.set(r.name.trim().toLowerCase(), r);
+      }
+      for (const c of catalogMatches) {
+        const key = c.name.trim().toLowerCase();
+        if (!byName.has(key)) {
+          byName.set(key, c);
+        } else {
+          // Enrich missing city/state/country labels from catalog if DB lacked them
+          const existing = byName.get(key)!;
+          byName.set(key, {
+            ...existing,
+            city_name: existing.city_name || c.city_name,
+            state_name: existing.state_name || c.state_name,
+            country_name: existing.country_name || c.country_name,
+          });
+        }
+      }
+
+      const rank = (item: Result): number => {
+        let s = 0;
+        if (targetCityLower && (item.city_name ?? "").toLowerCase() === targetCityLower) s += 100;
+        if (targetStateLower && (item.state_name ?? "").toLowerCase() === targetStateLower) s += 40;
+        if (safeQ) {
+          const ql = safeQ.toLowerCase();
+          const nl = item.name.toLowerCase();
+          const sl = (item.short_name ?? "").toLowerCase();
+          if (nl === ql || sl === ql) s += 50;
+          else if (nl.startsWith(ql) || sl.startsWith(ql)) s += 30;
+          else if (nl.includes(ql) || sl.includes(ql)) s += 15;
+        }
+        if (isRealUuid(item.id)) s += 5;
+        return s;
+      };
+
+      const merged = Array.from(byName.values())
+        .sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name))
+        .slice(0, 25);
+
+      setResults(merged);
+      setHighlight(0);
+      setLoading(false);
+    }, 160);
     return () => {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [q, open, stateId, typeKey]);
+  }, [q, open, countryId, targetCountry, stateId, stateName, cityId, cityName, typeKey]);
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
@@ -92,6 +255,10 @@ export function InstitutionCombobox({
   }, []);
 
   const list = q.trim() ? results : results.length ? results : recent;
+  const trimmedQ = q.trim();
+  const hasExactMatch =
+    trimmedQ.length > 0 &&
+    list.some((r) => r.name.trim().toLowerCase() === trimmedQ.toLowerCase());
 
   const pick = (r: Result) => {
     onChange({ id: r.id, name: r.name });
@@ -101,8 +268,33 @@ export function InstitutionCombobox({
     localStorage.setItem(RECENT_KEY, JSON.stringify(next));
   };
 
+  const pickCustom = () => {
+    if (trimmedQ.length < 2) return;
+    const customResult: Result = {
+      id: makeCatalogId("inst", targetCountry || "custom", cityName || stateName || "local", trimmedQ),
+      name: trimmedQ,
+      short_name: null,
+      aliases: [],
+      logo_url: null,
+      country_name: targetCountry || null,
+      city_name: cityName || null,
+      state_name: stateName || null,
+      type_key: typeKey ?? null,
+    };
+    pick(customResult);
+  };
+
+  const locationContextLabel = [cityName, stateName, targetCountry].filter(Boolean).join(", ");
+
   return (
     <div ref={containerRef} className="relative">
+      {locationContextLabel && (
+        <p className="mb-1.5 text-xs text-muted-foreground flex items-center gap-1">
+          <MapPin className="h-3 w-3 text-primary" />
+          Showing {typeKey === "school" ? "schools" : "colleges & universities"} in{" "}
+          <span className="font-medium text-foreground">{locationContextLabel}</span>
+        </p>
+      )}
       <div className="relative">
         <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
         <Input
@@ -110,6 +302,7 @@ export function InstitutionCombobox({
           onChange={(e) => {
             setQ(e.target.value);
             if (value) onChange(null);
+            setOpen(true);
           }}
           onFocus={() => setOpen(true)}
           onKeyDown={(e) => {
@@ -140,7 +333,10 @@ export function InstitutionCombobox({
             </div>
           )}
           {!loading && list.length === 0 && (
-            <div className="p-3 text-sm text-muted-foreground">No matches.</div>
+            <div className="p-3 text-sm text-muted-foreground">
+              No listed {typeKey === "school" ? "schools" : "institutions"} matched in{" "}
+              {locationContextLabel || "this region"}.
+            </div>
           )}
           {!loading &&
             list.map((r, i) => (
@@ -164,8 +360,8 @@ export function InstitutionCombobox({
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-medium">{r.name}</div>
                   <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                    <MapPin className="h-3 w-3" />
-                    {[r.city_name, r.state_name].filter(Boolean).join(", ") || "Location N/A"}
+                    <MapPin className="h-3 w-3 shrink-0" />
+                    {[r.city_name, r.state_name, r.country_name].filter(Boolean).join(", ") || "Location N/A"}
                   </div>
                   {r.aliases?.length ? (
                     <div className="mt-0.5 text-[10px] text-muted-foreground/70">
@@ -175,6 +371,18 @@ export function InstitutionCombobox({
                 </div>
               </button>
             ))}
+
+          {!loading && trimmedQ.length >= 2 && !hasExactMatch && (
+            <button
+              type="button"
+              onClick={pickCustom}
+              className="flex w-full items-center gap-2 border-b border-white/5 px-3 py-2 text-left text-sm text-emerald-400 hover:bg-white/5"
+            >
+              <Check className="h-4 w-4 shrink-0" />
+              Use &ldquo;{trimmedQ}&rdquo;
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
@@ -194,6 +402,7 @@ export function InstitutionCombobox({
         typeKey={typeKey}
         userId={user?.id ?? null}
         prefill={q}
+        defaultCity={cityName ?? ""}
       />
     </div>
   );
@@ -205,19 +414,25 @@ function RequestDialog({
   typeKey,
   userId,
   prefill,
+  defaultCity,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   typeKey?: string;
   userId: string | null;
   prefill: string;
+  defaultCity?: string;
 }) {
   const [name, setName] = useState(prefill);
-  const [city, setCity] = useState("");
+  const [city, setCity] = useState(defaultCity ?? "");
   const [website, setWebsite] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
-  useEffect(() => setName(prefill), [prefill, open]);
+
+  useEffect(() => {
+    setName(prefill);
+    setCity(defaultCity ?? "");
+  }, [prefill, defaultCity, open]);
 
   const submit = async () => {
     if (!userId) return;

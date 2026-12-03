@@ -9,6 +9,7 @@ export interface ListedCommunity {
   id: string;
   name: string;
   description: string | null;
+  purpose: string | null;
   member_count: number;
   admin_user_id: string;
   category: string | null;
@@ -24,7 +25,7 @@ export function useRankedCommunities() {
     queryFn: async (): Promise<ListedCommunity[]> => {
       const { data, error } = await supabase
         .from("communities")
-        .select("id, name, description, member_count, admin_user_id, interest_categories (name)")
+        .select("id, name, description, purpose, member_count, admin_user_id, interest_categories (name)")
         .order("member_count", { ascending: false })
         .limit(200);
       if (error) throw error;

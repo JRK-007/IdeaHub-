@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useUser } from "@clerk/react";
 import { useClerkSupabase } from "@/hooks/useClerkSupabase";
@@ -45,6 +45,7 @@ interface CreateAiQuizDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   defaultDomain?: string;
+  initialTopic?: string;
   onCreated: (quiz: PublicQuizSummary) => void;
 }
 
@@ -71,6 +72,7 @@ export function CreateAiQuizDialog({
   open,
   onOpenChange,
   defaultDomain,
+  initialTopic,
   onCreated,
 }: CreateAiQuizDialogProps) {
   const { isSignedIn } = useUser();
@@ -81,17 +83,29 @@ export function CreateAiQuizDialog({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [mode, setMode] = useState<"topic" | "file">("topic");
-  const [topic, setTopic] = useState("");
+  const [topic, setTopic] = useState(initialTopic ?? "");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [domain, setDomain] = useState<string>(
     defaultDomain && QUIZ_CATEGORIES.includes(defaultDomain as (typeof QUIZ_CATEGORIES)[number])
       ? defaultDomain
-      : QUIZ_CATEGORIES[0],
+      : "General Knowledge",
   );
-  const [difficulty, setDifficulty] = useState<string>(QUIZ_DIFFICULTIES[0]);
+  const [difficulty, setDifficulty] = useState<string>(QUIZ_DIFFICULTIES[1] ?? QUIZ_DIFFICULTIES[0]);
   const [questionCountInput, setQuestionCountInput] = useState<string>("10");
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setErrorMsg(null);
+    if (initialTopic && initialTopic.trim()) {
+      setMode("topic");
+      setTopic(initialTopic.trim().slice(0, 160));
+    }
+    if (defaultDomain && QUIZ_CATEGORIES.includes(defaultDomain as (typeof QUIZ_CATEGORIES)[number])) {
+      setDomain(defaultDomain);
+    }
+  }, [open, initialTopic, defaultDomain]);
 
   const handleFileChange = (file: File | null) => {
     setErrorMsg(null);

@@ -21,6 +21,7 @@ import {
   buildStudyNotesDownloadText,
   extractYouTubeVideoId,
   formatTimestamp,
+  lookupYouTubeMetadataClient,
   type StudyFocusBlock,
   type StudyInterruptionEvent,
   type VideoStudySession,
@@ -46,13 +47,19 @@ import {
   RotateCcw,
   Send,
   ShieldAlert,
+  Sparkles,
   Trash2,
   Video,
 } from "lucide-react";
 
+const VIDEO_TIMER_PRESETS = [15, 25, 45, 60, 90] as const;
+
 interface StudyFromVideoWorkspaceProps {
   goalId?: string;
   defaultTopic?: string;
+  defaultFocusMinutes?: number;
+  defaultBreakMinutes?: number;
+  onGoalsChanged?: () => void;
   onSessionExit?: () => void;
 }
 
@@ -129,6 +136,9 @@ async function leaveFullscreen(): Promise<void> {
 export function StudyFromVideoWorkspace({
   goalId,
   defaultTopic = "",
+  defaultFocusMinutes = 25,
+  defaultBreakMinutes = 5,
+  onGoalsChanged,
   onSessionExit,
 }: StudyFromVideoWorkspaceProps) {
   const { isSignedIn, isLoaded } = useUser();
@@ -140,8 +150,18 @@ export function StudyFromVideoWorkspace({
   // Setup inputs
   const [topicInput, setTopicInput] = useState(defaultTopic);
   const [urlInput, setUrlInput] = useState("");
+  const [focusDurationMinutes, setFocusDurationMinutes] = useState(() =>
+    Math.max(5, Math.min(180, Math.round(defaultFocusMinutes || 25))),
+  );
+  const [breakDurationMinutes, setBreakDurationMinutes] = useState(() =>
+    Math.max(1, Math.min(60, Math.round(defaultBreakMinutes || 5))),
+  );
+  const [detectingTopic, setDetectingTopic] = useState(false);
+  const [topicAutoDetected, setTopicAutoDetected] = useState(false);
   const [loadingVideo, setLoadingVideo] = useState(false);
   const [setupError, setSetupError] = useState<string | null>(null);
+  const topicManuallyEditedRef = useRef(Boolean(defaultTopic.trim()));
+  const lastLookedUpVideoIdRef = useRef<string | null>(null);
 
   // Active study session
   const [activeSession, setActiveSession] = useState<VideoStudySession | null>(null);
@@ -149,7 +169,7 @@ export function StudyFromVideoWorkspace({
   const [currentBlockIndex, setCurrentBlockIndex] = useState(0);
   const [timerMode, setTimerMode] = useState<"focus" | "break">("focus");
   const [timerRemainingSeconds, setTimerRemainingSeconds] = useState(
-    TARGET_FOCUS_BLOCK_SECONDS,
+    Math.max(5, Math.min(180, Math.round(defaultFocusMinutes || 25))) * 60,
   );
   const [sessionsCompleted, setSessionsCompleted] = useState(0);
   const [timerRunning, setTimerRunning] = useState(false);
@@ -213,32 +233,97 @@ export function StudyFromVideoWorkspace({
     },
   });
 
-  const hydrateWorkspaceFromSession = useCallback((session: VideoStudySession) => {
-    skipAutosaveRef.current = true;
-    setActiveSession(session);
-    setCompletedIds(session.completedChapterIds ?? []);
-    setCurrentBlockIndex(session.currentBlockIndex ?? 0);
-    setTimerMode(session.timerMode === "break" ? "break" : "focus");
-    setTimerRemainingSeconds(
-      typeof session.timerRemainingSeconds === "number" && session.timerRemainingSeconds > 0
-        ? session.timerRemainingSeconds
-        : session.focusBlocks?.[0]?.focusSeconds ?? TARGET_FOCUS_BLOCK_SECONDS,
-    );
-    setSessionsCompleted(session.sessionsCompleted ?? 0);
-    setNotesText(session.notesText ?? "");
-    setDoubtsText(session.doubtsText ?? "");
-    setInterruptionEvents(session.interruptionEvents ?? []);
-    setTimerRunning(false);
-    setVideoPlaying(false);
-    setPauseNotice(null);
-    setAiDoubtEnabled(false);
-    setDoubtHistory([]);
-    setDoubtPrompt("");
-    setAiError(null);
-    setPastedChaptersText("");
-    setSavingStatus("idle");
-    setRightTab(session.chapters.length > 0 ? "checklist" : "notes");
-  }, []);
+  // Sync timer defaults from Pomodoro controls when starting a new setup
+  useEffect(() => {
+    if (activeSession) return;
+    setFocusDurationMinutes(Math.max(5, Math.min(180, Math.round(defaultFocusMinutes || 25))));
+  }, [activeSession, defaultFocusMinutes]);
+
+  useEffect(() => {
+    if (activeSession) return;
+    setBreakDurationMinutes(Math.max(1, Math.min(60, Math.round(defaultBreakMinutes || 5))));
+  }, [activeSession, defaultBreakMinutes]);
+
+  // Auto-detect study topic from pasted YouTube link
+  useEffect(() => {
+    const parsed = extractYouTubeVideoId(urlInput);
+    if ("error" in parsed) {
+      lastLookedUpVideoIdRef.current = null;
+      setDetectingTopic(false);
+      return;
+    }
+    if (lastLookedUpVideoIdRef.current === parsed.videoId) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      lastLookedUpVideoIdRef.current = parsed.videoId;
+      setDetectingTopic(true);
+      try {
+        const meta = await lookupYouTubeMetadataClient(
+          parsed.canonicalUrl,
+          isSignedIn ? invokeFunction : undefined,
+        );
+        if (cancelled) return;
+        if (meta.ok && meta.title && !topicManuallyEditedRef.current) {
+          setTopicInput(meta.title.slice(0, 160));
+          setTopicAutoDetected(true);
+        }
+      } catch {
+        // Ignore silent metadata lookup failures; submit resolves fallback title
+      } finally {
+        if (!cancelled) {
+          setDetectingTopic(false);
+        }
+      }
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [invokeFunction, isSignedIn, urlInput]);
+
+  const hydrateWorkspaceFromSession = useCallback(
+    (session: VideoStudySession) => {
+      skipAutosaveRef.current = true;
+      setActiveSession(session);
+      setCompletedIds(session.completedChapterIds ?? []);
+      setCurrentBlockIndex(session.currentBlockIndex ?? 0);
+      setTimerMode(session.timerMode === "break" ? "break" : "focus");
+      const blockSecs = session.focusBlocks?.[0]?.focusSeconds;
+      if (typeof blockSecs === "number" && blockSecs > 0) {
+        setFocusDurationMinutes(Math.max(5, Math.min(180, Math.round(blockSecs / 60))));
+      }
+      const breakSecs = session.focusBlocks?.[0]?.breakAfterSeconds;
+      if (typeof breakSecs === "number" && breakSecs > 0) {
+        setBreakDurationMinutes(Math.max(1, Math.min(60, Math.round(breakSecs / 60))));
+      }
+      setTimerRemainingSeconds(
+        typeof session.timerRemainingSeconds === "number" && session.timerRemainingSeconds > 0
+          ? session.timerRemainingSeconds
+          : typeof blockSecs === "number" && blockSecs > 0
+            ? blockSecs
+            : focusDurationMinutes * 60 || TARGET_FOCUS_BLOCK_SECONDS,
+      );
+      setSessionsCompleted(session.sessionsCompleted ?? 0);
+      setNotesText(session.notesText ?? "");
+      setDoubtsText(session.doubtsText ?? "");
+      setInterruptionEvents(session.interruptionEvents ?? []);
+      setTimerRunning(false);
+      setVideoPlaying(false);
+      setPauseNotice(null);
+      setAiDoubtEnabled(false);
+      setDoubtHistory([]);
+      setDoubtPrompt("");
+      setAiError(null);
+      setPastedChaptersText("");
+      setSavingStatus("idle");
+      setRightTab(session.chapters.length > 0 ? "checklist" : "notes");
+    },
+    [focusDurationMinutes],
+  );
 
   const persistProgressNow = useCallback(
     async (overrides?: {
@@ -283,6 +368,9 @@ export function StudyFromVideoWorkspace({
           return;
         }
         setSavingStatus("saved");
+        if (overrides?.status === "completed") {
+          onGoalsChanged?.();
+        }
       } catch {
         setSavingStatus("error");
       }
@@ -295,6 +383,7 @@ export function StudyFromVideoWorkspace({
       interruptionEvents,
       invokeFunction,
       notesText,
+      onGoalsChanged,
       sessionsCompleted,
       timerMode,
       timerRemainingSeconds,
@@ -354,8 +443,8 @@ export function StudyFromVideoWorkspace({
     }
 
     const cleanTopic = topicInput.trim().replace(/\s+/g, " ");
-    if (cleanTopic.length < 2 || cleanTopic.length > 160) {
-      setSetupError("Enter a study topic between 2 and 160 characters.");
+    if (cleanTopic.length > 0 && (cleanTopic.length < 2 || cleanTopic.length > 160)) {
+      setSetupError("Study topic must be between 2 and 160 characters (or leave blank to auto-detect).");
       return;
     }
 
@@ -367,6 +456,18 @@ export function StudyFromVideoWorkspace({
 
     setLoadingVideo(true);
     try {
+      let resolvedTopic = cleanTopic;
+      if (resolvedTopic.length < 2) {
+        const meta = await lookupYouTubeMetadataClient(parsedUrl.canonicalUrl, invokeFunction);
+        if (meta.ok && meta.title.trim().length >= 2) {
+          resolvedTopic = meta.title.trim().slice(0, 160);
+          setTopicInput(resolvedTopic);
+          setTopicAutoDetected(true);
+        } else {
+          resolvedTopic = `YouTube Study (${parsedUrl.videoId})`;
+        }
+      }
+
       const { data, error } = await invokeFunction<{
         success?: boolean;
         resumedExisting?: boolean;
@@ -376,8 +477,10 @@ export function StudyFromVideoWorkspace({
       }>("youtube-study", {
         body: {
           action: "fetch_and_create",
-          topic: cleanTopic,
+          topic: resolvedTopic,
           youtubeUrl: parsedUrl.canonicalUrl,
+          blockDurationMinutes: focusDurationMinutes,
+          breakMinutes: breakDurationMinutes,
           ...(goalId ? { goalId } : {}),
         },
       });
@@ -390,11 +493,17 @@ export function StudyFromVideoWorkspace({
 
       hydrateWorkspaceFromSession(data.session);
       void refetchSaved();
+      onGoalsChanged?.();
 
       if (data.resumedExisting) {
         toast({
           title: "Resumed saved video session",
           description: `Loaded your saved notes, doubts, and progress for ${data.session.videoTitle}.`,
+        });
+      } else {
+        toast({
+          title: "Video study started & added to Active Goals",
+          description: `Split into ${focusDurationMinutes}-minute focus sections for "${data.session.topic}".`,
         });
       }
 
@@ -408,8 +517,15 @@ export function StudyFromVideoWorkspace({
     }
   };
 
-  const handleApplyChapters = async (mode: "manual_pasted" | "equal_blocks") => {
+  const handleApplyChapters = async (
+    mode: "manual_pasted" | "equal_blocks",
+    overrideBlockMinutes?: number,
+  ) => {
     if (!activeSession) return;
+    const effectiveMins = Math.max(
+      5,
+      Math.min(180, Math.round(overrideBlockMinutes ?? focusDurationMinutes)),
+    );
     setApplyingChapters(true);
     try {
       const { data, error } = await invokeFunction<{
@@ -421,6 +537,8 @@ export function StudyFromVideoWorkspace({
           action: "apply_chapters",
           sessionId: activeSession.id,
           mode,
+          blockDurationMinutes: effectiveMins,
+          breakMinutes: breakDurationMinutes,
           ...(mode === "manual_pasted" ? { pastedText: pastedChaptersText } : {}),
         },
       });
@@ -430,11 +548,12 @@ export function StudyFromVideoWorkspace({
       }
 
       setActiveSession(data.session);
+      setFocusDurationMinutes(effectiveMins);
       setCompletedIds(data.session.completedChapterIds ?? []);
       setCurrentBlockIndex(0);
       setTimerMode("focus");
       setTimerRemainingSeconds(
-        data.session.focusBlocks[0]?.focusSeconds ?? TARGET_FOCUS_BLOCK_SECONDS,
+        data.session.focusBlocks[0]?.focusSeconds ?? effectiveMins * 60,
       );
       setRightTab("checklist");
       void refetchSaved();
@@ -442,8 +561,8 @@ export function StudyFromVideoWorkspace({
         title:
           mode === "manual_pasted"
             ? "Chapters added to checklist"
-            : "Equal 25-minute blocks created",
-        description: `Organized into ${data.session.focusBlocks.length} focus block${
+            : `Video split into ${effectiveMins}-minute sections`,
+        description: `Organized into ${data.session.focusBlocks.length} focus section${
           data.session.focusBlocks.length === 1 ? "" : "s"
         }.`,
       });
@@ -478,7 +597,7 @@ export function StudyFromVideoWorkspace({
       const breakLen =
         currentBlock?.breakAfterSeconds && currentBlock.breakAfterSeconds > 0
           ? currentBlock.breakAfterSeconds
-          : DEFAULT_BREAK_SECONDS;
+          : breakDurationMinutes * 60 || DEFAULT_BREAK_SECONDS;
 
       setTimerMode("break");
       setTimerRemainingSeconds(breakLen);
@@ -489,7 +608,7 @@ export function StudyFromVideoWorkspace({
       });
 
       toast({
-        title: "Focus block complete!",
+        title: "Focus section complete!",
         description: `Take a ${Math.round(breakLen / 60)}-minute break. Video paused.`,
       });
     } else {
@@ -498,7 +617,7 @@ export function StudyFromVideoWorkspace({
           ? currentBlockIndex + 1
           : currentBlockIndex;
       const nextFocusSeconds =
-        focusBlocks[nextBlockIdx]?.focusSeconds ?? TARGET_FOCUS_BLOCK_SECONDS;
+        focusBlocks[nextBlockIdx]?.focusSeconds ?? focusDurationMinutes * 60;
 
       setCurrentBlockIndex(nextBlockIdx);
       setTimerMode("focus");
@@ -511,13 +630,15 @@ export function StudyFromVideoWorkspace({
 
       toast({
         title: "Break complete",
-        description: `Ready for Block ${nextBlockIdx + 1}. Press Start to continue studying.`,
+        description: `Ready for Section ${nextBlockIdx + 1}. Press Start to continue studying.`,
       });
     }
   }, [
+    breakDurationMinutes,
     currentBlock?.breakAfterSeconds,
     currentBlockIndex,
     focusBlocks,
+    focusDurationMinutes,
     persistProgressNow,
     sessionsCompleted,
     timerMode,
@@ -637,10 +758,10 @@ export function StudyFromVideoWorkspace({
     setTimerRunning(false);
     const defaultSec =
       timerMode === "focus"
-        ? currentBlock?.focusSeconds ?? TARGET_FOCUS_BLOCK_SECONDS
+        ? currentBlock?.focusSeconds ?? focusDurationMinutes * 60
         : currentBlock?.breakAfterSeconds && currentBlock.breakAfterSeconds > 0
           ? currentBlock.breakAfterSeconds
-          : DEFAULT_BREAK_SECONDS;
+          : breakDurationMinutes * 60;
     setTimerRemainingSeconds(defaultSec);
   };
 
@@ -773,6 +894,26 @@ export function StudyFromVideoWorkspace({
     onSessionExit?.();
   };
 
+  const handleMarkVideoCompleted = async () => {
+    if (!activeSession) return;
+    setTimerRunning(false);
+    setVideoPlaying(false);
+    playerRef.current?.pause();
+    await persistProgressNow({
+      videoPositionSeconds: activeSession.videoDurationSeconds,
+      status: "completed",
+    });
+    await leaveFullscreen();
+    setActiveSession(null);
+    void refetchSaved();
+    onGoalsChanged?.();
+    toast({
+      title: "Video study completed!",
+      description: "Your linked study goal has been moved to Completed.",
+    });
+    onSessionExit?.();
+  };
+
   const handleDeleteSavedSession = async (sessionId: string) => {
     try {
       const { data, error } = await invokeFunction<{
@@ -804,10 +945,10 @@ export function StudyFromVideoWorkspace({
   if (activeSession) {
     const totalTargetSecs =
       timerMode === "focus"
-        ? currentBlock?.focusSeconds ?? TARGET_FOCUS_BLOCK_SECONDS
+        ? currentBlock?.focusSeconds ?? focusDurationMinutes * 60
         : currentBlock?.breakAfterSeconds && currentBlock.breakAfterSeconds > 0
           ? currentBlock.breakAfterSeconds
-          : DEFAULT_BREAK_SECONDS;
+          : breakDurationMinutes * 60;
     const progressPct =
       totalTargetSecs > 0
         ? Math.min(100, Math.max(0, ((totalTargetSecs - timerRemainingSeconds) / totalTargetSecs) * 100))
@@ -874,6 +1015,17 @@ export function StudyFromVideoWorkspace({
               <Button
                 type="button"
                 size="sm"
+                variant="default"
+                onClick={() => void handleMarkVideoCompleted()}
+                className="gap-1.5"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Mark Video Completed
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
                 variant="secondary"
                 onClick={() => void handleSaveAndExit()}
                 className="gap-1.5"
@@ -934,7 +1086,7 @@ export function StudyFromVideoWorkspace({
                 </p>
                 <p className="text-xs text-muted-foreground">
                   IdeaHub+ never invents chapter headings. Paste your own timestamps with
-                  topic headings below, or divide the video into equal 25-minute blocks.
+                  topic headings below, or divide the video into equal {focusDurationMinutes}-minute sections.
                 </p>
               </div>
 
@@ -971,7 +1123,7 @@ export function StudyFromVideoWorkspace({
                     disabled={applyingChapters}
                     onClick={() => void handleApplyChapters("equal_blocks")}
                   >
-                    Use Equal 25m Blocks
+                    Use Equal {focusDurationMinutes}m Sections
                   </Button>
                 </div>
               </div>
@@ -1010,9 +1162,18 @@ export function StudyFromVideoWorkspace({
                 onEnded={() => {
                   setVideoPlaying(false);
                   setTimerRunning(false);
-                  void persistProgressNow({
-                    videoPositionSeconds: activeSession.videoDurationSeconds,
-                  });
+                  void (async () => {
+                    await persistProgressNow({
+                      videoPositionSeconds: activeSession.videoDurationSeconds,
+                      status: "completed",
+                    });
+                    void refetchSaved();
+                    onGoalsChanged?.();
+                    toast({
+                      title: "Video completed!",
+                      description: "Your linked study goal has been moved to Completed.",
+                    });
+                  })();
                 }}
               />
 
@@ -1029,14 +1190,14 @@ export function StudyFromVideoWorkspace({
                       <p className="text-sm font-semibold">
                         {timerMode === "focus"
                           ? focusBlocks.length > 0
-                            ? `Focus Block ${currentBlockIndex + 1} of ${focusBlocks.length}`
+                            ? `Focus Section ${currentBlockIndex + 1} of ${focusBlocks.length}`
                             : "Focus Session"
-                          : "Break Time (5 min)"}
+                          : `Break Time (${breakDurationMinutes} min)`}
                       </p>
                       <p className="text-xs text-muted-foreground tabular-nums">
                         {currentBlock
                           ? `Video span: ${formatTimestamp(currentBlock.startSeconds)} – ${formatTimestamp(currentBlock.endSeconds)}`
-                          : "25-minute focus · 5-minute break"}
+                          : `${focusDurationMinutes}-minute focus · ${breakDurationMinutes}-minute break`}
                       </p>
                     </div>
                   </div>
@@ -1093,11 +1254,15 @@ export function StudyFromVideoWorkspace({
                           playerRef.current?.pause();
                           setVideoPlaying(false);
                           setTimerMode("break");
-                          setTimerRemainingSeconds(DEFAULT_BREAK_SECONDS);
+                          setTimerRemainingSeconds(
+                            currentBlock?.breakAfterSeconds && currentBlock.breakAfterSeconds > 0
+                              ? currentBlock.breakAfterSeconds
+                              : breakDurationMinutes * 60,
+                          );
                         } else {
                           setTimerMode("focus");
                           setTimerRemainingSeconds(
-                            currentBlock?.focusSeconds ?? TARGET_FOCUS_BLOCK_SECONDS,
+                            currentBlock?.focusSeconds ?? focusDurationMinutes * 60,
                           );
                         }
                       }}
@@ -1174,12 +1339,49 @@ export function StudyFromVideoWorkspace({
 
               {rightTab === "checklist" && (
                 <div className="space-y-3 max-h-[62vh] overflow-y-auto pr-1">
+                  {/* Re-split video into custom N-minute sections matching timer */}
+                  <div className="rounded-md border border-border bg-muted/20 p-2.5 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-medium text-foreground">
+                        Section timer ({focusDurationMinutes}m)
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          type="number"
+                          min={5}
+                          max={180}
+                          value={focusDurationMinutes}
+                          onChange={(e) => {
+                            const next = Math.max(
+                              5,
+                              Math.min(180, Math.round(Number(e.target.value) || 25)),
+                            );
+                            setFocusDurationMinutes(next);
+                          }}
+                          className="h-7 w-14 text-xs tabular-nums"
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={applyingChapters}
+                          onClick={() => void handleApplyChapters("equal_blocks", focusDurationMinutes)}
+                          className="h-7 px-2 text-[11px]"
+                        >
+                          {applyingChapters ? (
+                            <Loader2 className="h-3 w-3 animate-spin mr-1" />
+                          ) : null}
+                          Split into {focusDurationMinutes}m sections
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+
                   {focusBlocks.length === 0 ? (
                     <div className="rounded-md border border-border bg-background p-4 text-xs text-muted-foreground space-y-2">
                       <p className="font-medium text-foreground">No chapters loaded yet</p>
                       <p>
-                        Paste timestamped headings above or choose Equal 25m Blocks to build your
-                        focus checklist.
+                        Paste timestamped headings above or click &ldquo;Split into {focusDurationMinutes}m sections&rdquo; to divide this video into equal focus sections.
                       </p>
                     </div>
                   ) : (
@@ -1483,22 +1685,8 @@ export function StudyFromVideoWorkspace({
           <form onSubmit={handleCreateOrResume} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label htmlFor="study-video-topic" className="text-xs font-medium">
-                  Study Topic
-                </Label>
-                <Input
-                  id="study-video-topic"
-                  value={topicInput}
-                  onChange={(e) => setTopicInput(e.target.value)}
-                  placeholder="e.g., Digital Signal Processing — FFT"
-                  maxLength={160}
-                  disabled={loadingVideo}
-                />
-              </div>
-
-              <div className="space-y-1.5">
                 <Label htmlFor="study-video-url" className="text-xs font-medium">
-                  One YouTube Video Link
+                  YouTube Video Link
                 </Label>
                 <Input
                   id="study-video-url"
@@ -1509,6 +1697,100 @@ export function StudyFromVideoWorkspace({
                   maxLength={500}
                   disabled={loadingVideo}
                 />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="study-video-topic" className="text-xs font-medium">
+                    Study Topic (auto-detected)
+                  </Label>
+                  {detectingTopic ? (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      Detecting…
+                    </span>
+                  ) : topicAutoDetected ? (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-primary font-medium">
+                      <Sparkles className="h-3 w-3" />
+                      Detected from video
+                    </span>
+                  ) : null}
+                </div>
+                <Input
+                  id="study-video-topic"
+                  value={topicInput}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setTopicInput(val);
+                    topicManuallyEditedRef.current = val.trim().length > 0;
+                    setTopicAutoDetected(false);
+                  }}
+                  placeholder="Auto-fills from YouTube video or type your own"
+                  maxLength={160}
+                  disabled={loadingVideo}
+                />
+              </div>
+            </div>
+
+            {/* Adjustable Section / Timer Length */}
+            <div className="rounded-lg border border-border bg-muted/20 p-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-medium text-muted-foreground mr-1">
+                  Video section &amp; timer length:
+                </span>
+                {VIDEO_TIMER_PRESETS.map((preset) => (
+                  <Button
+                    key={preset}
+                    type="button"
+                    size="sm"
+                    variant={focusDurationMinutes === preset ? "secondary" : "outline"}
+                    disabled={loadingVideo}
+                    onClick={() => setFocusDurationMinutes(preset)}
+                    className="h-7 px-2.5 text-xs tabular-nums"
+                  >
+                    {preset}m
+                  </Button>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-1.5">
+                  <Label htmlFor="video-focus-mins" className="text-xs text-muted-foreground">
+                    Focus (min)
+                  </Label>
+                  <Input
+                    id="video-focus-mins"
+                    type="number"
+                    min={5}
+                    max={180}
+                    value={focusDurationMinutes}
+                    disabled={loadingVideo}
+                    onChange={(e) =>
+                      setFocusDurationMinutes(
+                        Math.max(5, Math.min(180, Math.round(Number(e.target.value) || 25))),
+                      )
+                    }
+                    className="h-7 w-16 text-xs tabular-nums"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Label htmlFor="video-break-mins" className="text-xs text-muted-foreground">
+                    Break (min)
+                  </Label>
+                  <Input
+                    id="video-break-mins"
+                    type="number"
+                    min={1}
+                    max={60}
+                    value={breakDurationMinutes}
+                    disabled={loadingVideo}
+                    onChange={(e) =>
+                      setBreakDurationMinutes(
+                        Math.max(1, Math.min(60, Math.round(Number(e.target.value) || 5))),
+                      )
+                    }
+                    className="h-7 w-16 text-xs tabular-nums"
+                  />
+                </div>
               </div>
             </div>
 
@@ -1523,14 +1805,14 @@ export function StudyFromVideoWorkspace({
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-muted-foreground">
-                Plays only this video in full screen with 25-minute chapter focus blocks,
-                autosaved notes, and tab/focus auto-pause.
+                Splits this video into {focusDurationMinutes}-minute focus sections, creates an Active
+                Goal automatically, and moves it to Completed when you finish the video.
               </p>
 
               <Button
                 type="submit"
                 size="sm"
-                disabled={loadingVideo || !topicInput.trim() || !urlInput.trim()}
+                disabled={loadingVideo || !urlInput.trim()}
                 className="gap-1.5"
               >
                 {loadingVideo ? (
@@ -1572,6 +1854,11 @@ export function StudyFromVideoWorkspace({
                           <span className="font-semibold text-foreground truncate">
                             {sess.topic}
                           </span>
+                          {sess.status === "completed" && (
+                            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-500">
+                              Completed
+                            </span>
+                          )}
                           <span className="text-muted-foreground">·</span>
                           <span className="text-muted-foreground tabular-nums">
                             {formatTimestamp(sess.videoPositionSeconds)} /{" "}

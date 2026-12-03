@@ -1,7 +1,6 @@
-import { BookOpen, Mail, Twitter, Instagram, Linkedin, Globe } from "lucide-react";
+import { Mail } from "lucide-react";
 import { motion } from "framer-motion";
 import { Link } from "react-router-dom";
-import LogoLoop from "./LogoLoop";
 import { BrandEmblem } from "@/components/BrandIcons";
 
 const Footer = () => {
@@ -70,7 +69,7 @@ const Footer = () => {
               <Link to="/settings" className="block text-sm text-background/70 hover:text-primary transition-colors">
                 Account Settings
               </Link>
-              <Link to="/about-founders" target="_blank" rel="noopener noreferrer" className="block text-sm text-background/70 hover:text-primary transition-colors font-medium">
+              <Link to="/about-founders" className="block text-sm text-background/70 hover:text-primary transition-colors font-medium">
                 About the Founder
               </Link>
             </nav>
@@ -96,64 +95,8 @@ const Footer = () => {
           </div>
         </div>
         
-        {/* Founder's Social Links Loop */}
-        <div className="border-t border-muted mt-12 pt-8 mb-8">
-          <div className="text-center mb-6">
-            <h3 className="font-semibold text-lg mb-2">Connect with the Founder</h3>
-            <p className="text-sm text-background/70">Follow Rahul Krishna J's journey</p>
-          </div>
-          <LogoLoop
-            logos={[
-              {
-                node: <Mail className="w-6 h-6" />,
-                href: "mailto:rahulkrishnaj@zohomail.in",
-                title: "Email",
-                ariaLabel: "Email Rahul Krishna J"
-              },
-              {
-                node: <Globe className="w-6 h-6" />,
-                href: "https://jrk-007.github.io/myportfolio/",
-                title: "Portfolio",
-                ariaLabel: "Visit Portfolio"
-              },
-              {
-                node: <Linkedin className="w-6 h-6" />,
-                href: "https://linkedin.com/in/rahul-krishna-j",
-                title: "LinkedIn",
-                ariaLabel: "Connect on LinkedIn"
-              },
-              {
-                node: <Twitter className="w-6 h-6" />,
-                href: "https://x.com/JRK__007",
-                title: "Twitter/X",
-                ariaLabel: "Follow on X"
-              },
-              {
-                node: <Instagram className="w-6 h-6" />,
-                href: "https://www.instagram.com/jrk007_/",
-                title: "Instagram",
-                ariaLabel: "Follow on Instagram"
-              },
-              {
-                node: <BookOpen className="w-6 h-6" />,
-                href: "https://rkandblogs.blogspot.com",
-                title: "Blog",
-                ariaLabel: "Read Blog"
-              }
-            ]}
-            speed={50}
-            direction="left"
-            logoHeight={32}
-            gap={48}
-            pauseOnHover={true}
-            scaleOnHover={true}
-            fadeOut={false}
-            ariaLabel="Founder's social media links"
-          />
-        </div>
-
         {/* Bottom Section */}
-        <div className="border-t border-muted pt-8">
+        <div className="border-t border-muted mt-12 pt-8">
           <div className="flex flex-col md:flex-row justify-between items-center gap-4 text-center md:text-left">
             <div className="text-sm text-background/70">
               © {new Date().getFullYear()} IdeaHub+. All rights reserved. Made with ❤️ for students worldwide.

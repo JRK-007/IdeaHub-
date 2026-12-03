@@ -13,6 +13,7 @@ import {
   Target,
   Compass,
   MessageSquare,
+  ListChecks,
 } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -80,6 +81,11 @@ const Header = () => {
             <Link to="/goals">
               <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold px-2 lg:px-3 text-xs lg:text-sm whitespace-nowrap">
                 {t("header.goals")}
+              </Button>
+            </Link>
+            <Link to="/quizzes">
+              <Button variant="ghost" size="sm" className="hover:bg-primary/10 text-foreground font-semibold px-2 lg:px-3 text-xs lg:text-sm whitespace-nowrap">
+                Quizzes
               </Button>
             </Link>
             <Link to="/portal">
@@ -246,6 +252,12 @@ const Header = () => {
                   <Button variant="ghost" size="sm" className="w-full justify-start min-h-[44px] font-medium">
                     <Target className="w-4 h-4 mr-2" />
                     {t("header.goals")}
+                  </Button>
+                </Link>
+                <Link to="/quizzes" className="block" onClick={closeMenu}>
+                  <Button variant="ghost" size="sm" className="w-full justify-start min-h-[44px] font-medium">
+                    <ListChecks className="w-4 h-4 mr-2" />
+                    Quizzes
                   </Button>
                 </Link>
                 <Link to="/portal" className="block" onClick={closeMenu}>

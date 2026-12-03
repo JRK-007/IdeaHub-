@@ -6,7 +6,11 @@ import { extractText, getDocumentProxy } from "https://esm.sh/unpdf@0.12.1";
 
 const LOVABLE_URL = "https://ai.gateway.lovable.dev/v1/chat/completions";
 const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
-const GEMINI_MODEL = "gemini-2.5-flash";
+const GEMINI_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-4-hydrogen",
+  "gemini-3.1-flash-lite",
+] as const;
 const MAX_FILE_TEXT_CHARS = 60000;
 
 /** The key a function should treat as "AI is configured". */
@@ -54,9 +58,12 @@ async function fileDataUrlToText(filename: string, dataUrl: string): Promise<str
   return `[Content of ${filename} could not be read in this format.]`;
 }
 
-export async function convertBodyForGemini(raw: string): Promise<string> {
+export async function convertBodyForGemini(
+  raw: string,
+  model: string = GEMINI_MODELS[0],
+): Promise<string> {
   const body = JSON.parse(raw) as Record<string, unknown>;
-  body.model = GEMINI_MODEL;
+  body.model = model;
   if (body.response_format && typeof body.response_format === "object") {
     body.response_format = stripSchemaKeywords(body.response_format);
   }
@@ -97,14 +104,32 @@ if (geminiKey && !(globalThis as { __ideahubAiShim?: boolean }).__ideahubAiShim)
     headers.delete("Lovable-API-Key");
     headers.set("Authorization", `Bearer ${geminiKey}`);
     headers.set("Content-Type", "application/json");
-    const body = await convertBodyForGemini(init.body);
 
-    let res = await realFetch(GEMINI_URL, { ...init, headers, body });
-    // One short retry for free-tier bursts (429) and temporary overload (503).
-    if (res.status === 429 || res.status === 503) {
-      await new Promise((r) => setTimeout(r, 2500));
-      res = await realFetch(GEMINI_URL, { ...init, headers, body });
+    let lastRes: Response | null = null;
+    for (let i = 0; i < GEMINI_MODELS.length; i++) {
+      const model = GEMINI_MODELS[i];
+      const body = await convertBodyForGemini(init.body, model);
+      let res = await realFetch(GEMINI_URL, { ...init, headers, body });
+
+      if (res.status === 429 || res.status === 503) {
+        await new Promise((r) => setTimeout(r, 2000));
+        res = await realFetch(GEMINI_URL, { ...init, headers, body });
+      }
+
+      if (res.ok || i === GEMINI_MODELS.length - 1) {
+        return res;
+      }
+
+      // Cascade to next model on model deprecation/404 or transient capacity failure
+      if (res.status === 404 || res.status === 400 || res.status === 429 || res.status === 503) {
+        lastRes = res;
+        console.warn(`[aiProvider] Model ${model} returned ${res.status}; trying next fallback.`);
+        continue;
+      }
+
+      return res;
     }
-    return res;
+
+    return lastRes!;
   };
 }

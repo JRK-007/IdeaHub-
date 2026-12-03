@@ -1,9 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { useUser } from "@clerk/react";
+import { useAuth, useUser } from "@clerk/react";
 import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
 import { useClerkSupabase } from "@/hooks/useClerkSupabase";
 import { useAiQuota } from "@/hooks/useAiQuota";
+import {
+  cleanEduStr,
+  deduplicateEducationList,
+  findDuplicateEducationIndices,
+  formatEducationSummary,
+  normalizeEducationKey,
+  type RawEducationItem,
+} from "@/lib/educationDedup";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -68,7 +77,8 @@ interface PersonalizedRoadmapSectionProps {
 export function PersonalizedRoadmapSection({
   refreshSignal = 0,
 }: PersonalizedRoadmapSectionProps) {
-  const { isSignedIn, isLoaded } = useUser();
+  const { user, isSignedIn, isLoaded } = useUser();
+  const { getToken } = useAuth();
   const { invokeFunction } = useClerkSupabase();
   const quota = useAiQuota("career_roadmap");
 
@@ -78,6 +88,21 @@ export function PersonalizedRoadmapSection({
   const [roadmaps, setRoadmaps] = useState<PersonalizedRoadmap[]>([]);
   const [trustedSources, setTrustedSources] = useState<TrustedCareerSource[]>([]);
   const [selectedRoadmapId, setSelectedRoadmapId] = useState<string | null>(null);
+
+  // Education items management (shows duplicates & lets user delete right from Career)
+  type CareerEduEntry = {
+    uid: string;
+    source: "profile" | "user_education";
+    profileIndex?: number;
+    rowId?: string;
+    label: string;
+    normKey: string;
+    isDuplicate: boolean;
+  };
+  const [eduEntries, setEduEntries] = useState<CareerEduEntry[]>([]);
+  const [rawProfileEdu, setRawProfileEdu] = useState<RawEducationItem[]>([]);
+  const [showEduManager, setShowEduManager] = useState(false);
+  const [mutatingEdu, setMutatingEdu] = useState(false);
 
   // Generator Form State
   const [targetRole, setTargetRole] = useState("");
@@ -92,6 +117,93 @@ export function PersonalizedRoadmapSection({
   const [deleteTarget, setDeleteTarget] = useState<PersonalizedRoadmap | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [showSourcesPanel, setShowSourcesPanel] = useState(false);
+
+  const loadLocalRoadmaps = useCallback((): PersonalizedRoadmap[] => {
+    if (!user?.id) return [];
+    try {
+      const raw = localStorage.getItem(`ideahub_local_roadmaps_${user.id}`);
+      const parsed = raw ? (JSON.parse(raw) as PersonalizedRoadmap[]) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }, [user?.id]);
+
+  const saveLocalRoadmap = useCallback(
+    (rm: PersonalizedRoadmap) => {
+      if (!user?.id) return;
+      try {
+        const current = loadLocalRoadmaps().filter((x) => x.id !== rm.id);
+        localStorage.setItem(
+          `ideahub_local_roadmaps_${user.id}`,
+          JSON.stringify([rm, ...current].slice(0, 15)),
+        );
+      } catch {
+        // Ignore
+      }
+    },
+    [loadLocalRoadmaps, user?.id],
+  );
+
+  const loadEducationEntries = useCallback(async () => {
+    if (!user?.id) return;
+    try {
+      const [{ data: prof }, { data: eduRows }] = await Promise.all([
+        supabase.from("profiles").select("education").eq("user_id", user.id).maybeSingle(),
+        supabase
+          .from("user_education")
+          .select("id, degree, class, department, graduation_year, institutions(name)")
+          .eq("user_id", user.id),
+      ]);
+
+      const profArr: RawEducationItem[] = Array.isArray(prof?.education)
+        ? (prof.education as RawEducationItem[])
+        : [];
+      setRawProfileEdu(profArr);
+
+      const seen = new Set<string>();
+      const list: CareerEduEntry[] = [];
+
+      profArr.forEach((item, idx) => {
+        const key = normalizeEducationKey(item);
+        const dup = key.replace(/\|/g, "") ? seen.has(key) : false;
+        if (key.replace(/\|/g, "")) seen.add(key);
+        list.push({
+          uid: `prof-${idx}`,
+          source: "profile",
+          profileIndex: idx,
+          label: formatEducationSummary(item),
+          normKey: key,
+          isDuplicate: dup,
+        });
+      });
+
+      ((eduRows ?? []) as Array<Record<string, unknown>>).forEach((row) => {
+        const inst = row.institutions as { name?: string } | null;
+        const item: RawEducationItem = {
+          school: inst?.name || "",
+          degree: cleanEduStr(row.degree || row.class),
+          field: cleanEduStr(row.department),
+          graduation_year: row.graduation_year as number | null,
+        };
+        const key = normalizeEducationKey(item);
+        const dup = key.replace(/\|/g, "") ? seen.has(key) : false;
+        if (key.replace(/\|/g, "")) seen.add(key);
+        list.push({
+          uid: `row-${String(row.id)}`,
+          source: "user_education",
+          rowId: String(row.id),
+          label: formatEducationSummary(item),
+          normKey: key,
+          isDuplicate: dup,
+        });
+      });
+
+      setEduEntries(list);
+    } catch {
+      // Ignore education load error
+    }
+  }, [user?.id]);
 
   const loadContext = useCallback(async () => {
     if (!isSignedIn) return;
@@ -116,7 +228,12 @@ export function PersonalizedRoadmapSection({
     }
 
     const snap = data.profileSnapshot ?? null;
-    const saved = data.roadmaps ?? [];
+    const remoteSaved = data.roadmaps ?? [];
+    const localSaved = loadLocalRoadmaps().filter(
+      (lr) => !remoteSaved.some((rr) => rr.id === lr.id),
+    );
+    const saved = [...remoteSaved, ...localSaved];
+
     setProfileSnapshot(snap);
     setRoadmaps(saved);
     setTrustedSources(data.trustedSources ?? []);
@@ -135,13 +252,83 @@ export function PersonalizedRoadmapSection({
       );
       setRatingsSeeded(true);
     }
-  }, [invokeFunction, isSignedIn, ratingsSeeded]);
+
+    void loadEducationEntries();
+  }, [invokeFunction, isSignedIn, loadEducationEntries, loadLocalRoadmaps, ratingsSeeded]);
 
   useEffect(() => {
     if (isLoaded && isSignedIn) {
       void loadContext();
     }
   }, [isLoaded, isSignedIn, loadContext, refreshSignal]);
+
+  const handleDeleteSingleEducation = async (entry: (typeof eduEntries)[number]) => {
+    if (!user?.id) return;
+    setMutatingEdu(true);
+    try {
+      if (entry.source === "profile" && typeof entry.profileIndex === "number") {
+        const nextArr = rawProfileEdu.filter((_, i) => i !== entry.profileIndex);
+        const { error } = await supabase
+          .from("profiles")
+          .update({ education: nextArr } as never)
+          .eq("user_id", user.id);
+        if (error) throw error;
+      } else if (entry.source === "user_education" && entry.rowId) {
+        const { error } = await supabase
+          .from("user_education")
+          .delete()
+          .eq("id", entry.rowId)
+          .eq("user_id", user.id);
+        if (error) throw error;
+      }
+      toast.success("Education entry deleted.");
+      await loadContext();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not delete education entry.");
+    } finally {
+      setMutatingEdu(false);
+    }
+  };
+
+  const handleDeduplicateEducation = async () => {
+    if (!user?.id) return;
+    setMutatingEdu(true);
+    try {
+      const dupIndices = findDuplicateEducationIndices(rawProfileEdu);
+      const dedupedProfile = deduplicateEducationList(rawProfileEdu);
+      if (dupIndices.length > 0) {
+        const { error } = await supabase
+          .from("profiles")
+          .update({ education: dedupedProfile } as never)
+          .eq("user_id", user.id);
+        if (error) throw error;
+      }
+
+      const seenRowKeys = new Set<string>(dedupedProfile.map(normalizeEducationKey));
+      const dupRowIds: string[] = [];
+      for (const e of eduEntries) {
+        if (e.source === "user_education" && e.rowId) {
+          if (seenRowKeys.has(e.normKey)) dupRowIds.push(e.rowId);
+          else seenRowKeys.add(e.normKey);
+        }
+      }
+      if (dupRowIds.length > 0) {
+        const { error } = await supabase
+          .from("user_education")
+          .delete()
+          .in("id", dupRowIds)
+          .eq("user_id", user.id);
+        if (error) throw error;
+      }
+
+      toast.success("Removed duplicate education entries.");
+      await loadContext();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not remove duplicates.");
+    } finally {
+      setMutatingEdu(false);
+    }
+  };
 
   const handleSetRating = (skillName: string, rating: number) => {
     setSkillRatings((prev) =>
@@ -207,28 +394,145 @@ export function PersonalizedRoadmapSection({
         skillRatings,
       },
     });
-    setGenerating(false);
 
     if (data?.quota) {
       quota.applyServerQuota(data.quota);
     }
 
-    if (error || !data?.success || !data.roadmap) {
-      const errMsg = error?.message || data?.error || "Could not generate personalized roadmap.";
-      if (errMsg.toLowerCase().includes("daily limit")) {
-        quota.markLimitReached();
-      }
-      toast.error(errMsg);
+    if (!error && data?.success && data.roadmap) {
+      setGenerating(false);
+      const created = data.roadmap;
+      setRoadmaps((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
+      setSelectedRoadmapId(created.id);
+      toast.success("Personalized roadmap generated and saved.");
       return;
     }
 
-    const created = data.roadmap;
-    setRoadmaps((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
-    setSelectedRoadmapId(created.id);
-    toast.success("Personalized roadmap generated and saved.");
+    // Fallback to local Express Gemini endpoint if remote Supabase function fails
+    try {
+      const token = await getToken();
+      if (token) {
+        const localRes = await fetch("/api/ai/career-roadmap", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            targetRole: role,
+            weeklyHours: hrs,
+            skillRatings,
+            profileSnapshot: profileSnapshot ?? {},
+          }),
+        });
+        const localJson = (await localRes.json().catch(() => ({}))) as {
+          success?: boolean;
+          data?: {
+            starting_level?: "Beginner" | "Intermediate" | "Advanced";
+            summary?: string;
+            known_skills?: string[];
+            skill_gaps?: string[];
+            estimated_total_hours?: number;
+            estimated_weeks?: number;
+            steps?: Array<{
+              title: string;
+              description: string;
+              estimated_hours: number;
+              estimated_weeks: number;
+              project_title: string;
+              project_description: string;
+              free_resource_label: string;
+              free_resource_notes?: string;
+            }>;
+          };
+          error?: string;
+        };
+
+        if (localRes.ok && localJson.success && localJson.data?.steps?.length) {
+          const nowIso = new Date().toISOString();
+          const d = localJson.data;
+          const localRoadmap: PersonalizedRoadmap = {
+            id: `local-${Date.now()}`,
+            user_id: user?.id ?? "local",
+            target_role: role,
+            weekly_hours: hrs,
+            skill_ratings: skillRatings,
+            starting_level: d.starting_level || "Beginner",
+            summary: d.summary || `Custom ${role} roadmap at ${hrs} hrs/week.`,
+            known_skills: d.known_skills ?? [],
+            skill_gaps: d.skill_gaps ?? [],
+            profile_snapshot: profileSnapshot ?? {
+              skills: [],
+              educationCount: eduEntries.length,
+              experienceCount: 0,
+              educationSummary: [],
+              experienceSummary: [],
+              hasParsedResume: false,
+              parsedResumeSkillsCount: 0,
+              background: null,
+            },
+            estimated_total_hours: Number(d.estimated_total_hours) || 40,
+            estimated_weeks: Number(d.estimated_weeks) || Math.max(1, Math.ceil(40 / hrs)),
+            steps: d.steps.map((s, idx) => ({
+              id: `step-${idx + 1}`,
+              order: idx + 1,
+              title: s.title,
+              description: s.description,
+              estimatedHours: Number(s.estimated_hours) || 8,
+              estimatedWeeks: Number(s.estimated_weeks) || 1,
+              projectTitle: s.project_title,
+              projectDescription: s.project_description,
+              freeResourceLabel: s.free_resource_label,
+              freeResourceNotes: s.free_resource_notes ?? null,
+              trustedSourceId: null,
+              sourceTitle: null,
+              sourcePublisher: null,
+              sourceUrl: null,
+              sourceDate: null,
+              sourceVerified: false,
+              guidanceLabel: UNVERIFIED_GUIDANCE_LABEL,
+            })),
+            completed_step_ids: [],
+            created_at: nowIso,
+            updated_at: nowIso,
+          };
+          saveLocalRoadmap(localRoadmap);
+          setRoadmaps((prev) => [localRoadmap, ...prev]);
+          setSelectedRoadmapId(localRoadmap.id);
+          setGenerating(false);
+          toast.success("Personalized roadmap generated!");
+          return;
+        }
+      }
+    } catch {
+      // Fall through to error message
+    }
+
+    setGenerating(false);
+    const errMsg = error?.message || data?.error || "Could not generate personalized roadmap.";
+    if (errMsg.toLowerCase().includes("daily limit")) {
+      quota.markLimitReached();
+    }
+    toast.error(errMsg);
   };
 
   const handleToggleStep = async (roadmapId: string, stepId: string) => {
+    if (roadmapId.startsWith("local-")) {
+      setRoadmaps((prev) =>
+        prev.map((rm) => {
+          if (rm.id !== roadmapId) return rm;
+          const exists = rm.completed_step_ids.includes(stepId);
+          const nextIds = exists
+            ? rm.completed_step_ids.filter((x) => x !== stepId)
+            : [...rm.completed_step_ids, stepId];
+          const updated = { ...rm, completed_step_ids: nextIds };
+          saveLocalRoadmap(updated);
+          return updated;
+        }),
+      );
+      return;
+    }
+
     const busyKey = `${roadmapId}:${stepId}`;
     setTogglingStepKey(busyKey);
 
@@ -265,6 +569,21 @@ export function PersonalizedRoadmapSection({
 
   const handleDeleteRoadmap = async () => {
     if (!deleteTarget) return;
+    if (deleteTarget.id.startsWith("local-")) {
+      if (user?.id) {
+        const nextLocal = loadLocalRoadmaps().filter((r) => r.id !== deleteTarget.id);
+        localStorage.setItem(`ideahub_local_roadmaps_${user.id}`, JSON.stringify(nextLocal));
+      }
+      const remainingList = roadmaps.filter((r) => r.id !== deleteTarget.id);
+      setRoadmaps(remainingList);
+      if (selectedRoadmapId === deleteTarget.id) {
+        setSelectedRoadmapId(remainingList[0]?.id ?? null);
+      }
+      setDeleteTarget(null);
+      toast.success("Roadmap deleted.");
+      return;
+    }
+
     setDeleting(true);
     const { data, error } = await invokeFunction<{
       success: boolean;
@@ -616,14 +935,93 @@ export function PersonalizedRoadmapSection({
                   </p>
                 )}
 
-                {profileSnapshot.educationSummary.length > 0 && (
-                  <div className="space-y-1">
-                    <p className="text-xs font-medium text-foreground">Education detected</p>
-                    <ul className="text-xs text-muted-foreground space-y-0.5 list-disc pl-4">
-                      {profileSnapshot.educationSummary.slice(0, 3).map((line, i) => (
-                        <li key={i}>{line}</li>
-                      ))}
-                    </ul>
+                {eduEntries.some((e) => e.isDuplicate) && (
+                  <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs space-y-2">
+                    <p className="font-medium text-amber-800 dark:text-amber-300">
+                      Duplicate education entries detected ({eduEntries.filter((e) => e.isDuplicate).length} duplicate{" "}
+                      {eduEntries.filter((e) => e.isDuplicate).length === 1 ? "copy" : "copies"}).
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={mutatingEdu}
+                        onClick={() => void handleDeduplicateEducation()}
+                        className="h-7 px-2.5 text-xs"
+                      >
+                        {mutatingEdu ? "Cleaning..." : "Remove Duplicates"}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setShowEduManager(true)}
+                        className="h-7 px-2 text-xs"
+                      >
+                        Manage All ({eduEntries.length})
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {(profileSnapshot.educationSummary.length > 0 || eduEntries.length > 0) && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-medium text-foreground">
+                        Education detected ({eduEntries.length || profileSnapshot.educationSummary.length})
+                      </p>
+                      {eduEntries.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowEduManager((v) => !v)}
+                          className="text-xs text-primary hover:underline"
+                        >
+                          {showEduManager ? "Hide items" : "Display & Delete"}
+                        </button>
+                      )}
+                    </div>
+
+                    {showEduManager && eduEntries.length > 0 ? (
+                      <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                        {eduEntries.map((entry) => (
+                          <div
+                            key={entry.uid}
+                            className={`flex items-start justify-between gap-2 rounded border px-2.5 py-1.5 text-xs ${
+                              entry.isDuplicate
+                                ? "border-amber-500/40 bg-amber-500/10"
+                                : "border-border bg-muted/20"
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="text-foreground break-words">{entry.label}</p>
+                              {entry.isDuplicate && (
+                                <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                                  Duplicate entry
+                                </p>
+                              )}
+                            </div>
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              disabled={mutatingEdu}
+                              onClick={() => void handleDeleteSingleEducation(entry)}
+                              aria-label="Delete education entry"
+                              className="h-6 w-6 shrink-0 text-muted-foreground hover:text-destructive"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <ul className="text-xs text-muted-foreground space-y-0.5 list-disc pl-4">
+                        {profileSnapshot.educationSummary.slice(0, 3).map((line, i) => (
+                          <li key={i}>{line}</li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 )}
 

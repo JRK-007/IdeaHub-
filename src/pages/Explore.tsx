@@ -62,7 +62,7 @@ const Explore = () => {
   const words = searchTerm.toLowerCase().split(/\s+/).filter(Boolean);
   const filtered = ranked.filter((c) => {
     if (category && c.category !== category) return false;
-    const text = `${c.name} ${c.description ?? ""} ${c.category ?? ""}`.toLowerCase();
+    const text = `${c.name} ${c.description ?? ""} ${c.purpose ?? ""} ${c.category ?? ""}`.toLowerCase();
     return words.every((w) => text.includes(w));
   });
   const filtering = words.length > 0 || category !== null;
@@ -70,8 +70,7 @@ const Explore = () => {
   const others = filtered.filter((c) => !recommended.includes(c));
 
   const matchedExternal = rankedExternal.filter((item) => {
-    if (item.score <= 0) return false;
-    if (!words.length) return true;
+    if (!words.length) return item.score > 0;
     const text = `${item.title} ${item.description} ${item.topic_keywords.join(" ")}`.toLowerCase();
     return words.every((w) => text.includes(w));
   });
@@ -178,8 +177,8 @@ const Explore = () => {
                     </h2>
                     <p className="text-sm text-muted-foreground">
                       {isSchoolStudent
-                        ? "Curated courses and official learning websites matched to your interests. External links open in a new tab."
-                        : "Curated outside communities and learning sites matched to your interests. External links open in a new tab."}
+                        ? "Curated courses and official learning websites matched to your interests. Default links are managed exclusively by IdeaHub+ Admins."
+                        : "Curated outside communities and learning sites matched to your interests. Default links are managed exclusively by IdeaHub+ Admins."}
                     </p>
                   </div>
                   {isAdmin && (
@@ -212,13 +211,13 @@ const Explore = () => {
                       Retry
                     </Button>
                   </Card>
-                ) : !interests.length ? (
+                ) : !interests.length && words.length === 0 ? (
                   <Card className="p-6 text-center space-y-2">
                     <p className="text-sm text-muted-foreground">
                       <Link to="/profile" className="text-primary underline font-medium">
                         Add your interests in your profile
                       </Link>{" "}
-                      to see matching sites outside IdeaHub+.
+                      or type any topic in the search bar above to discover matching default resources outside IdeaHub+.
                     </p>
                   </Card>
                 ) : matchedExternal.length === 0 ? (

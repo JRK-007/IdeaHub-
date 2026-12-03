@@ -36,6 +36,8 @@ import chatFeaturesMigrationSql from "../../supabase/migrations/20260825000000_c
 import fullQuoraWhatsappSql from "../../supabase/migrations/20260826000000_quora_full_whatsapp_ux.sql?raw";
 import docsMeetAdminLockSql from "../../supabase/migrations/20260827000000_docs_meet_admin_chat_lock.sql?raw";
 import deleteChatCommunityMeetGroupSql from "../../supabase/migrations/20260828000000_delete_chat_community_meet_guidelines_group.sql?raw";
+import adminPlatformProfilesLinksLockSql from "../../supabase/migrations/20260829000000_admin_platform_profiles_links_lock.sql?raw";
+import { IdeaHubAdminBadge, getEffectiveAvatarUrl } from "@/components/social/IdeaHubAdminBadge";
 import { useToast } from "@/components/ui/use-toast";
 
 type ConnectTab = "chats" | "qa" | "people";
@@ -135,13 +137,6 @@ const Messages = () => {
 
   const handleOpenChatWithUser = useCallback(
     async (targetUserId: string) => {
-      if (viewerIsAdmin) {
-        toast({
-          title: "Follow-only admin account",
-          description: "Admin accounts are follow-only and cannot start direct chats.",
-        });
-        return;
-      }
       if (dmSchemaMissing) {
         toast({
           title: "Database setup needed",
@@ -156,7 +151,7 @@ const Messages = () => {
         setActiveConversationId(convo.id);
       }
     },
-    [viewerIsAdmin, dmSchemaMissing, openConversationWith, toast],
+    [dmSchemaMissing, openConversationWith, toast],
   );
 
   // Sync URL query params (?tab=..., ?chat=<userId>, ?channel=guidelines, ?q=<questionId>, ?shareQuestion=<questionId>)
@@ -195,7 +190,7 @@ const Messages = () => {
 
   const handleCopyMigrationSql = useCallback(async () => {
     try {
-      const combinedSql = `${socialMigrationSql.trim()}\n\n${chatFeaturesMigrationSql.trim()}\n\n${fullQuoraWhatsappSql.trim()}\n\n${docsMeetAdminLockSql.trim()}\n\n${deleteChatCommunityMeetGroupSql.trim()}\n`;
+      const combinedSql = `${socialMigrationSql.trim()}\n\n${chatFeaturesMigrationSql.trim()}\n\n${fullQuoraWhatsappSql.trim()}\n\n${docsMeetAdminLockSql.trim()}\n\n${deleteChatCommunityMeetGroupSql.trim()}\n\n${adminPlatformProfilesLinksLockSql.trim()}\n`;
       await navigator.clipboard.writeText(combinedSql);
       setCopiedSql(true);
       toast({
@@ -207,7 +202,7 @@ const Messages = () => {
       toast({
         title: "Could not copy automatically",
         description:
-          "Run supabase/migrations/20260824000000 through 20260828000000 in Supabase SQL Editor.",
+          "Run supabase/migrations/20260824000000 through 20260829000000 in Supabase SQL Editor.",
       });
     }
   }, [toast]);
@@ -607,25 +602,23 @@ const Messages = () => {
                         <div className="flex items-start gap-3">
                           <Link to={`/user/${member.user_id}`} className="shrink-0">
                             <Avatar className="h-12 w-12">
-                              <AvatarImage src={member.avatar_url || ""} />
+                              <AvatarImage
+                                src={getEffectiveAvatarUrl(member.avatar_url, member.is_admin)}
+                              />
                               <AvatarFallback>{name[0] || "M"}</AvatarFallback>
                             </Avatar>
                           </Link>
                           <div className="min-w-0 flex-1">
                             <Link
                               to={`/user/${member.user_id}`}
-                              className="font-semibold text-base text-foreground hover:underline flex items-center gap-1.5 min-w-0"
+                              className="font-semibold text-base text-foreground hover:underline flex items-center gap-1.5 min-w-0 flex-wrap"
                             >
                               <span className="truncate">{name}</span>
-                              {member.is_admin && (
-                                <span className="inline-flex items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded bg-primary/10 text-primary shrink-0">
-                                  <ShieldCheck className="w-3 h-3" /> Admin
-                                </span>
-                              )}
+                              {member.is_admin && <IdeaHubAdminBadge size="xs" />}
                             </Link>
                             <p className="text-xs text-muted-foreground truncate">
                               {member.is_admin
-                                ? "Follow only · no direct chat"
+                                ? "Official Platform Account · Follow only"
                                 : `${member.background || "IdeaHub+ Member"}${followsBack ? " · Follows you" : ""}`}
                             </p>
                           </div>
@@ -664,7 +657,7 @@ const Messages = () => {
                               </>
                             )}
                           </Button>
-                          {!member.is_admin && !viewerIsAdmin && (
+                          {!member.is_admin && (
                             <Button
                               size="sm"
                               className="flex-1 h-8 text-xs gap-1.5"

@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useUser } from "@clerk/react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { supabase } from "@/integrations/supabase/client";
+import { useClerkSupabase } from "@/hooks/useClerkSupabase";
 import { useToast } from "@/hooks/use-toast";
 import { goalSchema, type GoalFormData } from "@/lib/validations";
+import { extractYouTubeVideoId, lookupYouTubeMetadataClient } from "@/lib/videoStudy";
 import {
   Dialog,
   DialogContent,
@@ -34,7 +36,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { CalendarIcon } from "lucide-react";
+import { CalendarIcon, Loader2, Sparkles, Video } from "lucide-react";
 import { format } from "date-fns";
 
 interface CreateGoalDialogProps {
@@ -70,8 +72,12 @@ const units = [
 
 const CreateGoalDialog = ({ open, onOpenChange, onSuccess }: CreateGoalDialogProps) => {
   const { user } = useUser();
+  const { invokeFunction } = useClerkSupabase();
   const { toast } = useToast();
   const [loading, setLoading] = useState(false);
+  const [detectingVideoTitle, setDetectingVideoTitle] = useState(false);
+  const [detectedVideoHint, setDetectedVideoHint] = useState<string | null>(null);
+  const lastLookedUpVideoIdRef = useRef<string | null>(null);
 
   const form = useForm<GoalFormData>({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -79,6 +85,7 @@ const CreateGoalDialog = ({ open, onOpenChange, onSuccess }: CreateGoalDialogPro
     defaultValues: {
       title: "",
       description: "",
+      youtube_url: "",
       goal_type: "academic",
       category: "",
       target_value: 100,
@@ -89,25 +96,67 @@ const CreateGoalDialog = ({ open, onOpenChange, onSuccess }: CreateGoalDialogPro
     },
   });
 
+  const youtubeUrlValue = form.watch("youtube_url") ?? "";
+
+  useEffect(() => {
+    if (!youtubeUrlValue.trim()) {
+      lastLookedUpVideoIdRef.current = null;
+      setDetectedVideoHint(null);
+      return;
+    }
+    const parsed = extractYouTubeVideoId(youtubeUrlValue);
+    if ("error" in parsed) {
+      return;
+    }
+    if (lastLookedUpVideoIdRef.current === parsed.videoId) return;
+
+    const timer = window.setTimeout(async () => {
+      setDetectingVideoTitle(true);
+      try {
+        const meta = await lookupYouTubeMetadataClient(parsed.canonicalUrl, invokeFunction);
+        if (meta.ok && meta.title) {
+          lastLookedUpVideoIdRef.current = parsed.videoId;
+          const currentTitle = form.getValues("title").trim();
+          if (!currentTitle) {
+            form.setValue("title", meta.title.slice(0, 120), { shouldValidate: true });
+          }
+          setDetectedVideoHint(meta.title);
+        }
+      } finally {
+        setDetectingVideoTitle(false);
+      }
+    }, 300);
+
+    return () => window.clearTimeout(timer);
+  }, [youtubeUrlValue, invokeFunction, form]);
+
   const onSubmit = async (data: GoalFormData) => {
     if (!user) return;
 
     setLoading(true);
     try {
+      const cleanYt = data.youtube_url?.trim();
+      const descParts = [
+        data.description?.trim() || "",
+        cleanYt ? `YouTube Resource: ${cleanYt}` : "",
+      ].filter(Boolean);
+
       const goalData = {
         user_id: user.id,
         title: data.title,
-        description: data.description || null,
-        goal_type: data.goal_type,
+        description: descParts.length > 0 ? descParts.join("\n\n") : null,
+        goal_type: data.goal_type || "academic",
         category: data.category || null,
-        target_value: data.target_value,
+        target_value: data.target_value || 100,
         current_value: 0,
-        unit: data.unit,
+        unit: data.unit || "percentage",
         target_date: data.target_date || null,
         status: "active",
-        priority: data.priority,
+        priority: data.priority || "medium",
         is_public: data.is_public,
-        tags: data.tags,
+        tags: cleanYt
+          ? Array.from(new Set([...(data.tags ?? []), "youtube-study"]))
+          : data.tags,
       };
 
       const { error } = await supabase.from("goals").insert(goalData);
@@ -147,6 +196,55 @@ const CreateGoalDialog = ({ open, onOpenChange, onSuccess }: CreateGoalDialogPro
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
             <FormField
               control={form.control}
+              name="youtube_url"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="flex items-center gap-1.5">
+                    <Video className="w-3.5 h-3.5 text-primary" />
+                    YouTube Video Link (optional)
+                  </FormLabel>
+                  <FormControl>
+                    <Input
+                      type="url"
+                      placeholder="Paste a YouTube link to auto-detect the Goal Title..."
+                      {...field}
+                    />
+                  </FormControl>
+                  <FormDescription className="flex items-center gap-1.5 text-xs">
+                    {detectingVideoTitle ? (
+                      <>
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        Detecting video title...
+                      </>
+                    ) : detectedVideoHint ? (
+                      <>
+                        <Sparkles className="w-3 h-3 text-primary" />
+                        Detected: &ldquo;{detectedVideoHint}&rdquo;
+                        {form.getValues("title").trim() !== detectedVideoHint && (
+                          <button
+                            type="button"
+                            className="text-primary underline ml-1"
+                            onClick={() =>
+                              form.setValue("title", detectedVideoHint.slice(0, 120), {
+                                shouldValidate: true,
+                              })
+                            }
+                          >
+                            Use as title
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      "Optional: paste a YouTube lecture URL and we'll detect the goal title for you."
+                    )}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
               name="title"
               render={({ field }) => (
                 <FormItem>
@@ -164,7 +262,7 @@ const CreateGoalDialog = ({ open, onOpenChange, onSuccess }: CreateGoalDialogPro
               name="description"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Description</FormLabel>
+                  <FormLabel>Description (optional)</FormLabel>
                   <FormControl>
                     <Textarea
                       placeholder="Describe your goal in detail..."
@@ -177,13 +275,17 @@ const CreateGoalDialog = ({ open, onOpenChange, onSuccess }: CreateGoalDialogPro
               )}
             />
 
+            <p className="text-xs text-muted-foreground">
+              The settings below are optional and pre-filled with smart defaults.
+            </p>
+
             <div className="grid grid-cols-2 gap-4">
               <FormField
                 control={form.control}
                 name="goal_type"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Goal Type *</FormLabel>
+                    <FormLabel>Goal Type</FormLabel>
                     <Select onValueChange={field.onChange} defaultValue={field.value}>
                       <FormControl>
                         <SelectTrigger>
@@ -208,7 +310,7 @@ const CreateGoalDialog = ({ open, onOpenChange, onSuccess }: CreateGoalDialogPro
                 name="priority"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Priority *</FormLabel>
+                    <FormLabel>Priority</FormLabel>
                     <Select onValueChange={field.onChange} defaultValue={field.value}>
                       <FormControl>
                         <SelectTrigger>
@@ -235,13 +337,13 @@ const CreateGoalDialog = ({ open, onOpenChange, onSuccess }: CreateGoalDialogPro
                 name="target_value"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Target Value *</FormLabel>
+                    <FormLabel>Target Value</FormLabel>
                     <FormControl>
                       <Input
                         type="number"
                         placeholder="100"
                         {...field}
-                        onChange={(e) => field.onChange(Number(e.target.value))}
+                        onChange={(e) => field.onChange(Number(e.target.value) || 100)}
                       />
                     </FormControl>
                     <FormMessage />
@@ -254,7 +356,7 @@ const CreateGoalDialog = ({ open, onOpenChange, onSuccess }: CreateGoalDialogPro
                 name="unit"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Unit *</FormLabel>
+                    <FormLabel>Unit</FormLabel>
                     <Select onValueChange={field.onChange} defaultValue={field.value}>
                       <FormControl>
                         <SelectTrigger>

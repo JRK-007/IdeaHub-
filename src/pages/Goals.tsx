@@ -189,7 +189,12 @@ const Goals = () => {
 
           {/* Pomodoro Timer */}
           <div className="mt-8">
-            <PomodoroTimer />
+            <PomodoroTimer
+              onGoalsChanged={() => {
+                void fetchGoals();
+                void fetchCompletedGoals();
+              }}
+            />
           </div>
 
           {/* Goals List */}

@@ -225,20 +225,27 @@ export function formatTimestamp(totalSeconds: number): string {
 }
 
 /**
- * Splits video duration into equal ~25-minute blocks only when the user
- * explicitly chooses equal blocks (never invents topic headings).
+ * Splits video duration into equal N-minute study sections (default 25 min,
+ * or user's chosen Pomodoro duration such as 45 min).
  */
-export function buildEqualStudyBlocks(videoDurationSeconds: number): StudyChapter[] {
+export function buildEqualStudyBlocks(
+  videoDurationSeconds: number,
+  blockSeconds: number = TARGET_FOCUS_BLOCK_SECONDS,
+): StudyChapter[] {
   const safeDuration = Math.max(60, Math.round(videoDurationSeconds));
-  const count = Math.max(1, Math.ceil(safeDuration / TARGET_FOCUS_BLOCK_SECONDS));
+  const safeBlockSeconds = Math.max(
+    5 * 60,
+    Math.min(180 * 60, Math.round(blockSeconds || TARGET_FOCUS_BLOCK_SECONDS)),
+  );
+  const count = Math.max(1, Math.ceil(safeDuration / safeBlockSeconds));
   const blocks: StudyChapter[] = [];
   for (let i = 0; i < count; i++) {
-    const startSeconds = i * TARGET_FOCUS_BLOCK_SECONDS;
-    const endSeconds = Math.min(safeDuration, (i + 1) * TARGET_FOCUS_BLOCK_SECONDS);
+    const startSeconds = i * safeBlockSeconds;
+    const endSeconds = Math.min(safeDuration, (i + 1) * safeBlockSeconds);
     if (endSeconds <= startSeconds) break;
     blocks.push({
       id: `eq-${i + 1}-${startSeconds}`,
-      title: `Equal block ${i + 1} (${formatTimestamp(startSeconds)} – ${formatTimestamp(endSeconds)})`,
+      title: `Section ${i + 1} (${formatTimestamp(startSeconds)} – ${formatTimestamp(endSeconds)})`,
       startSeconds,
       endSeconds,
     });
@@ -247,11 +254,23 @@ export function buildEqualStudyBlocks(videoDurationSeconds: number): StudyChapte
 }
 
 /**
- * Groups whole chapters into ~25-minute focus blocks with 5-minute breaks,
+ * Groups whole chapters into ~N-minute focus blocks with breaks,
  * keeping every chapter intact rather than cutting a chapter in half.
  */
-export function groupChaptersIntoFocusBlocks(chapters: StudyChapter[]): StudyFocusBlock[] {
+export function groupChaptersIntoFocusBlocks(
+  chapters: StudyChapter[],
+  targetBlockSeconds: number = TARGET_FOCUS_BLOCK_SECONDS,
+  breakSeconds: number = DEFAULT_BREAK_SECONDS,
+): StudyFocusBlock[] {
   if (chapters.length === 0) return [];
+
+  const safeTarget = Math.max(
+    5 * 60,
+    Math.min(180 * 60, Math.round(targetBlockSeconds || TARGET_FOCUS_BLOCK_SECONDS)),
+  );
+  const maxWithTolerance = Math.max(safeTarget + 5 * 60, Math.round(safeTarget * 1.2));
+  const minCombineThreshold = Math.round(safeTarget * 0.8);
+  const safeBreak = Math.max(60, Math.min(60 * 60, Math.round(breakSeconds || DEFAULT_BREAK_SECONDS)));
 
   const groups: StudyChapter[][] = [];
   let currentGroup: StudyChapter[] = [];
@@ -267,10 +286,9 @@ export function groupChaptersIntoFocusBlocks(chapters: StudyChapter[]): StudyFoc
 
     const combined = currentDuration + chDuration;
     const shouldInclude =
-      combined <= MAX_FOCUS_BLOCK_WITH_TOLERANCE_SECONDS &&
-      (currentDuration < 20 * 60 ||
-        Math.abs(combined - TARGET_FOCUS_BLOCK_SECONDS) <=
-          Math.abs(currentDuration - TARGET_FOCUS_BLOCK_SECONDS));
+      combined <= maxWithTolerance &&
+      (currentDuration < minCombineThreshold ||
+        Math.abs(combined - safeTarget) <= Math.abs(currentDuration - safeTarget));
 
     if (shouldInclude) {
       currentGroup.push(ch);
@@ -295,7 +313,7 @@ export function groupChaptersIntoFocusBlocks(chapters: StudyChapter[]): StudyFoc
       startSeconds,
       endSeconds,
       focusSeconds: blockSpanSeconds,
-      breakAfterSeconds: idx < groups.length - 1 ? DEFAULT_BREAK_SECONDS : 0,
+      breakAfterSeconds: idx < groups.length - 1 ? safeBreak : 0,
       chapters: group,
     };
   });

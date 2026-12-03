@@ -86,6 +86,7 @@ import type {
   MeetingRsvpStatus,
 } from "@/hooks/useDirectMessages";
 import type { SocialMemberProfile } from "@/hooks/useSocialGraph";
+import { IdeaHubAdminBadge, getEffectiveAvatarUrl } from "./IdeaHubAdminBadge";
 import {
   ABOUT_PRESETS,
   CHAT_WALLPAPERS,
@@ -710,11 +711,7 @@ export function WhatsAppChatPane({
     setEditDisplayName(chatPrefsProps.profile.displayName);
     setEditAboutMe(chatPrefsProps.profile.aboutMe);
     setEditBackground(chatPrefsProps.profile.background);
-  }, [
-    chatPrefsProps?.profile.displayName,
-    chatPrefsProps?.profile.aboutMe,
-    chatPrefsProps?.profile.background,
-  ]);
+  }, [chatPrefsProps?.profile]);
 
   // Reset per-thread UI state when switching conversations
   useEffect(() => {
@@ -1122,12 +1119,15 @@ export function WhatsAppChatPane({
   const recipientName = recipient?.display_name || "Member";
   const recipientId = activeConversation?.otherUserId || "";
   const recipientIsAdmin = Boolean(recipient?.is_admin);
-  const chatDisabledForAdmin = viewerIsAdmin || recipientIsAdmin;
   const recipientBlocked = recipientId ? isBlocked(recipientId) : false;
   const recipientOnline = recipientId ? Boolean(onlineUserIds?.has(recipientId)) : false;
   const recipientTyping = recipientId ? Boolean(typingFromUserIds?.has(recipientId)) : false;
 
-  const isAccepted = activeConversation?.status === "accepted" && !chatDisabledForAdmin;
+  // Regular users cannot reply/message admins, but CAN read messages that an admin sent them
+  const isIncomingAdminBroadcast =
+    recipientIsAdmin && !viewerIsAdmin && activeConversation?.status === "accepted";
+  const isAccepted = activeConversation?.status === "accepted" && !recipientIsAdmin;
+  const canViewMessages = isAccepted || isIncomingAdminBroadcast;
   const isIncomingRequest =
     activeConversation?.status === "pending" && activeConversation.requested_by !== userId;
   const isOutgoingRequest =
@@ -1149,7 +1149,10 @@ export function WhatsAppChatPane({
           .toLowerCase()
           .includes(query)),
   );
-  const myAvatarUrl = chatPrefsProps?.profile.avatarUrl || user?.imageUrl || "";
+  const myAvatarUrl = getEffectiveAvatarUrl(
+    chatPrefsProps?.profile.avatarUrl || user?.imageUrl || "",
+    viewerIsAdmin,
+  );
   const myDisplayName =
     chatPrefsProps?.profile.displayName || user?.fullName || user?.firstName || "User";
   const myAboutMe = chatPrefsProps?.profile.aboutMe || "Available";
@@ -1721,7 +1724,12 @@ export function WhatsAppChatPane({
                             >
                               <div className="relative shrink-0">
                                 <Avatar className="h-11 w-11">
-                                  <AvatarImage src={convo.otherProfile?.avatar_url || ""} />
+                                  <AvatarImage
+                                    src={getEffectiveAvatarUrl(
+                                      convo.otherProfile?.avatar_url,
+                                      convo.otherProfile?.is_admin,
+                                    )}
+                                  />
                                   <AvatarFallback>{name[0] || "M"}</AvatarFallback>
                                 </Avatar>
                                 {isOnline && convo.status === "accepted" && (
@@ -1734,8 +1742,11 @@ export function WhatsAppChatPane({
 
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center justify-between gap-2">
-                                  <span className="font-semibold text-sm text-foreground truncate">
-                                    {name}
+                                  <span className="font-semibold text-sm text-foreground truncate flex items-center gap-1.5">
+                                    <span className="truncate">{name}</span>
+                                    {convo.otherProfile?.is_admin && (
+                                      <IdeaHubAdminBadge size="xs" showLabel={false} />
+                                    )}
                                   </span>
                                   <span
                                     className={`text-[11px] tabular-nums shrink-0 ${
@@ -1811,7 +1822,9 @@ export function WhatsAppChatPane({
                         >
                           <div className="relative shrink-0">
                             <Avatar className="h-9 w-9">
-                              <AvatarImage src={member.avatar_url || ""} />
+                              <AvatarImage
+                                src={getEffectiveAvatarUrl(member.avatar_url, member.is_admin)}
+                              />
                               <AvatarFallback>{name[0] || "M"}</AvatarFallback>
                             </Avatar>
                             {isOnline && (
@@ -1821,15 +1834,11 @@ export function WhatsAppChatPane({
                           <div className="min-w-0">
                             <p className="text-sm font-medium text-foreground truncate hover:underline flex items-center gap-1.5">
                               <span className="truncate">{name}</span>
-                              {member.is_admin && (
-                                <span className="inline-flex items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded bg-primary/10 text-primary shrink-0">
-                                  <ShieldCheck className="w-2.5 h-2.5" /> Admin
-                                </span>
-                              )}
+                              {member.is_admin && <IdeaHubAdminBadge size="xs" showLabel={false} />}
                             </p>
                             <p className="text-xs text-muted-foreground truncate">
                               {member.is_admin
-                                ? "Follow only · no direct chat"
+                                ? "IdeaHub+ Official · Follow only"
                                 : member.background ||
                                   member.expertise?.slice(0, 2).join(" · ") ||
                                   "IdeaHub+ member"}
@@ -1852,7 +1861,7 @@ export function WhatsAppChatPane({
                               <UserPlus className="w-3.5 h-3.5" />
                             )}
                           </Button>
-                          {!member.is_admin && !viewerIsAdmin && (
+                          {!member.is_admin && (
                             <Button
                               size="icon"
                               className="h-8 w-8 bg-[#00a884] hover:bg-[#008f6f] text-white"
@@ -2163,7 +2172,9 @@ export function WhatsAppChatPane({
                 >
                   <div className="relative shrink-0">
                     <Avatar className="h-10 w-10">
-                      <AvatarImage src={recipient?.avatar_url || ""} />
+                      <AvatarImage
+                        src={getEffectiveAvatarUrl(recipient?.avatar_url, recipientIsAdmin)}
+                      />
                       <AvatarFallback>{recipientName[0] || "M"}</AvatarFallback>
                     </Avatar>
                     {recipientOnline && isAccepted && (
@@ -2171,11 +2182,16 @@ export function WhatsAppChatPane({
                     )}
                   </div>
                   <div className="min-w-0">
-                    <p className="font-semibold text-sm text-foreground truncate group-hover:underline">
-                      {recipientName}
+                    <p className="font-semibold text-sm text-foreground truncate group-hover:underline flex items-center gap-1.5">
+                      <span className="truncate">{recipientName}</span>
+                      {recipientIsAdmin && <IdeaHubAdminBadge size="xs" />}
                     </p>
                     <p className="text-xs truncate">
-                      {recipientTyping && isAccepted ? (
+                      {recipientIsAdmin ? (
+                        <span className="text-muted-foreground">
+                          Official IdeaHub+ message thread · Follow only
+                        </span>
+                      ) : recipientTyping && isAccepted ? (
                         <span className="text-[#00a884] font-medium">typing…</span>
                       ) : recipientOnline && isAccepted ? (
                         <span className="text-[#00a884]">online</span>
@@ -2319,7 +2335,7 @@ export function WhatsAppChatPane({
             </header>
 
             {/* In-chat Search & Starred Filter Strip */}
-            {(threadSearchOpen || starredOnlyFilter) && isAccepted && (
+            {(threadSearchOpen || starredOnlyFilter) && canViewMessages && (
               <div className="px-3.5 py-2 bg-card/95 border-b border-border flex items-center gap-2 z-10">
                 {threadSearchOpen && (
                   <div className="relative flex-1">
@@ -2372,24 +2388,27 @@ export function WhatsAppChatPane({
             )}
 
             {/* Approval Gate OR Admin Lock OR Authentic WhatsApp Wallpaper + Message Bubbles */}
-            {!isAccepted ? (
+            {!canViewMessages ? (
               <div
                 className="flex-1 flex items-center justify-center p-6"
                 style={wallpaper.showDoodle ? { backgroundImage: WHATSAPP_PATTERN_DATA_URI } : undefined}
               >
                 <div className="max-w-md w-full rounded-2xl border border-border bg-card p-6 text-center space-y-4 shadow-sm">
                   <div className="w-12 h-12 rounded-2xl bg-[#00a884]/15 text-[#00a884] flex items-center justify-center mx-auto">
-                    {chatDisabledForAdmin ? <ShieldCheck className="w-5 h-5" /> : <Lock className="w-5 h-5" />}
+                    {recipientIsAdmin ? <ShieldCheck className="w-5 h-5" /> : <Lock className="w-5 h-5" />}
                   </div>
 
-                  {chatDisabledForAdmin ? (
+                  {recipientIsAdmin ? (
                     <>
                       <div className="space-y-1.5">
+                        <div className="flex justify-center">
+                          <IdeaHubAdminBadge size="sm" />
+                        </div>
                         <h3 className="text-base font-semibold text-foreground">
-                          Admin accounts are follow-only
+                          IdeaHub+ Admin accounts are follow-only
                         </h3>
                         <p className="text-xs text-muted-foreground leading-relaxed">
-                          Direct messaging and calls are disabled for admin accounts. You can follow them to see their updates and Q&amp;A activity.
+                          Direct messaging and calls to admin profiles are disabled. You can follow them to receive platform updates and Q&amp;A notifications.
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -2922,8 +2941,27 @@ export function WhatsAppChatPane({
                   </div>
                 )}
 
-                {/* WhatsApp Bottom Composer Bar */}
-                {isRecording ? (
+                {/* WhatsApp Bottom Composer Bar (or read-only official admin broadcast bar) */}
+                {isIncomingAdminBroadcast ? (
+                  <div className="px-4 py-3 border-t border-border bg-[#f0f2f5] dark:bg-[#202c33] flex flex-wrap items-center justify-between gap-2 shrink-0">
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <IdeaHubAdminBadge size="xs" />
+                      <span>
+                        Official message from {recipientName}. Replies and calls to admin accounts are disabled (Follow only).
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      variant={isFollowing(recipientId) ? "secondary" : "outline"}
+                      size="sm"
+                      className="h-7 text-xs shrink-0"
+                      disabled={togglingUserId === recipientId}
+                      onClick={() => void onToggleFollow(recipientId)}
+                    >
+                      {isFollowing(recipientId) ? "Following" : "Follow"}
+                    </Button>
+                  </div>
+                ) : isRecording ? (
                   <div className="p-3 border-t border-border bg-[#f0f2f5] dark:bg-[#202c33] flex items-center justify-between gap-3 shrink-0">
                     <div className="flex items-center gap-2.5">
                       <span className="w-2.5 h-2.5 rounded-full bg-destructive animate-pulse" />
@@ -3133,12 +3171,13 @@ export function WhatsAppChatPane({
                             className="flex items-center gap-2 min-w-0 flex-1"
                           >
                             <Avatar className="h-8 w-8 shrink-0">
-                              <AvatarImage src={owner.avatar_url || ""} />
+                              <AvatarImage src={getEffectiveAvatarUrl(owner.avatar_url, true)} />
                               <AvatarFallback>{owner.display_name[0] || "A"}</AvatarFallback>
                             </Avatar>
                             <div className="min-w-0">
-                              <p className="text-xs font-semibold text-foreground truncate hover:underline">
-                                {owner.display_name}
+                              <p className="text-xs font-semibold text-foreground truncate hover:underline flex items-center gap-1">
+                                <span className="truncate">{owner.display_name}</span>
+                                <IdeaHubAdminBadge size="xs" showLabel={false} />
                               </p>
                               <p className="text-[10px] text-muted-foreground truncate">
                                 Admin · Owner · Follow only
@@ -3188,11 +3227,16 @@ export function WhatsAppChatPane({
             <div className="space-y-5">
               <div className="text-center space-y-2 pb-4 border-b border-border">
                 <Avatar className="h-20 w-20 mx-auto">
-                  <AvatarImage src={recipient?.avatar_url || ""} />
+                  <AvatarImage
+                    src={getEffectiveAvatarUrl(recipient?.avatar_url, recipientIsAdmin)}
+                  />
                   <AvatarFallback className="text-xl">{recipientName[0] || "M"}</AvatarFallback>
                 </Avatar>
                 <div>
-                  <h3 className="font-semibold text-base text-foreground">{recipientName}</h3>
+                  <h3 className="font-semibold text-base text-foreground flex items-center justify-center gap-1.5 flex-wrap">
+                    <span>{recipientName}</span>
+                    {recipientIsAdmin && <IdeaHubAdminBadge size="xs" />}
+                  </h3>
                   {recipient?.background && (
                     <p className="text-xs text-muted-foreground">{recipient.background}</p>
                   )}

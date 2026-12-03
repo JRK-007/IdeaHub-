@@ -613,13 +613,6 @@ export function useDirectMessages(
       if (!userId || !tokenReady || !otherUserId || otherUserId === userId || schemaMissing) {
         return null;
       }
-      if (viewerIsAdmin) {
-        toast({
-          title: "Follow-only admin account",
-          description: "Admin accounts are follow-only and cannot initiate direct chats.",
-        });
-        return null;
-      }
       try {
         // Ensure target profile & admin status are known before opening/creating chat
         let targetProfile = profilesMap[otherUserId];
@@ -675,7 +668,7 @@ export function useDirectMessages(
         return null;
       }
     },
-    [userId, viewerIsAdmin, tokenReady, schemaMissing, profilesMap, upsertLocalConversation, toast],
+    [userId, tokenReady, schemaMissing, profilesMap, upsertLocalConversation, toast],
   );
 
   const respondToChatRequest = useCallback(

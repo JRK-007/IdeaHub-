@@ -64,14 +64,17 @@ export type GuestRegistrationFormData = z.infer<typeof guestRegistrationSchema>;
 
 // Goal schema
 export const goalSchema = z.object({
-  title: z.string().min(3, "Title must be at least 3 characters").max(100),
+  title: z.string().min(3, "Title must be at least 3 characters").max(120),
   description: z.string().max(500).optional(),
-  goal_type: z.enum(["academic", "career", "personal", "fitness", "skill", "financial"]),
+  youtube_url: z.string().max(500).optional(),
+  goal_type: z
+    .enum(["academic", "career", "personal", "fitness", "skill", "financial"])
+    .default("academic"),
   category: z.string().max(50).optional(),
-  target_value: z.number().positive("Target value must be positive"),
-  unit: z.string().min(1, "Unit is required"),
+  target_value: z.number().positive("Target value must be positive").default(100),
+  unit: z.string().min(1).default("percentage"),
   target_date: z.string().optional(),
-  priority: z.enum(["low", "medium", "high", "critical"]),
+  priority: z.enum(["low", "medium", "high", "critical"]).default("medium"),
   is_public: z.boolean().default(false),
   tags: z.array(z.string()).default([]),
 });

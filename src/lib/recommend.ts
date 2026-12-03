@@ -2,19 +2,20 @@
 export interface RankableCommunity {
   name: string;
   description?: string | null;
+  purpose?: string | null;
   category?: string | null;
   member_count?: number | null;
 }
 
 // Common study interests and the built-in category they belong to.
 const RELATED: Record<string, string[]> = {
-  technology: ["embedded", "robotics", "programming", "coding", "software", "electronics", "iot", "vlsi", "ai", "machine learning", "data", "web", "cyber", "computer", "semiconductor"],
-  business: ["stock", "investment", "finance", "marketing", "startup", "entrepreneur", "trading", "management", "commerce"],
-  science: ["physics", "chemistry", "biology", "research", "astronomy"],
-  mathematics: ["maths", "math", "algebra", "calculus", "statistics", "aptitude"],
-  arts: ["design", "drawing", "painting", "photography"],
-  literature: ["writing", "poetry", "books", "reading"],
-  "health & fitness": ["fitness", "yoga", "sports", "nutrition", "health"],
+  technology: ["embedded", "robotics", "programming", "coding", "software", "electronics", "iot", "vlsi", "ai", "machine learning", "data", "web", "cyber", "computer", "semiconductor", "cloud"],
+  business: ["stock", "investment", "finance", "marketing", "startup", "entrepreneur", "trading", "management", "commerce", "economics"],
+  science: ["physics", "chemistry", "biology", "research", "astronomy", "climate", "biotech", "medicine", "genetics"],
+  mathematics: ["maths", "math", "algebra", "calculus", "statistics", "aptitude", "data science"],
+  arts: ["design", "drawing", "painting", "photography", "ui", "ux", "figma", "prototyping"],
+  literature: ["writing", "poetry", "books", "reading", "literature", "essay"],
+  "health & fitness": ["fitness", "yoga", "sports", "nutrition", "health", "medicine", "anatomy"],
   languages: ["english", "tamil", "hindi", "german", "french", "japanese", "spanish"],
 };
 const IGNORE = new Set(["and", "the", "for", "with", "of", "in", "systems", "system", "engineering", "studies"]);
@@ -24,7 +25,7 @@ const has = (text: string, term: string) => text.includes(` ${term} `) || text.i
 
 export function matchCommunity(community: RankableCommunity, interests: string[]) {
   const name = clean(community.name);
-  const body = clean(community.description ?? "");
+  const body = clean(`${community.description ?? ""} ${community.purpose ?? ""}`);
   const category = clean(community.category ?? "");
   let score = 0;
   const matched: string[] = [];

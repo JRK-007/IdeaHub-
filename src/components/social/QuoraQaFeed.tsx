@@ -63,6 +63,7 @@ import { isMissingRelationError, type SocialMemberProfile } from "@/hooks/useSoc
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { useClerkTokenReady } from "@/integrations/supabase/clerkToken";
 import { ReportDialog, type ReportTarget } from "@/components/safety/ReportDialog";
+import { IdeaHubAdminBadge, getEffectiveAvatarUrl } from "@/components/social/IdeaHubAdminBadge";
 
 const QA_TOPICS = [
   "Tech & Coding",
@@ -1461,7 +1462,9 @@ export function QuoraQaFeed({
                       <div className="flex items-center gap-2.5 min-w-0">
                         <Link to={`/user/${q.author_id}`} className="shrink-0">
                           <Avatar className="h-9 w-9">
-                            <AvatarImage src={author?.avatar_url || ""} />
+                            <AvatarImage
+                              src={getEffectiveAvatarUrl(author?.avatar_url, author?.is_admin)}
+                            />
                             <AvatarFallback>{authorName[0] || "M"}</AvatarFallback>
                           </Avatar>
                         </Link>
@@ -1473,6 +1476,7 @@ export function QuoraQaFeed({
                             >
                               {authorName}
                             </Link>
+                            {author?.is_admin && <IdeaHubAdminBadge size="xs" />}
                             <span className="text-[11px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground font-medium">
                               {q.post_type === "post" ? "Post" : "Question"}
                             </span>
@@ -1501,7 +1505,7 @@ export function QuoraQaFeed({
                             >
                               {isFollowing(q.author_id) ? "Following" : "Follow"}
                             </Button>
-                            {!author?.is_admin && !viewerIsAdmin && (
+                            {!author?.is_admin && (
                               <Button
                                 variant="ghost"
                                 size="icon"
@@ -1599,7 +1603,12 @@ export function QuoraQaFeed({
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2 min-w-0">
                             <Avatar className="h-6 w-6 shrink-0">
-                              <AvatarImage src={previewAuthor?.avatar_url || ""} />
+                              <AvatarImage
+                                src={getEffectiveAvatarUrl(
+                                  previewAuthor?.avatar_url,
+                                  previewAuthor?.is_admin,
+                                )}
+                              />
                               <AvatarFallback>
                                 {(previewAuthor?.display_name || "M")[0]}
                               </AvatarFallback>
@@ -1607,6 +1616,9 @@ export function QuoraQaFeed({
                             <span className="text-xs font-semibold text-foreground truncate">
                               {previewAuthor?.display_name || "Member"}
                             </span>
+                            {previewAuthor?.is_admin && (
+                              <IdeaHubAdminBadge size="xs" showLabel={false} />
+                            )}
                             {(previewAnswer.author_credential || previewAuthor?.background) && (
                               <span className="text-[11px] text-muted-foreground truncate">
                                 · {previewAnswer.author_credential || previewAuthor?.background}
@@ -1834,7 +1846,12 @@ export function QuoraQaFeed({
                                     <div className="flex items-center gap-2 min-w-0">
                                       <Link to={`/user/${ans.author_id}`}>
                                         <Avatar className="h-8 w-8">
-                                          <AvatarImage src={ansAuthor?.avatar_url || ""} />
+                                          <AvatarImage
+                                            src={getEffectiveAvatarUrl(
+                                              ansAuthor?.avatar_url,
+                                              ansAuthor?.is_admin,
+                                            )}
+                                          />
                                           <AvatarFallback>{ansName[0] || "M"}</AvatarFallback>
                                         </Avatar>
                                       </Link>
@@ -1846,6 +1863,7 @@ export function QuoraQaFeed({
                                           >
                                             {ansName}
                                           </Link>
+                                          {ansAuthor?.is_admin && <IdeaHubAdminBadge size="xs" />}
                                           <span className="text-[11px] text-muted-foreground">
                                             ·{" "}
                                             {formatDistanceToNow(new Date(ans.created_at), {
@@ -1877,7 +1895,7 @@ export function QuoraQaFeed({
                                           >
                                             {isFollowing(ans.author_id) ? "Following" : "Follow"}
                                           </Button>
-                                          {!ansAuthor?.is_admin && !viewerIsAdmin && (
+                                          {!ansAuthor?.is_admin && (
                                             <Button
                                               variant="ghost"
                                               size="sm"
@@ -2019,7 +2037,12 @@ export function QuoraQaFeed({
                                           >
                                             <div className="flex items-start gap-2 min-w-0">
                                               <Avatar className="h-6 w-6 shrink-0 mt-0.5">
-                                                <AvatarImage src={cAuthor?.avatar_url || ""} />
+                                                <AvatarImage
+                                                  src={getEffectiveAvatarUrl(
+                                                    cAuthor?.avatar_url,
+                                                    cAuthor?.is_admin,
+                                                  )}
+                                                />
                                                 <AvatarFallback>{cName[0] || "M"}</AvatarFallback>
                                               </Avatar>
                                               <div className="min-w-0">
@@ -2030,6 +2053,9 @@ export function QuoraQaFeed({
                                                   >
                                                     {cName}
                                                   </Link>
+                                                  {cAuthor?.is_admin && (
+                                                    <IdeaHubAdminBadge size="xs" showLabel={false} />
+                                                  )}
                                                   <span className="text-[10px] text-muted-foreground">
                                                     {formatDistanceToNow(new Date(cmt.created_at), {
                                                       addSuffix: true,

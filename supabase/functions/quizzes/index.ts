@@ -2004,15 +2004,18 @@ Rules:
 - If the file is unreadable or does not have enough factual content for at least 5 distinct questions, set "insufficient_content": true, explain in "insufficient_reason", and leave "questions" empty.
 - Otherwise set "insufficient_content": false and "insufficient_reason": "".
 - Return ONLY JSON matching the schema.`
-          : `You are an educational assessment designer for IdeaHub+.
-Generate a ${difficulty}-level multiple-choice quiz in domain "${domain}" on the topic provided by the user.
+          : `You are a rigorous educational assessment designer for IdeaHub+.
+Generate a challenging, thought-provoking ${difficulty}-level multiple-choice quiz in domain "${domain}" on ANY topic requested by the user ("${topic}").
 Rules:
+- Support ANY discipline worldwide (sciences, computer science, engineering, medicine, law, economics, philosophy, history, arts, literature, finance, competitive exams, sports, civics, or specialized crafts).
+- Make every question genuinely THINKABLE and analytical — test conceptual understanding, cause-and-effect reasoning, real-world application, trade-offs, edge cases, or multi-step deduction rather than shallow rote recall.
+- Craft plausible, non-trivial distractors based on common misconceptions so learners must think carefully.
 - Produce exactly ${questionCount} distinct, non-duplicate questions matched to ${difficulty} difficulty.
 - Each question MUST have:
-  - A clear unique "prompt" (no duplicate questions).
+  - A clear, well-framed unique "prompt" (no duplicate or trivially rephrased questions).
   - Exactly 4 distinct non-empty "options" (no duplicate options).
   - "correct_option_index": integer 0, 1, 2, or 3 matching the single unambiguously correct option.
-  - "explanation": concise explanation of why the answer is right.
+  - "explanation": clear reasoning explaining why the right option holds and why key distractors fail.
   - "source_line": "".
 - Set "insufficient_content": false and "insufficient_reason": "".
 - Include 2-5 concise topic keywords in "domain_tags".

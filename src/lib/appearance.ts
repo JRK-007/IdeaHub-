@@ -1,10 +1,206 @@
-// Pure client utilities for role themes, image URL/file validation,
-// canvas pixel color extraction, and WCAG 2.1 (>= 4.5:1) contrast tuning.
+// Pure client utilities for role themes, Opera-style presets, image URL/file validation,
+// canvas pixel color extraction, hex-to-HSL WCAG 2.1 (>= 4.5:1) contrast tuning,
+// and gradient/ambient wallpaper definitions.
 
 export type RoleTheme = "school" | "college" | "professional";
 export type RoleThemePreference = "auto" | RoleTheme;
 export type ColorModePreference = "light" | "dark" | "system";
-export type BackgroundSourceType = "none" | "upload" | "url";
+export type BackgroundSourceType = "none" | "upload" | "url" | "preset";
+export type CornerRadiusStyle = "sharp" | "balanced" | "rounded";
+
+export interface OperaThemePreset {
+  id: string;
+  name: string;
+  tagline: string;
+  roleTheme: RoleThemePreference;
+  recommendedMode?: ColorModePreference;
+  accentHex: string;
+  lightAccentHsl: string;
+  darkAccentHsl: string;
+  previewBgLight: string;
+  previewBgDark: string;
+  previewSurfaceLight: string;
+  previewSurfaceDark: string;
+  previewAccentHex: string;
+  wallpaperId: string | null;
+}
+
+export interface AmbientWallpaperPreset {
+  id: string;
+  name: string;
+  cssBackground: string;
+  thumbnailCss: string;
+  accentHex: string;
+}
+
+export const CORNER_RADIUS_OPTIONS: Array<{
+  id: CornerRadiusStyle;
+  label: string;
+  cssValue: string;
+}> = [
+  { id: "sharp", label: "Sharp", cssValue: "0.25rem" },
+  { id: "balanced", label: "Balanced", cssValue: "0.5rem" },
+  { id: "rounded", label: "Modern", cssValue: "0.9rem" },
+];
+
+export const AMBIENT_WALLPAPERS: AmbientWallpaperPreset[] = [
+  {
+    id: "none",
+    name: "Clean Solid",
+    cssBackground: "none",
+    thumbnailCss: "linear-gradient(135deg, hsl(var(--muted)) 0%, hsl(var(--background)) 100%)",
+    accentHex: "#2563EB",
+  },
+  {
+    id: "aurora-nord",
+    name: "Nordic Aurora",
+    cssBackground:
+      "radial-gradient(1200px 700px at 15% 15%, rgba(14, 165, 233, 0.38), transparent 60%), radial-gradient(900px 600px at 85% 80%, rgba(16, 185, 129, 0.30), transparent 62%), linear-gradient(135deg, #071324 0%, #0D2238 52%, #081826 100%)",
+    thumbnailCss:
+      "radial-gradient(circle at 20% 25%, #0EA5E9, transparent 60%), linear-gradient(135deg, #071324 0%, #0F2942 100%)",
+    accentHex: "#0284C7",
+  },
+  {
+    id: "crimson-gx",
+    name: "Crimson Studio",
+    cssBackground:
+      "radial-gradient(1100px 650px at 85% 12%, rgba(225, 29, 72, 0.34), transparent 58%), radial-gradient(800px 550px at 10% 88%, rgba(244, 63, 94, 0.18), transparent 60%), linear-gradient(135deg, #110912 0%, #1C0D18 50%, #0D0B12 100%)",
+    thumbnailCss:
+      "radial-gradient(circle at 80% 20%, #E11D48, transparent 60%), linear-gradient(135deg, #110912 0%, #240F1C 100%)",
+    accentHex: "#E11D48",
+  },
+  {
+    id: "emerald-pine",
+    name: "Forest Calm",
+    cssBackground:
+      "radial-gradient(1000px 620px at 20% 80%, rgba(16, 185, 129, 0.30), transparent 58%), radial-gradient(900px 580px at 80% 20%, rgba(20, 184, 166, 0.24), transparent 60%), linear-gradient(135deg, #061814 0%, #0B2822 50%, #071312 100%)",
+    thumbnailCss:
+      "radial-gradient(circle at 30% 75%, #10B981, transparent 60%), linear-gradient(135deg, #061814 0%, #0F352C 100%)",
+    accentHex: "#0D9488",
+  },
+  {
+    id: "amber-horizon",
+    name: "Amber Dusk",
+    cssBackground:
+      "radial-gradient(1050px 650px at 78% 22%, rgba(245, 158, 11, 0.30), transparent 58%), radial-gradient(850px 580px at 18% 82%, rgba(234, 88, 12, 0.22), transparent 60%), linear-gradient(135deg, #161009 0%, #24190C 52%, #110D0A 100%)",
+    thumbnailCss:
+      "radial-gradient(circle at 75% 25%, #F59E0B, transparent 60%), linear-gradient(135deg, #161009 0%, #2E1F0E 100%)",
+    accentHex: "#D97706",
+  },
+  {
+    id: "cobalt-slate",
+    name: "Cobalt Slate",
+    cssBackground:
+      "radial-gradient(1000px 640px at 50% 0%, rgba(59, 130, 246, 0.28), transparent 65%), linear-gradient(180deg, #0B1324 0%, #111C33 100%)",
+    thumbnailCss:
+      "radial-gradient(circle at 50% 10%, #3B82F6, transparent 65%), linear-gradient(180deg, #0B1324 0%, #162544 100%)",
+    accentHex: "#2563EB",
+  },
+];
+
+export const OPERA_THEME_PRESETS: OperaThemePreset[] = [
+  {
+    id: "classic-auto",
+    name: "Adaptive Role",
+    tagline: "Matches your profile role automatically",
+    roleTheme: "auto",
+    accentHex: "#2563EB",
+    lightAccentHsl: "224 71% 40%",
+    darkAccentHsl: "217 91% 65%",
+    previewBgLight: "#F8FAFC",
+    previewBgDark: "#0B111E",
+    previewSurfaceLight: "#FFFFFF",
+    previewSurfaceDark: "#141D2F",
+    previewAccentHex: "#3B82F6",
+    wallpaperId: "none",
+  },
+  {
+    id: "opera-crimson",
+    name: "Crimson Studio",
+    tagline: "High-contrast obsidian with ruby accent",
+    roleTheme: "professional",
+    accentHex: "#E11D48",
+    lightAccentHsl: "347 77% 42%",
+    darkAccentHsl: "347 84% 66%",
+    previewBgLight: "#FDF8FA",
+    previewBgDark: "#120A10",
+    previewSurfaceLight: "#FFFFFF",
+    previewSurfaceDark: "#1E1119",
+    previewAccentHex: "#F43F5E",
+    wallpaperId: "crimson-gx",
+  },
+  {
+    id: "nordic-aurora",
+    name: "Nordic Aurora",
+    tagline: "Arctic teal and cool midnight depth",
+    roleTheme: "college",
+    accentHex: "#0284C7",
+    lightAccentHsl: "200 84% 34%",
+    darkAccentHsl: "198 88% 62%",
+    previewBgLight: "#F4FAFD",
+    previewBgDark: "#071324",
+    previewSurfaceLight: "#FFFFFF",
+    previewSurfaceDark: "#0F223A",
+    previewAccentHex: "#0EA5E9",
+    wallpaperId: "aurora-nord",
+  },
+  {
+    id: "emerald-calm",
+    name: "Forest Calm",
+    tagline: "Deep emerald pine with balanced warmth",
+    roleTheme: "school",
+    accentHex: "#0D9488",
+    lightAccentHsl: "173 76% 28%",
+    darkAccentHsl: "171 68% 54%",
+    previewBgLight: "#F6FAF8",
+    previewBgDark: "#071713",
+    previewSurfaceLight: "#FFFFFF",
+    previewSurfaceDark: "#0F2821",
+    previewAccentHex: "#10B981",
+    wallpaperId: "emerald-pine",
+  },
+  {
+    id: "amber-dusk",
+    name: "Amber Dusk",
+    tagline: "Warm charcoal with burnished gold",
+    roleTheme: "professional",
+    accentHex: "#D97706",
+    lightAccentHsl: "32 82% 36%",
+    darkAccentHsl: "38 92% 62%",
+    previewBgLight: "#FCF9F4",
+    previewBgDark: "#161009",
+    previewSurfaceLight: "#FFFFFF",
+    previewSurfaceDark: "#24190C",
+    previewAccentHex: "#F59E0B",
+    wallpaperId: "amber-horizon",
+  },
+  {
+    id: "minimal-slate",
+    name: "Crisp Minimal",
+    tagline: "Clean graphite with scholarly cobalt",
+    roleTheme: "college",
+    accentHex: "#2563EB",
+    lightAccentHsl: "221 76% 42%",
+    darkAccentHsl: "217 90% 66%",
+    previewBgLight: "#F8FAFC",
+    previewBgDark: "#0B1324",
+    previewSurfaceLight: "#FFFFFF",
+    previewSurfaceDark: "#121D34",
+    previewAccentHex: "#3B82F6",
+    wallpaperId: "cobalt-slate",
+  },
+];
+
+export const ACCENT_SWATCHES: Array<{ name: string; hex: string }> = [
+  { name: "Cobalt", hex: "#2563EB" },
+  { name: "Crimson", hex: "#E11D48" },
+  { name: "Emerald", hex: "#059669" },
+  { name: "Arctic", hex: "#0284C7" },
+  { name: "Amber", hex: "#D97706" },
+  { name: "Violet", hex: "#7C3AED" },
+  { name: "Teal", hex: "#0D9488" },
+  { name: "Slate", hex: "#475569" },
+];
 
 export const ROLE_THEME_OPTIONS: Array<{
   id: RoleThemePreference;
@@ -106,6 +302,46 @@ export function validateHttpsImageUrl(raw: string): {
   return { valid: true, normalized: parsed.toString() };
 }
 
+/** Converts an uploaded File into a compressed data URL (for resilient local persistence fallback). */
+export async function fileToCompactDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxDim = 1440;
+        const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+        const width = Math.max(1, Math.round((img.width || 1280) * scale));
+        const height = Math.max(1, Math.round((img.height || 720) * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          reject(new Error("Canvas unavailable"));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL("image/webp", 0.82);
+        URL.revokeObjectURL(objectUrl);
+        resolve(dataUrl);
+      } catch (err) {
+        URL.revokeObjectURL(objectUrl);
+        reject(err);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(reader.error || new Error("Could not read file"));
+      reader.readAsDataURL(file);
+    };
+    img.src = objectUrl;
+  });
+}
+
 // ---------- WCAG 2.1 Color & Contrast Math ----------
 
 interface RGB {
@@ -203,6 +439,34 @@ function rgbToHsl({ r, g, b }: RGB): HSL {
   };
 }
 
+export function hexToRgb(hex: string): RGB | null {
+  const clean = hex.trim().replace(/^#/, "");
+  if (!/^[0-9a-f]{3}([0-9a-f]{3})?$/i.test(clean)) return null;
+  const full =
+    clean.length === 3
+      ? clean
+          .split("")
+          .map((c) => c + c)
+          .join("")
+      : clean;
+  const num = Number.parseInt(full, 16);
+  return {
+    r: (num >> 16) & 255,
+    g: (num >> 8) & 255,
+    b: num & 255,
+  };
+}
+
+export function hexToCalibratedAccentPair(hex: string): {
+  lightHsl: string;
+  darkHsl: string;
+  lightContrast: number;
+  darkContrast: number;
+} {
+  const rgb = hexToRgb(hex) ?? { r: 37, g: 99, b: 235 };
+  return calibrateAccessibleAccentPair(rgb);
+}
+
 const WHITE_RGB: RGB = { r: 255, g: 255, b: 255 };
 const LIGHT_BG_RGB: RGB = { r: 248, g: 250, b: 252 }; // ~hsl(210 25% 98%)
 const DARK_BG_RGB: RGB = { r: 12, g: 17, b: 28 }; // ~hsl(222 40% 7%)
@@ -220,8 +484,8 @@ export function calibrateAccessibleAccentPair(sourceRgb: RGB): {
 } {
   const base = rgbToHsl(sourceRgb);
   // Restrain saturation for calm, non-neon aesthetics
-  const lightSat = Math.min(72, Math.max(base.s < 12 ? 18 : 38, base.s));
-  const darkSat = Math.min(76, Math.max(base.s < 12 ? 22 : 44, base.s));
+  const lightSat = Math.min(76, Math.max(base.s < 12 ? 18 : 42, base.s));
+  const darkSat = Math.min(80, Math.max(base.s < 12 ? 22 : 48, base.s));
 
   let lightL = Math.min(46, Math.max(20, base.l));
   while (lightL > 14) {
@@ -299,7 +563,7 @@ export async function extractAccentFromImageSource(
         previewRenderable: true,
         overlayOpacity: 0.82,
         message:
-          "Browser canvas color reading is unavailable; keeping your active role theme colors.",
+          "Browser canvas color reading is unavailable; keeping your active theme colors.",
       };
     }
 
@@ -313,7 +577,7 @@ export async function extractAccentFromImageSource(
         previewRenderable: true,
         overlayOpacity: 0.82,
         message:
-          "This website blocks reading its colors in the browser, so your role theme colors were kept. Upload the file directly if you want automatic accent colors.",
+          "This website blocks reading its colors in the browser, so your selected theme colors were kept.",
       };
     }
 
@@ -343,10 +607,9 @@ export async function extractAccentFromImageSource(
       fallbackB += b;
 
       const hsl = rgbToHsl({ r, g, b });
-      // Skip near-white, near-black, and muddy low-saturation tones when selecting accent
       if (hsl.l < 12 || hsl.l > 88 || hsl.s < 16) continue;
 
-      const bucketKey = Math.floor(hsl.h / 18); // 20 hue buckets
+      const bucketKey = Math.floor(hsl.h / 18);
       const weight = (hsl.s / 100) * (1 - Math.abs(hsl.l - 50) / 55);
       const existing = buckets.get(bucketKey);
       if (existing) {
@@ -384,7 +647,6 @@ export async function extractAccentFromImageSource(
 
     const calibrated = calibrateAccessibleAccentPair(chosenRgb);
     const avgLum = lumCount > 0 ? totalLum / lumCount : 0.5;
-    // Higher overlay opacity on mid/high-contrast images so foreground text always reads easily
     const overlayOpacity = Number(
       Math.min(0.88, Math.max(0.76, 0.78 + Math.abs(avgLum - 0.5) * 0.16)).toFixed(2),
     );
@@ -400,7 +662,6 @@ export async function extractAccentFromImageSource(
     };
   } catch {
     if (options.isExternalUrl) {
-      // Retry without crossOrigin to verify if the remote image itself is renderable
       try {
         await loadImageElement(src, false);
         return {
@@ -408,7 +669,7 @@ export async function extractAccentFromImageSource(
           previewRenderable: true,
           overlayOpacity: 0.82,
           message:
-            "This website blocks reading its colors in the browser, so your role theme colors were kept. Upload the image file directly if you want automatic accent colors.",
+            "This website blocks reading its colors in the browser, so your selected theme colors were kept.",
         };
       } catch {
         return {

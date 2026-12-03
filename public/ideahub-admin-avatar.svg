@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <radialGradient id="ih-admin-bg" cx="35%" cy="25%" r="85%">
+      <stop offset="0%" stop-color="#1e293b" />
+      <stop offset="55%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#042f2e" />
+    </radialGradient>
+    <linearGradient id="ih-admin-ring" x1="16" y1="16" x2="112" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34d399" />
+      <stop offset="50%" stop-color="#0ea5e9" />
+      <stop offset="100%" stop-color="#fbbf24" />
+    </linearGradient>
+    <linearGradient id="ih-admin-shield" x1="64" y1="24" x2="64" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10b981" />
+      <stop offset="100%" stop-color="#0284c7" />
+    </linearGradient>
+    <linearGradient id="ih-admin-spark" x1="64" y1="40" x2="64" y2="86" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fef08a" />
+      <stop offset="100%" stop-color="#f59e0b" />
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="64" fill="url(#ih-admin-bg)" />
+  <circle cx="64" cy="64" r="56" stroke="url(#ih-admin-ring)" stroke-width="4" opacity="0.95" />
+  <path
+    d="M64 25L95 37.5V62.5C95 82.8 81.8 97.6 64 103.5C46.2 97.6 33 82.8 33 62.5V37.5L64 25Z"
+    fill="url(#ih-admin-shield)"
+    fill-opacity="0.22"
+    stroke="url(#ih-admin-ring)"
+    stroke-width="3"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M64 39L69.4 55.2L85.5 60.5L69.4 65.8L64 82L58.6 65.8L42.5 60.5L58.6 55.2L64 39Z"
+    fill="url(#ih-admin-spark)"
+  />
+  <circle cx="88" cy="39" r="5" fill="#34d399" />
+  <path
+    d="M54 90H74"
+    stroke="#e2e8f0"
+    stroke-width="3.2"
+    stroke-linecap="round"
+    opacity="0.85"
+  />
+</svg>

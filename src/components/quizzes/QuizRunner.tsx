@@ -29,11 +29,20 @@ import {
   splitExplanationAndSource,
 } from "@/lib/quizzes";
 import {
+  buildQuizStudyNotesText,
+  loadBookmarkedQuestions,
+  toggleBookmarkedQuestion,
+  triggerTextDownload,
+} from "@/lib/quizBookmarks";
+import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Bookmark,
+  BookmarkCheck,
   CheckCircle2,
   Coins,
+  Download,
   Flag,
   Loader2,
   RotateCcw,
@@ -123,7 +132,7 @@ export function QuizRunner({
   onCompleted,
   onViewLeaderboard,
 }: QuizRunnerProps) {
-  const { isSignedIn } = useUser();
+  const { user, isSignedIn } = useUser();
   const { invokeFunction } = useClerkSupabase();
   const { toast } = useToast();
 
@@ -133,6 +142,9 @@ export function QuizRunner({
   const [submitting, setSubmitting] = useState(false);
   const [submission, setSubmission] = useState<QuizSubmitResponse | null>(null);
   const [showCoinAnim, setShowCoinAnim] = useState(false);
+  const [bookmarkedIds, setBookmarkedIds] = useState<Set<string>>(
+    () => new Set(loadBookmarkedQuestions(user?.id).map((b) => b.id)),
+  );
 
   const selectedAnswersRef = useRef<Record<string, number>>(selectedAnswers);
   selectedAnswersRef.current = selectedAnswers;
@@ -506,6 +518,26 @@ export function QuizRunner({
                       <RotateCcw className="h-3.5 w-3.5" />
                       Retake Quiz
                     </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        const txt = buildQuizStudyNotesText(
+                          quiz.title,
+                          submission.scorePercent,
+                          submission.results,
+                        );
+                        triggerTextDownload(
+                          `${quiz.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-notes.txt`,
+                          txt,
+                        );
+                      }}
+                      className="gap-1.5"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download Notes (.txt)
+                    </Button>
                     {!isAiQuiz && (
                       <Button
                         type="button"
@@ -618,7 +650,41 @@ export function QuizRunner({
                         )}
 
                         {isSignedIn && (
-                          <div className="flex justify-end pt-1">
+                          <div className="flex flex-wrap items-center justify-end gap-1 pt-1">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                const { bookmarks, saved } = toggleBookmarkedQuestion(user?.id, {
+                                  id: r.questionId,
+                                  quizId: quiz.id,
+                                  quizTitle: quiz.title,
+                                  category: quiz.category,
+                                  prompt: r.prompt,
+                                  options: r.options,
+                                  correctIndex: r.correctIndex,
+                                  explanation: r.explanation,
+                                });
+                                setBookmarkedIds(new Set(bookmarks.map((b) => b.id)));
+                                toast({
+                                  title: saved ? "Saved to Flashcards" : "Removed from Flashcards",
+                                });
+                              }}
+                              className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground gap-1.5"
+                            >
+                              {bookmarkedIds.has(r.questionId) ? (
+                                <>
+                                  <BookmarkCheck className="h-3.5 w-3.5 text-primary" />
+                                  Saved
+                                </>
+                              ) : (
+                                <>
+                                  <Bookmark className="h-3.5 w-3.5" />
+                                  Bookmark
+                                </>
+                              )}
+                            </Button>
                             <Button
                               type="button"
                               variant="ghost"

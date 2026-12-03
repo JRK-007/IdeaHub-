@@ -30,7 +30,18 @@ export function CommunityCard({ community, onReport }: Props) {
           )}
         </div>
         {community.category && <Badge variant="secondary">{community.category}</Badge>}
-        <p className="text-sm text-muted-foreground line-clamp-3 break-words">{community.description}</p>
+        {community.description && (
+          <p className="text-sm text-muted-foreground break-words">
+            <span className="font-medium text-foreground">About: </span>
+            {community.description}
+          </p>
+        )}
+        {community.purpose && community.purpose !== community.description && (
+          <p className="text-xs text-muted-foreground break-words">
+            <span className="font-medium text-foreground">What it&apos;s for: </span>
+            {community.purpose}
+          </p>
+        )}
         {!!community.matched?.length && (
           <p className="text-xs font-medium text-primary break-words">
             Matches your interest: {community.matched.join(", ")}

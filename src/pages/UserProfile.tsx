@@ -29,6 +29,7 @@ import { useSocialGraph, type SocialMemberProfile } from "@/hooks/useSocialGraph
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { useUserBlocks } from "@/hooks/useUserBlocks";
 import { ReportDialog, type ReportTarget } from "@/components/safety/ReportDialog";
+import { IdeaHubAdminBadge, getEffectiveAvatarUrl } from "@/components/social/IdeaHubAdminBadge";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/use-toast";
@@ -303,17 +304,15 @@ const UserProfile = () => {
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                   <div className="flex items-center gap-4 min-w-0">
                     <Avatar className="h-16 w-16 shrink-0">
-                      <AvatarImage src={profile.avatar_url || ""} />
+                      <AvatarImage
+                        src={getEffectiveAvatarUrl(profile.avatar_url, profile.is_admin)}
+                      />
                       <AvatarFallback>{name[0]}</AvatarFallback>
                     </Avatar>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <h1 className="text-2xl font-bold break-words">{name}</h1>
-                        {profile.is_admin && (
-                          <Badge variant="secondary" className="gap-1 text-xs">
-                            <ShieldCheck className="w-3.5 h-3.5 text-primary" /> Admin · Follow only
-                          </Badge>
-                        )}
+                        {profile.is_admin && <IdeaHubAdminBadge size="sm" />}
                       </div>
                       {profile.background && (
                         <p className="text-sm text-muted-foreground">{profile.background}</p>
@@ -358,10 +357,18 @@ const UserProfile = () => {
                               </>
                             )}
                           </Button>
-                          {profile.is_admin || viewerIsAdmin ? (
-                            <span className="text-xs text-muted-foreground px-2 py-1 rounded-md border border-border bg-muted/40">
+                          {profile.is_admin ? (
+                            <span className="text-xs text-muted-foreground px-2.5 py-1 rounded-md border border-border bg-muted/40">
                               Follow only
                             </span>
+                          ) : viewerIsAdmin ? (
+                            <Button
+                              size="sm"
+                              className="gap-1.5"
+                              onClick={() => navigate(`/messages?chat=${encodeURIComponent(userId)}`)}
+                            >
+                              <MessageSquare className="w-4 h-4" /> Message
+                            </Button>
                           ) : chatConvo?.status === "pending" && chatConvo.requested_by !== user?.id ? (
                             <>
                               <Button
@@ -677,11 +684,14 @@ const UserProfile = () => {
                       className="flex items-center gap-2.5 min-w-0 flex-1"
                     >
                       <Avatar className="h-9 w-9 shrink-0">
-                        <AvatarImage src={m.avatar_url || ""} />
+                        <AvatarImage src={getEffectiveAvatarUrl(m.avatar_url, m.is_admin)} />
                         <AvatarFallback>{mName[0] || "M"}</AvatarFallback>
                       </Avatar>
                       <div className="min-w-0">
-                        <p className="text-sm font-medium truncate hover:underline">{mName}</p>
+                        <p className="text-sm font-medium truncate hover:underline flex items-center gap-1.5">
+                          <span className="truncate">{mName}</span>
+                          {m.is_admin && <IdeaHubAdminBadge size="xs" showLabel={false} />}
+                        </p>
                         {m.background && (
                           <p className="text-xs text-muted-foreground truncate">{m.background}</p>
                         )}
@@ -698,7 +708,7 @@ const UserProfile = () => {
                         >
                           {mFollowed ? "Following" : "Follow"}
                         </Button>
-                        {!m.is_admin && !viewerIsAdmin && (
+                        {!m.is_admin && (
                           <Button
                             size="icon"
                             className="h-7 w-7"

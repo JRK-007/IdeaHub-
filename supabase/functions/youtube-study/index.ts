@@ -62,7 +62,97 @@ function formatSessionRow(row: Record<string, unknown>) {
   };
 }
 
-async function fetchYouTubeVideoMetadata(videoId: string, apiKey: string) {
+async function fetchYouTubeOembedFallback(videoId: string): Promise<{
+  title: string;
+  channelTitle: string | null;
+  durationSeconds: number;
+  description: string;
+}> {
+  let title = "YouTube Video";
+  let channelTitle: string | null = null;
+  let durationSeconds = 0;
+  let description = "";
+
+  const oembedCtrl = new AbortController();
+  const oembedTimer = setTimeout(() => oembedCtrl.abort(), 7_000);
+  try {
+    const res = await fetch(
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(
+        `https://www.youtube.com/watch?v=${videoId}`,
+      )}&format=json`,
+      { method: "GET", signal: oembedCtrl.signal },
+    );
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (typeof data?.title === "string" && data.title.trim()) {
+        title = data.title.trim().slice(0, 300);
+      }
+      if (typeof data?.author_name === "string" && data.author_name.trim()) {
+        channelTitle = data.author_name.trim().slice(0, 160);
+      }
+    }
+  } catch {
+    // Ignore oEmbed failure; watch fallback may still populate title
+  } finally {
+    clearTimeout(oembedTimer);
+  }
+
+  const watchCtrl = new AbortController();
+  const watchTimer = setTimeout(() => watchCtrl.abort(), 7_000);
+  try {
+    const watchRes = await fetch(`https://www.youtube.com/watch?v=${videoId}`, {
+      method: "GET",
+      headers: { "Accept-Language": "en-US,en;q=0.9" },
+      signal: watchCtrl.signal,
+    });
+    if (watchRes.ok) {
+      const html = await watchRes.text();
+      const lenMatch = /"lengthSeconds"\s*:\s*"(\d+)"/.exec(html);
+      if (lenMatch?.[1]) {
+        const parsed = Number(lenMatch[1]);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          durationSeconds = Math.min(86400, Math.round(parsed));
+        }
+      }
+      if (title === "YouTube Video") {
+        const titleMatch = /<title>([^<]+)<\/title>/i.exec(html);
+        if (titleMatch?.[1]) {
+          title = titleMatch[1].replace(/\s*-\s*YouTube\s*$/i, "").trim().slice(0, 300) || title;
+        }
+      }
+      const descMatch = /"shortDescription"\s*:\s*"((?:\\.|[^"\\])*)"/.exec(html);
+      if (descMatch?.[1]) {
+        try {
+          description = JSON.parse(`"${descMatch[1]}"`);
+        } catch {
+          description = "";
+        }
+      }
+    }
+  } catch {
+    // Ignore watch fallback errors
+  } finally {
+    clearTimeout(watchTimer);
+  }
+
+  return { title, channelTitle, durationSeconds, description };
+}
+
+async function fetchYouTubeVideoMetadata(videoId: string, apiKey: string | undefined) {
+  if (!apiKey) {
+    const fb = await fetchYouTubeOembedFallback(videoId);
+    if (fb.durationSeconds <= 0 && fb.title === "YouTube Video") {
+      return { found: false as const };
+    }
+    return {
+      found: true as const,
+      title: fb.title,
+      channelTitle: fb.channelTitle,
+      description: fb.description,
+      durationSeconds: fb.durationSeconds,
+    };
+  }
+
   const apiUrl = new URL("https://www.googleapis.com/youtube/v3/videos");
   apiUrl.searchParams.set("part", "snippet,contentDetails");
   apiUrl.searchParams.set("id", videoId);
@@ -77,6 +167,16 @@ async function fetchYouTubeVideoMetadata(videoId: string, apiKey: string) {
     });
 
     if (!res.ok) {
+      const fb = await fetchYouTubeOembedFallback(videoId);
+      if (fb.durationSeconds > 0 || fb.title !== "YouTube Video") {
+        return {
+          found: true as const,
+          title: fb.title,
+          channelTitle: fb.channelTitle,
+          description: fb.description,
+          durationSeconds: fb.durationSeconds,
+        };
+      }
       const errBody = await res.json().catch(() => null);
       const apiMessage =
         typeof errBody?.error?.message === "string"
@@ -117,6 +217,18 @@ async function fetchYouTubeVideoMetadata(videoId: string, apiKey: string) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+function clampBlockMinutes(raw: unknown, fallback = 25): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.max(5, Math.min(180, Math.round(n)));
+}
+
+function clampBreakMinutes(raw: unknown, fallback = 5): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.max(1, Math.min(60, Math.round(n)));
 }
 
 Deno.serve(async (req) => {
@@ -171,6 +283,38 @@ Deno.serve(async (req) => {
   const action = typeof body.action === "string" ? body.action : "";
 
   try {
+    // 0. Lookup video title & metadata (for Goal title / Study topic auto-detection)
+    if (action === "lookup_metadata") {
+      const rawUrl = typeof body.youtubeUrl === "string" ? body.youtubeUrl : "";
+      const parsedUrl = extractYouTubeVideoId(rawUrl);
+      if (!parsedUrl.ok) {
+        return jsonResponse({ success: false, error: parsedUrl.error }, 400, corsHeaders);
+      }
+
+      const YOUTUBE_API_KEY = Deno.env.get("YOUTUBE_API_KEY");
+      const meta = await fetchYouTubeVideoMetadata(parsedUrl.videoId, YOUTUBE_API_KEY);
+      if (!meta.found) {
+        return jsonResponse(
+          { success: false, error: "Video not found or unavailable on YouTube." },
+          404,
+          corsHeaders,
+        );
+      }
+
+      return jsonResponse(
+        {
+          success: true,
+          videoId: parsedUrl.videoId,
+          canonicalUrl: parsedUrl.canonicalUrl,
+          title: meta.title,
+          channelTitle: meta.channelTitle,
+          durationSeconds: meta.durationSeconds,
+        },
+        200,
+        corsHeaders,
+      );
+    }
+
     // 1. List user's saved Study from Video sessions
     if (action === "list_sessions") {
       const { data, error } = await supa
@@ -193,36 +337,19 @@ Deno.serve(async (req) => {
       );
     }
 
-    // 2. Fetch YouTube Data API metadata & chapters, create or resume session
+    // 2. Fetch YouTube metadata & chapters, divide by user timer duration, and auto-link Active Goal
     if (action === "fetch_and_create") {
       const YOUTUBE_API_KEY = Deno.env.get("YOUTUBE_API_KEY");
-      if (!YOUTUBE_API_KEY) {
-        return jsonResponse(
-          {
-            success: false,
-            error:
-              "YOUTUBE_API_KEY is not configured on the server. Add the secret to fetch YouTube video details.",
-          },
-          503,
-          corsHeaders,
-        );
-      }
-
-      const topic =
-        typeof body.topic === "string" ? body.topic.trim().replace(/\s+/g, " ") : "";
-      if (topic.length < 2 || topic.length > 160) {
-        return jsonResponse(
-          { success: false, error: "Study topic must be between 2 and 160 characters." },
-          400,
-          corsHeaders,
-        );
-      }
-
       const rawUrl = typeof body.youtubeUrl === "string" ? body.youtubeUrl : "";
       const parsedUrl = extractYouTubeVideoId(rawUrl);
       if (!parsedUrl.ok) {
         return jsonResponse({ success: false, error: parsedUrl.error }, 400, corsHeaders);
       }
+
+      const blockDurationMinutes = clampBlockMinutes(body.blockDurationMinutes, 25);
+      const breakMinutes = clampBreakMinutes(body.breakMinutes, 5);
+      const targetBlockSeconds = blockDurationMinutes * 60;
+      const breakSeconds = breakMinutes * 60;
 
       let validGoalId: string | null = null;
       if (typeof body.goalId === "string" && UUID_REGEX.test(body.goalId.trim())) {
@@ -250,26 +377,32 @@ Deno.serve(async (req) => {
         );
       }
 
-      if (meta.durationSeconds <= 0) {
-        return jsonResponse(
-          {
-            success: false,
-            error:
-              "This video does not have a finite duration (for example, an active livestream). Please use a recorded video.",
-          },
-          400,
-          corsHeaders,
-        );
-      }
+      const effectiveDurationSeconds =
+        meta.durationSeconds > 0 ? meta.durationSeconds : targetBlockSeconds;
+
+      const requestedTopic =
+        typeof body.topic === "string" ? body.topic.trim().replace(/\s+/g, " ") : "";
+      const topic = (
+        requestedTopic.length >= 2 ? requestedTopic : meta.title || "YouTube Study"
+      ).slice(0, 160);
 
       const descriptionChapters = parseChaptersFromText(
         meta.description,
-        meta.durationSeconds,
+        effectiveDurationSeconds,
       );
       const hasDescriptionChapters = descriptionChapters.length >= 2;
-      const focusBlocks = hasDescriptionChapters
-        ? groupChaptersIntoFocusBlocks(descriptionChapters)
-        : [];
+
+      const resolvedChapters = hasDescriptionChapters
+        ? descriptionChapters
+        : buildEqualStudyBlocks(effectiveDurationSeconds, targetBlockSeconds);
+      const resolvedChapterSource = hasDescriptionChapters
+        ? "youtube_description"
+        : "equal_blocks";
+      const focusBlocks = groupChaptersIntoFocusBlocks(
+        resolvedChapters,
+        targetBlockSeconds,
+        breakSeconds,
+      );
 
       // Check if user already has saved study progress for this exact YouTube video
       const { data: existing, error: exErr } = await supa
@@ -282,38 +415,84 @@ Deno.serve(async (req) => {
       if (exErr) throw exErr;
 
       if (existing) {
+        const existingGoalId =
+          validGoalId ??
+          (typeof existing.goal_id === "string" && UUID_REGEX.test(existing.goal_id)
+            ? existing.goal_id
+            : null);
+
+        let ensuredGoalId = existingGoalId;
+        if (!ensuredGoalId) {
+          const autoTitle = (
+            topic !== meta.title ? `${topic} — ${meta.title}` : meta.title
+          ).slice(0, 100);
+          const { data: newGoal } = await supa
+            .from("goals")
+            .insert({
+              user_id: callerUserId,
+              title: autoTitle,
+              description: `Study from YouTube: ${parsedUrl.canonicalUrl}`,
+              goal_type: "academic",
+              category: topic.slice(0, 50) || "Video Study",
+              target_value: Math.max(1, focusBlocks.length),
+              current_value: Number(existing.sessions_completed ?? 0),
+              unit: "sessions",
+              status: existing.status === "completed" ? "completed" : "active",
+              priority: "medium",
+              is_public: false,
+              tags: ["youtube-study"],
+            })
+            .select("id")
+            .single();
+          if (newGoal?.id) ensuredGoalId = String(newGoal.id);
+        }
+
         const existingChapters = Array.isArray(existing.chapters)
           ? (existing.chapters as StudyChapter[])
           : [];
-        const shouldAdoptDescriptionChapters =
-          existingChapters.length === 0 && hasDescriptionChapters;
+        const customIntervalRequested = typeof body.blockDurationMinutes === "number";
+        const shouldRebuildBlocks =
+          customIntervalRequested || existingChapters.length === 0;
 
-        const nextChapters = shouldAdoptDescriptionChapters
-          ? descriptionChapters
-          : existingChapters;
-        const nextFocusBlocks = shouldAdoptDescriptionChapters
-          ? focusBlocks
-          : Array.isArray(existing.focus_blocks)
-            ? existing.focus_blocks
-            : [];
-        const nextChapterSource = shouldAdoptDescriptionChapters
-          ? "youtube_description"
-          : existing.chapter_source;
+        let nextChapters = existingChapters;
+        let nextChapterSource = existing.chapter_source;
+        let nextFocusBlocks = Array.isArray(existing.focus_blocks)
+          ? existing.focus_blocks
+          : [];
+
+        if (shouldRebuildBlocks) {
+          if (
+            existing.chapter_source === "manual_pasted" &&
+            existingChapters.length >= 2
+          ) {
+            nextChapters = existingChapters;
+            nextChapterSource = "manual_pasted";
+            nextFocusBlocks = groupChaptersIntoFocusBlocks(
+              existingChapters,
+              targetBlockSeconds,
+              breakSeconds,
+            );
+          } else {
+            nextChapters = resolvedChapters;
+            nextChapterSource = resolvedChapterSource;
+            nextFocusBlocks = focusBlocks;
+          }
+        }
 
         const nextTimerRemaining =
-          shouldAdoptDescriptionChapters && focusBlocks[0]
-            ? focusBlocks[0].focusSeconds
-            : Number(existing.timer_remaining_seconds ?? 1500);
+          shouldRebuildBlocks && nextFocusBlocks[0]
+            ? Math.min(targetBlockSeconds, Number(nextFocusBlocks[0].focusSeconds ?? targetBlockSeconds))
+            : Number(existing.timer_remaining_seconds ?? targetBlockSeconds);
 
         const { data: updatedRow, error: updErr } = await supa
           .from("video_study_sessions")
           .update({
             topic,
-            goal_id: validGoalId ?? existing.goal_id,
+            goal_id: ensuredGoalId,
             youtube_url: parsedUrl.canonicalUrl,
             video_title: meta.title,
             channel_title: meta.channelTitle,
-            video_duration_seconds: meta.durationSeconds,
+            video_duration_seconds: effectiveDurationSeconds,
             chapters: nextChapters,
             focus_blocks: nextFocusBlocks,
             chapter_source: nextChapterSource,
@@ -329,6 +508,14 @@ Deno.serve(async (req) => {
           throw new Error(updErr?.message || "Failed to resume saved video session.");
         }
 
+        if (ensuredGoalId) {
+          await supa
+            .from("goals")
+            .update({ target_value: Math.max(1, nextFocusBlocks.length) })
+            .eq("id", ensuredGoalId)
+            .eq("user_id", callerUserId);
+        }
+
         return jsonResponse(
           {
             success: true,
@@ -341,7 +528,38 @@ Deno.serve(async (req) => {
         );
       }
 
-      const initialTimerRemaining = focusBlocks[0]?.focusSeconds ?? 1500;
+      // Create Active Goal automatically when starting a new Study from Video session
+      if (!validGoalId) {
+        const autoTitle = (
+          topic !== meta.title ? `${topic} — ${meta.title}` : meta.title
+        ).slice(0, 100);
+        const { data: createdGoal } = await supa
+          .from("goals")
+          .insert({
+            user_id: callerUserId,
+            title: autoTitle,
+            description: `Study from YouTube: ${parsedUrl.canonicalUrl}`,
+            goal_type: "academic",
+            category: topic.slice(0, 50) || "Video Study",
+            target_value: Math.max(1, focusBlocks.length),
+            current_value: 0,
+            unit: "sessions",
+            status: "active",
+            priority: "medium",
+            is_public: false,
+            tags: ["youtube-study"],
+          })
+          .select("id")
+          .single();
+        if (createdGoal?.id) {
+          validGoalId = String(createdGoal.id);
+        }
+      }
+
+      const initialTimerRemaining =
+        focusBlocks[0]?.focusSeconds
+          ? Math.min(targetBlockSeconds, focusBlocks[0].focusSeconds)
+          : targetBlockSeconds;
       const { data: insertedRow, error: insErr } = await supa
         .from("video_study_sessions")
         .insert({
@@ -352,9 +570,9 @@ Deno.serve(async (req) => {
           youtube_video_id: parsedUrl.videoId,
           video_title: meta.title,
           channel_title: meta.channelTitle,
-          video_duration_seconds: meta.durationSeconds,
-          chapters: descriptionChapters,
-          chapter_source: hasDescriptionChapters ? "youtube_description" : "none",
+          video_duration_seconds: effectiveDurationSeconds,
+          chapters: resolvedChapters,
+          chapter_source: resolvedChapterSource,
           completed_chapter_ids: [],
           focus_blocks: focusBlocks,
           current_block_index: 0,
@@ -380,7 +598,7 @@ Deno.serve(async (req) => {
         {
           success: true,
           resumedExisting: false,
-          hasChapters: hasDescriptionChapters,
+          hasChapters: resolvedChapters.length > 0,
           session: formatSessionRow(insertedRow as Record<string, unknown>),
         },
         201,
@@ -388,7 +606,7 @@ Deno.serve(async (req) => {
       );
     }
 
-    // 3. Apply student-pasted headings+timestamps OR equal blocks when video has no chapters
+    // 3. Apply student-pasted headings+timestamps OR equal N-minute sections
     if (action === "apply_chapters") {
       const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
       const mode =
@@ -401,6 +619,11 @@ Deno.serve(async (req) => {
           corsHeaders,
         );
       }
+
+      const blockDurationMinutes = clampBlockMinutes(body.blockDurationMinutes, 25);
+      const breakMinutes = clampBreakMinutes(body.breakMinutes, 5);
+      const targetBlockSeconds = blockDurationMinutes * 60;
+      const breakSeconds = breakMinutes * 60;
 
       const { data: sessionRow, error: sErr } = await supa
         .from("video_study_sessions")
@@ -433,11 +656,15 @@ Deno.serve(async (req) => {
           );
         }
       } else {
-        nextChapters = buildEqualStudyBlocks(durationSeconds);
+        nextChapters = buildEqualStudyBlocks(durationSeconds, targetBlockSeconds);
       }
 
-      const focusBlocks = groupChaptersIntoFocusBlocks(nextChapters);
-      const firstBlockFocusSeconds = focusBlocks[0]?.focusSeconds ?? 1500;
+      const focusBlocks = groupChaptersIntoFocusBlocks(
+        nextChapters,
+        targetBlockSeconds,
+        breakSeconds,
+      );
+      const firstBlockFocusSeconds = focusBlocks[0]?.focusSeconds ?? targetBlockSeconds;
 
       const { data: updated, error: updErr } = await supa
         .from("video_study_sessions")
@@ -460,6 +687,14 @@ Deno.serve(async (req) => {
         throw new Error(updErr?.message || "Could not update chapters.");
       }
 
+      if (sessionRow.goal_id) {
+        await supa
+          .from("goals")
+          .update({ target_value: Math.max(1, focusBlocks.length) })
+          .eq("id", sessionRow.goal_id as string)
+          .eq("user_id", callerUserId);
+      }
+
       return jsonResponse(
         {
           success: true,
@@ -470,7 +705,7 @@ Deno.serve(async (req) => {
       );
     }
 
-    // 4. Autosave notes, doubts, checklist, timer state, video position & interruptions
+    // 4. Autosave notes, doubts, checklist, timer state, video position & sync linked Goal
     if (action === "save_progress") {
       const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
       if (!UUID_REGEX.test(sessionId)) {
@@ -598,6 +833,56 @@ Deno.serve(async (req) => {
         .eq("user_id", callerUserId);
 
       if (updErr) throw updErr;
+
+      // Sync linked Goal: stay Active while watching; move to Completed ONLY when video is completed
+      const linkedGoalId =
+        typeof existing.goal_id === "string" && UUID_REGEX.test(existing.goal_id)
+          ? existing.goal_id
+          : null;
+
+      if (linkedGoalId) {
+        if (patch.status === "completed") {
+          const { data: goalRow } = await supa
+            .from("goals")
+            .select("id, target_value")
+            .eq("id", linkedGoalId)
+            .eq("user_id", callerUserId)
+            .maybeSingle();
+
+          if (goalRow?.id) {
+            const targetVal = Math.max(1, Number(goalRow.target_value ?? 1));
+            await supa
+              .from("goals")
+              .update({
+                status: "completed",
+                current_value: targetVal,
+              })
+              .eq("id", linkedGoalId)
+              .eq("user_id", callerUserId);
+
+            const { data: existingCompletion } = await supa
+              .from("goal_completions")
+              .select("id")
+              .eq("goal_id", linkedGoalId)
+              .eq("user_id", callerUserId)
+              .maybeSingle();
+
+            if (!existingCompletion) {
+              await supa.from("goal_completions").insert({
+                goal_id: linkedGoalId,
+                user_id: callerUserId,
+                completed_with_timer: true,
+              });
+            }
+          }
+        } else if (typeof patch.sessions_completed === "number") {
+          await supa
+            .from("goals")
+            .update({ current_value: patch.sessions_completed })
+            .eq("id", linkedGoalId)
+            .eq("user_id", callerUserId);
+        }
+      }
 
       return jsonResponse(
         { success: true, savedAt: new Date().toISOString() },

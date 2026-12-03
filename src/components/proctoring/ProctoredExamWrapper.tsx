@@ -9,12 +9,14 @@ import { formatDuration } from "@/lib/quizzes";
 import {
   AlertTriangle,
   ArrowLeft,
+  Camera,
   CheckCircle2,
   Clock,
   Eye,
   Loader2,
   Lock,
   Maximize2,
+  Mic,
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
@@ -289,6 +291,91 @@ export function ProctoredExamWrapper({
   const skipNextAutosaveRef = useRef<boolean>(true);
   const eventInFlightRef = useRef<boolean>(false);
 
+  // Live camera & microphone proctoring state
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const micTimerRef = useRef<number | null>(null);
+  const [avStatus, setAvStatus] = useState<"idle" | "active" | "denied" | "unsupported">("idle");
+  const [micLevel, setMicLevel] = useState(0);
+
+  const stopCameraAndMic = useCallback(() => {
+    if (micTimerRef.current !== null) {
+      window.clearInterval(micTimerRef.current);
+      micTimerRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+    if (previewVideoRef.current) {
+      previewVideoRef.current.srcObject = null;
+    }
+    setMicLevel(0);
+    setAvStatus("idle");
+  }, []);
+
+  const startCameraAndMic = useCallback(async () => {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setAvStatus("unsupported");
+      return false;
+    }
+    try {
+      stopCameraAndMic();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user", width: { ideal: 320 }, height: { ideal: 240 } },
+        audio: true,
+      });
+      mediaStreamRef.current = stream;
+      setAvStatus("active");
+
+      if (previewVideoRef.current) {
+        previewVideoRef.current.srcObject = stream;
+      }
+
+      if (stream.getAudioTracks().length > 0 && typeof AudioContext !== "undefined") {
+        try {
+          const ctx = new AudioContext();
+          audioCtxRef.current = ctx;
+          const source = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 256;
+          source.connect(analyser);
+          const dataArray = new Uint8Array(analyser.frequencyBinCount);
+          micTimerRef.current = window.setInterval(() => {
+            analyser.getByteFrequencyData(dataArray);
+            let sum = 0;
+            for (let i = 0; i < dataArray.length; i += 1) sum += dataArray[i];
+            const avg = sum / Math.max(1, dataArray.length);
+            setMicLevel(Math.min(100, Math.round((avg / 128) * 100)));
+          }, 200);
+        } catch {
+          // AudioContext optional for level visualization
+        }
+      }
+      return true;
+    } catch {
+      setAvStatus("denied");
+      return false;
+    }
+  }, [stopCameraAndMic]);
+
+  useEffect(() => {
+    if (avStatus === "active" && previewVideoRef.current && mediaStreamRef.current) {
+      previewVideoRef.current.srcObject = mediaStreamRef.current;
+    }
+  }, [avStatus, session, needsFullscreenReentry]);
+
+  useEffect(() => {
+    return () => {
+      stopCameraAndMic();
+    };
+  }, [stopCameraAndMic]);
+
   const effectivePreviewMinutes = Math.round(
     (typeof timeLimitSeconds === "number" && timeLimitSeconds >= 30
       ? timeLimitSeconds
@@ -359,12 +446,13 @@ export function ProctoredExamWrapper({
     };
   }, [quizId, isSignedIn, invokeFunction, onRestoreAnswers, onRestoreMarked, onRestoreSectionElapsed]);
 
-  // Exit fullscreen automatically once quiz completes
+  // Exit fullscreen and stop camera/mic automatically once quiz completes
   useEffect(() => {
     if (isCompleted) {
+      stopCameraAndMic();
       void exitExamFullscreen();
     }
-  }, [isCompleted]);
+  }, [isCompleted, stopCameraAndMic]);
 
   // Server-authoritative countdown timer
   useEffect(() => {
@@ -502,6 +590,7 @@ export function ProctoredExamWrapper({
           suppressProctorUntilRef.current = Date.now() + 2500;
           setExpiredNotice(data.error || "Exam time has ended. Late answers are rejected.");
           setSession(null);
+          stopCameraAndMic();
           void exitExamFullscreen();
           return;
         }
@@ -510,6 +599,7 @@ export function ProctoredExamWrapper({
 
         if (data.autoSubmitted && data.submission) {
           suppressProctorUntilRef.current = Date.now() + 2500;
+          stopCameraAndMic();
           void exitExamFullscreen();
           setWarningBanner(null);
           onAutoViolationSubmit(data.submission);
@@ -626,6 +716,10 @@ export function ProctoredExamWrapper({
         return;
       }
     }
+
+    // Request camera video + microphone audio capture right after fullscreen gesture
+    suppressProctorUntilRef.current = Date.now() + 2500;
+    await startCameraAndMic();
 
     setStarting(true);
     try {
@@ -795,13 +889,13 @@ export function ProctoredExamWrapper({
                 autosaved answers; late answers after the deadline are rejected.
               </li>
               <li>
-                No camera, microphone, or screen recording is used.
+                Live <span className="font-medium text-foreground">camera video and microphone audio</span>{" "}
+                capture activates automatically alongside full-screen mode during your attempt.
               </li>
             </ul>
             <p className="text-xs text-muted-foreground pt-2 border-t border-border">
-              <span className="font-medium text-foreground">Honest note:</span> A website can detect
-              these browser events and log them with server time, but it cannot block other
-              devices, second screens, or separate apps.
+              <span className="font-medium text-foreground">Privacy note:</span> Camera and mic feeds
+              stay strictly local in your live proctoring preview and stop immediately when you submit or exit.
             </p>
           </div>
 
@@ -892,6 +986,40 @@ export function ProctoredExamWrapper({
             </div>
 
             <div className="flex flex-wrap items-center gap-3 tabular-nums">
+              {avStatus === "active" ? (
+                <div className="flex items-center gap-2 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-1">
+                  <video
+                    ref={previewVideoRef}
+                    muted
+                    autoPlay
+                    playsInline
+                    className="h-7 w-10 rounded object-cover bg-black"
+                  />
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                    <Camera className="h-3 w-3" /> Cam On
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                    <Mic className="h-3 w-3" />
+                    <span className="inline-block w-8 h-1.5 rounded-full bg-emerald-950/30 overflow-hidden">
+                      <span
+                        className="block h-full bg-emerald-500 transition-all duration-150"
+                        style={{ width: `${Math.max(12, micLevel)}%` }}
+                      />
+                    </span>
+                  </span>
+                </div>
+              ) : avStatus === "denied" ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void startCameraAndMic()}
+                  className="h-7 px-2 text-[11px] gap-1 text-amber-600 dark:text-amber-400 border-amber-500/40"
+                >
+                  <Camera className="h-3 w-3" /> Enable Cam &amp; Mic
+                </Button>
+              ) : null}
+
               <span
                 className={
                   session.violationCount > 0
