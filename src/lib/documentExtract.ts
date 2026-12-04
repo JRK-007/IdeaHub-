@@ -11,9 +11,12 @@ export interface ExtractedChatDocument {
 
 const TEXT_EXTENSIONS = new Set(["txt", "md", "markdown", "csv", "json", "log", "py", "js", "ts", "html", "css"]);
 
-export async function extractDocumentForChat(file: File): Promise<ExtractedChatDocument> {
-  if (file.size > 8 * 1024 * 1024) {
-    throw new Error("Please upload documents smaller than 8 MB.");
+export async function extractDocumentForChat(
+  file: File,
+  authToken?: string | null,
+): Promise<ExtractedChatDocument> {
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error("Please upload documents smaller than 10 MB.");
   }
 
   const name = file.name || "document";
@@ -32,11 +35,35 @@ export async function extractDocumentForChat(file: File): Promise<ExtractedChatD
     if (!base64Data) {
       throw new Error("Could not encode PDF file.");
     }
+
+    let textContent: string | undefined;
+    if (authToken) {
+      try {
+        const res = await fetch("/api/documents/extract-pdf", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({ fileBase64: base64Data }),
+        });
+        if (res.ok) {
+          const payload = (await res.json().catch(() => ({}))) as { text?: string };
+          if (typeof payload.text === "string" && payload.text.trim()) {
+            textContent = payload.text.trim().slice(0, 35000);
+          }
+        }
+      } catch {
+        // Keep base64Data for direct multimodal processing when available
+      }
+    }
+
     return {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       name,
       mimeType: "application/pdf",
       sizeBytes: file.size,
+      textContent,
       base64Data,
     };
   }

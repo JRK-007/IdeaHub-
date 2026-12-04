@@ -2,7 +2,17 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { History, RotateCcw, RefreshCw, Loader2, FileText } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { History, RotateCcw, RefreshCw, Loader2, FileText, Trash2 } from "lucide-react";
 import { useToast } from "@/components/ui/use-toast";
 import { useClerkSupabase } from "@/hooks/useClerkSupabase";
 import { useQueryClient } from "@tanstack/react-query";
@@ -32,14 +42,18 @@ type HistoryRow = {
 
 export function ResumeImportHistory({
   userId,
+  refreshSignal = 0,
   onProfileChanged,
 }: {
   userId: string;
+  refreshSignal?: number;
   onProfileChanged?: () => void;
 }) {
   const [rows, setRows] = useState<HistoryRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [actingId, setActingId] = useState<string | null>(null);
+  const [rollbackTarget, setRollbackTarget] = useState<HistoryRow | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<HistoryRow | null>(null);
   const { toast } = useToast();
   const { invokeFunction } = useClerkSupabase();
   const queryClient = useQueryClient();
@@ -61,9 +75,9 @@ export function ResumeImportHistory({
   };
 
   useEffect(() => {
-    if (userId) load();
+    if (userId) void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId]);
+  }, [userId, refreshSignal]);
 
   const reapply = async (row: HistoryRow) => {
     setActingId(row.id);
@@ -76,7 +90,7 @@ export function ResumeImportHistory({
       toast({ title: "Re-applied resume import", description: row.file_name ?? "Previous import" });
       onProfileChanged?.();
       queryClient.invalidateQueries();
-      load();
+      void load();
     } catch (e: unknown) {
       toast({
         title: "Could not re-apply",
@@ -88,12 +102,12 @@ export function ResumeImportHistory({
     }
   };
 
-  const rollback = async (row: HistoryRow) => {
+  const handleConfirmRollback = async () => {
+    const row = rollbackTarget;
+    if (!row) return;
+    setRollbackTarget(null);
     if (!row.snapshot_before) {
       toast({ title: "No snapshot", description: "This import has no prior state to restore.", variant: "destructive" });
-      return;
-    }
-    if (!window.confirm("Roll back your profile to the state before this import? This overwrites current values in the affected fields.")) {
       return;
     }
     setActingId(row.id);
@@ -126,10 +140,61 @@ export function ResumeImportHistory({
       toast({ title: "Profile rolled back", description: "Restored to state before this import." });
       onProfileChanged?.();
       queryClient.invalidateQueries();
-      load();
+      void load();
     } catch (e: unknown) {
       toast({
         title: "Rollback failed",
+        description: e instanceof Error ? e.message : String(e),
+        variant: "destructive",
+      });
+    } finally {
+      setActingId(null);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    const row = deleteTarget;
+    if (!row) return;
+    setDeleteTarget(null);
+    setActingId(row.id);
+    try {
+      if (row.resume_url && !/^https?:\/\//i.test(row.resume_url)) {
+        await supabase.storage.from("resumes").remove([row.resume_url]);
+        const { data: prof } = await supabase
+          .from("profiles")
+          .select("resume_url")
+          .eq("user_id", userId)
+          .maybeSingle();
+        if (prof?.resume_url === row.resume_url) {
+          await supabase
+            .from("profiles")
+            .update({ resume_url: null })
+            .eq("user_id", userId);
+          await supabase
+            .from("resume_reports")
+            .delete()
+            .eq("user_id", userId);
+        }
+      }
+
+      const { error } = await supabase
+        .from("resume_import_history" as never)
+        .delete()
+        .eq("id", row.id)
+        .eq("user_id", userId);
+
+      if (error) throw error;
+
+      setRows((prev) => prev.filter((item) => item.id !== row.id));
+      toast({
+        title: "Resume entry deleted",
+        description: row.file_name ? `Removed ${row.file_name} from your history.` : "Removed resume entry.",
+      });
+      onProfileChanged?.();
+      queryClient.invalidateQueries();
+    } catch (e: unknown) {
+      toast({
+        title: "Could not delete resume entry",
         description: e instanceof Error ? e.message : String(e),
         variant: "destructive",
       });
@@ -198,9 +263,28 @@ export function ResumeImportHistory({
                       size="sm"
                       className="h-7 text-xs"
                       disabled={actingId === r.id}
-                      onClick={() => rollback(r)}
+                      onClick={() => {
+                        if (!r.snapshot_before) {
+                          toast({
+                            title: "No snapshot",
+                            description: "This import has no prior state to restore.",
+                            variant: "destructive",
+                          });
+                          return;
+                        }
+                        setRollbackTarget(r);
+                      }}
                     >
                       <RotateCcw className="h-3 w-3 mr-1" /> Rollback
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 text-xs text-destructive hover:text-destructive hover:bg-destructive/10"
+                      disabled={actingId === r.id}
+                      onClick={() => setDeleteTarget(r)}
+                    >
+                      <Trash2 className="h-3 w-3 mr-1" /> Delete
                     </Button>
                   </div>
                 </div>
@@ -209,6 +293,47 @@ export function ResumeImportHistory({
           })}
         </ul>
       )}
+
+      <AlertDialog open={Boolean(rollbackTarget)} onOpenChange={(open) => !open && setRollbackTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Roll back to previous profile state?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This will restore your profile fields to how they looked right before{" "}
+              <span className="font-medium text-foreground">{rollbackTarget?.file_name ?? "this resume"}</span>{" "}
+              was applied.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void handleConfirmRollback()}>
+              Roll back profile
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete resume record?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This deletes <span className="font-medium text-foreground">{deleteTarget?.file_name ?? "this resume"}</span>{" "}
+              from your resume import history and removes its stored file if active.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => void handleConfirmDelete()}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              Delete resume
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
+

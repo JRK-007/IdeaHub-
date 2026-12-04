@@ -455,7 +455,8 @@ const MeetRoom = () => {
   const [copiedCode, setCopiedCode] = useState(false);
   const [joinedCommunities, setJoinedCommunities] = useState<CommunityOption[]>([]);
   const [loadingCommunities, setLoadingCommunities] = useState(false);
-  const [selectedCommunityId, setSelectedCommunityId] = useState("");
+  const preselectCommunityId = searchParams.get("community") || "";
+  const [selectedCommunityId, setSelectedCommunityId] = useState(preselectCommunityId);
   const [creatingLobbyRoom, setCreatingLobbyRoom] = useState(false);
 
   // Community-scoped room access check
@@ -973,7 +974,7 @@ const MeetRoom = () => {
     ],
   );
 
-  // Load user's active communities for community-scoped room creation
+  // Load user's active communities/groups using flat queries (matches MyCommunities)
   useEffect(() => {
     if (!isLoaded || !isSignedIn || !userId || !tokenReady) return;
     let active = true;
@@ -982,40 +983,68 @@ const MeetRoom = () => {
     (async () => {
       try {
         const [ownedRes, memberRes] = await Promise.all([
-          supabase
-            .from("communities")
-            .select("id, name, is_hidden")
-            .eq("admin_user_id", userId),
-          supabase
-            .from("community_members")
-            .select("community_id, communities(id, name, is_hidden)")
-            .eq("user_id", userId),
+          supabase.from("communities").select("id, name, is_hidden").eq("admin_user_id", userId),
+          supabase.from("community_members").select("community_id").eq("user_id", userId),
         ]);
 
-        if (!active) return;
+        let ownedRows = ownedRes.data as Array<{ id: string; name: string; is_hidden?: boolean | null }> | null;
+        if (ownedRes.error) {
+          const retryOwned = await supabase
+            .from("communities")
+            .select("id, name")
+            .eq("admin_user_id", userId);
+          ownedRows = (retryOwned.data ?? []).map((r) => ({ ...r, is_hidden: false }));
+        }
+        const memberRows = memberRes.data;
 
         const map = new Map<string, CommunityOption>();
-        for (const c of ownedRes.data ?? []) {
+        for (const c of ownedRows ?? []) {
           if (c && !c.is_hidden) {
             map.set(c.id, { id: c.id, name: c.name });
           }
         }
-        for (const row of memberRes.data ?? []) {
-          const comm = row.communities as unknown as {
-            id?: string;
-            name?: string;
-            is_hidden?: boolean | null;
-          } | null;
-          if (comm?.id && comm.name && !comm.is_hidden) {
-            map.set(comm.id, { id: comm.id, name: comm.name });
+
+        const memberIds = Array.from(
+          new Set(
+            (memberRows ?? [])
+              .map((m) => m.community_id)
+              .filter((cid): cid is string => Boolean(cid) && !map.has(cid)),
+          ),
+        );
+
+        if (memberIds.length > 0) {
+          const { data: initialMemberComms, error: commsErr } = await supabase
+            .from("communities")
+            .select("id, name, is_hidden")
+            .in("id", memberIds);
+
+          let memberComms = initialMemberComms;
+          if (commsErr) {
+            const retry = await supabase
+              .from("communities")
+              .select("id, name")
+              .in("id", memberIds);
+            memberComms = (retry.data ?? []).map((r) => ({ ...r, is_hidden: false }));
+          }
+
+          for (const c of memberComms ?? []) {
+            if (c?.id && c.name && !c.is_hidden) {
+              map.set(c.id, { id: c.id, name: c.name });
+            }
           }
         }
 
+        if (!active) return;
+
         const list = Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
         setJoinedCommunities(list);
-        setSelectedCommunityId((prev) =>
-          prev && list.some((c) => c.id === prev) ? prev : (list[0]?.id ?? ""),
-        );
+        setSelectedCommunityId((prev) => {
+          if (preselectCommunityId && list.some((c) => c.id === preselectCommunityId)) {
+            return preselectCommunityId;
+          }
+          if (prev && list.some((c) => c.id === prev)) return prev;
+          return list[0]?.id ?? "";
+        });
       } finally {
         if (active) setLoadingCommunities(false);
       }
@@ -1024,7 +1053,7 @@ const MeetRoom = () => {
     return () => {
       active = false;
     };
-  }, [isLoaded, isSignedIn, userId, tokenReady]);
+  }, [isLoaded, isSignedIn, userId, tokenReady, preselectCommunityId]);
 
   // Verify room belongs to an active community the user is a member of
   useEffect(() => {
@@ -1044,7 +1073,7 @@ const MeetRoom = () => {
     (async () => {
       const { data, error } = await supabase
         .from("meet_rooms")
-        .select("id, community_id, title, call_type, created_by, communities(name)")
+        .select("id, community_id, title, call_type, created_by")
         .eq("id", cleanRoomCode)
         .maybeSingle();
 
@@ -1067,7 +1096,18 @@ const MeetRoom = () => {
         return;
       }
 
-      const commName = (data.communities as { name?: string } | null)?.name ?? null;
+      let commName: string | null = null;
+      if (data.community_id) {
+        const { data: commRow } = await supabase
+          .from("communities")
+          .select("name")
+          .eq("id", data.community_id)
+          .maybeSingle();
+        commName = commRow?.name ?? null;
+      }
+
+      if (!active) return;
+
       const callTypeValue = data.call_type === "audio" ? "audio" : "video";
       setRoomMeta({
         id: data.id,
@@ -1783,20 +1823,39 @@ const MeetRoom = () => {
       setCreatingLobbyRoom(true);
       try {
         const code = generateMeetRoomCode(chosenCommunity.id);
-        const { error } = await supabase.rpc("create_community_meet_room", {
+        const roomTitle = `${chosenCommunity.name} Meet`.slice(0, 140);
+        let { error } = await supabase.rpc("create_community_meet_room", {
           p_room_id: code,
           p_community_id: chosenCommunity.id,
-          p_title: `${chosenCommunity.name} Meet`.slice(0, 140),
+          p_title: roomTitle,
           p_call_type: "video",
         });
+
+        if (error && (error.code === "PGRST202" || error.code === "42883") && userId) {
+          const direct = await supabase.from("meet_rooms").upsert({
+            id: code,
+            community_id: chosenCommunity.id,
+            title: roomTitle,
+            call_type: "video",
+            created_by: userId,
+          } as never);
+          error = direct.error;
+        }
+
         if (error && !isMissingRelationError(error)) {
           throw error;
         }
         navigate(`/meet/${code}`);
       } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : typeof (err as { message?: unknown })?.message === "string"
+              ? String((err as { message: string }).message)
+              : "Please try again.";
         toast({
           title: "Could not start IdeaHub Meet",
-          description: err instanceof Error ? err.message : "Please try again.",
+          description: msg,
           variant: "destructive",
         });
       } finally {

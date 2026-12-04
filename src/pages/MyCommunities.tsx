@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/components/ui/use-toast';
 import { useUser } from '@clerk/react';
 import { supabase } from '@/integrations/supabase/client';
-import { Users, Crown, Settings, Plus, Trash2, Flag } from 'lucide-react';
+import { Users, Crown, Settings, Plus, Trash2, Flag, Video } from 'lucide-react';
 import CommunitySettingsDialog from '@/components/CommunitySettingsDialog';
 import CreateCommunityDialog from '@/components/CreateCommunityDialog';
 import { ReportDialog, type ReportTarget } from '@/components/safety/ReportDialog';
@@ -350,16 +350,24 @@ const MyCommunities = () => {
                       {community.description}
                     </p>
                     
-                    <div className="flex items-center justify-between text-sm">
+                    <div className="flex items-center justify-between text-sm gap-2">
                       <span className="text-muted-foreground flex items-center gap-1">
                         <Users className="w-4 h-4" />
                         {community.member_count} members
                       </span>
-                      <Link to={`/community/${community.id}`}>
-                        <Button size="sm" variant="outline" className="hover:scale-110 transition-transform">
-                          View
-                        </Button>
-                      </Link>
+                      <div className="flex items-center gap-2">
+                        <Link to={`/meet?community=${encodeURIComponent(community.id)}`}>
+                          <Button size="sm" variant="secondary" className="gap-1.5">
+                            <Video className="w-3.5 h-3.5 text-emerald-500" />
+                            Meet
+                          </Button>
+                        </Link>
+                        <Link to={`/community/${community.id}`}>
+                          <Button size="sm" variant="outline" className="hover:scale-110 transition-transform">
+                            View
+                          </Button>
+                        </Link>
+                      </div>
                     </div>
                   </Card>
                 );

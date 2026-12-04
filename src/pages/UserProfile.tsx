@@ -181,9 +181,18 @@ const UserProfile = () => {
     };
   }, [userId, user?.id, isLoaded, isSignedIn, tokenReady, fetchUserFollowCounts]);
 
+  const extractErrMsg = (err: unknown, fallback: string) => {
+    if (err instanceof Error && err.message.trim()) return err.message.trim();
+    if (err && typeof err === "object") {
+      const m = (err as { message?: unknown }).message;
+      if (typeof m === "string" && m.trim()) return m.trim();
+    }
+    return fallback;
+  };
+
   const handleSendChatRequest = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!userId) return;
+    if (!userId || !user?.id) return;
     if (schemaMissing) {
       setChatRequestOpen(false);
       navigate("/messages");
@@ -191,11 +200,57 @@ const UserProfile = () => {
     }
     setChatRequestBusy(true);
     try {
-      const note = chatRequestNote.trim();
-      const { data, error } = await supabase.rpc("get_or_create_direct_conversation", {
+      const note = chatRequestNote.trim() || null;
+      let { data, error } = await supabase.rpc("get_or_create_direct_conversation", {
         p_other_user_id: userId,
-        p_request_note: note || undefined,
+        p_request_note: note,
       });
+      if (error && (error.code === "PGRST202" || error.code === "42883")) {
+        const retry = await supabase.rpc("get_or_create_direct_conversation", {
+          p_other_user_id: userId,
+        });
+        data = retry.data;
+        error = retry.error;
+      }
+      if (
+        error &&
+        (error.code === "PGRST203" ||
+          error.code === "PGRST202" ||
+          error.code === "42883" ||
+          (error.message ?? "").includes("Could not choose the best candidate"))
+      ) {
+        const minId = user.id < userId ? user.id : userId;
+        const maxId = user.id < userId ? userId : user.id;
+        const pair = `${minId}:${maxId}`;
+        const existing = await supabase
+          .from("direct_conversations")
+          .select("id, status, requested_by")
+          .eq("participant_pair", pair)
+          .maybeSingle();
+        if (existing.data) {
+          data = existing.data as never;
+          error = null;
+        } else {
+          const inserted = await supabase
+            .from("direct_conversations")
+            .insert({
+              participant_a: minId,
+              participant_b: maxId,
+              participant_pair: pair,
+              status: viewerIsAdmin ? "accepted" : "pending",
+              accepted_at: viewerIsAdmin ? new Date().toISOString() : null,
+              requested_by: user.id,
+              request_note: note,
+              last_message_text: note || (viewerIsAdmin ? "Official thread opened" : "Chat request sent"),
+              last_message_sender_id: user.id,
+              last_message_at: new Date().toISOString(),
+            } as never)
+            .select("id, status, requested_by")
+            .single();
+          data = inserted.data as never;
+          error = inserted.error;
+        }
+      }
       if (error) throw error;
       if (data) {
         setChatConvo({
@@ -210,7 +265,7 @@ const UserProfile = () => {
     } catch (err) {
       toast({
         title: "Could not send chat request",
-        description: err instanceof Error ? err.message : "Please try again.",
+        description: extractErrMsg(err, "Please try again."),
         variant: "destructive",
       });
     } finally {
@@ -243,7 +298,7 @@ const UserProfile = () => {
     } catch (err) {
       toast({
         title: "Could not update chat request",
-        description: err instanceof Error ? err.message : "Please try again.",
+        description: extractErrMsg(err, "Please try again."),
         variant: "destructive",
       });
     } finally {

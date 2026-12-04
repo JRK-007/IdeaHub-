@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { useUser } from "@clerk/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -82,6 +83,7 @@ export function ScheduleMeetingDialog({
   onCreateMeeting,
 }: ScheduleMeetingDialogProps) {
   const navigate = useNavigate();
+  const { user } = useUser();
   const {
     accepted: guidelinesAccepted,
     gateOpen,
@@ -141,34 +143,80 @@ export function ScheduleMeetingDialog({
 
       if (!active) return;
 
-      if (error) {
-        if (isMissingRelationError(error)) {
-          setSchemaMissing(true);
-          setSharedCommunities([]);
-          setSelectedCommunityId("");
-        } else {
-          setErrorMsg(error.message || "Could not verify shared communities.");
-          setSharedCommunities([]);
-          setSelectedCommunityId("");
-        }
+      if (!error) {
+        const list: SharedCommunityOption[] = Array.isArray(data)
+          ? data.map((row) => ({ id: row.id, name: row.name }))
+          : [];
+        setSharedCommunities(list);
+        setSelectedCommunityId((prev) =>
+          prev && list.some((c) => c.id === prev) ? prev : (list[0]?.id ?? ""),
+        );
         setLoadingCommunities(false);
         return;
       }
 
-      const list: SharedCommunityOption[] = Array.isArray(data)
-        ? data.map((row) => ({ id: row.id, name: row.name }))
-        : [];
-      setSharedCommunities(list);
-      setSelectedCommunityId((prev) =>
-        prev && list.some((c) => c.id === prev) ? prev : (list[0]?.id ?? ""),
-      );
+      // Flat query fallback if RPC is unavailable
+      if (user?.id) {
+        const [myMemberRes, otherMemberRes, ownedRes] = await Promise.all([
+          supabase.from("community_members").select("community_id").eq("user_id", user.id),
+          supabase.from("community_members").select("community_id").eq("user_id", recipientUserId),
+          supabase
+            .from("communities")
+            .select("id, name, admin_user_id")
+            .in("admin_user_id", [user.id, recipientUserId]),
+        ]);
+
+        if (!active) return;
+
+        const mySet = new Set((myMemberRes.data ?? []).map((r) => r.community_id));
+        const otherSet = new Set((otherMemberRes.data ?? []).map((r) => r.community_id));
+        for (const c of ownedRes.data ?? []) {
+          if (c.admin_user_id === user.id) mySet.add(c.id);
+          if (c.admin_user_id === recipientUserId) otherSet.add(c.id);
+        }
+
+        const sharedIds = Array.from(mySet).filter((cid) => otherSet.has(cid));
+        if (sharedIds.length > 0) {
+          const { data: comms } = await supabase
+            .from("communities")
+            .select("id, name")
+            .in("id", sharedIds);
+          if (!active) return;
+          const list = (comms ?? [])
+            .map((c) => ({ id: c.id, name: c.name }))
+            .sort((a, b) => a.name.localeCompare(b.name));
+          setSharedCommunities(list);
+          setSelectedCommunityId((prev) =>
+            prev && list.some((c) => c.id === prev) ? prev : (list[0]?.id ?? ""),
+          );
+          setLoadingCommunities(false);
+          return;
+        }
+
+        if (!myMemberRes.error && !otherMemberRes.error) {
+          setSharedCommunities([]);
+          setSelectedCommunityId("");
+          setLoadingCommunities(false);
+          return;
+        }
+      }
+
+      if (isMissingRelationError(error)) {
+        setSchemaMissing(true);
+        setSharedCommunities([]);
+        setSelectedCommunityId("");
+      } else {
+        setErrorMsg(error.message || "Could not verify shared communities.");
+        setSharedCommunities([]);
+        setSelectedCommunityId("");
+      }
       setLoadingCommunities(false);
     })();
 
     return () => {
       active = false;
     };
-  }, [open, recipientUserId]);
+  }, [open, recipientUserId, user?.id]);
 
   const handleCopyLink = async () => {
     if (!roomUrl.trim()) return;
@@ -192,12 +240,22 @@ export function ScheduleMeetingDialog({
     try {
       if (!schemaMissing && selectedCommunity) {
         const roomCode = extractMeetCodeFromUrl(cleanUrl, conversationId);
-        const { error: roomError } = await supabase.rpc("create_community_meet_room", {
+        let { error: roomError } = await supabase.rpc("create_community_meet_room", {
           p_room_id: roomCode,
           p_community_id: selectedCommunity.id,
           p_title: cleanTitle.slice(0, 140),
           p_call_type: callType,
         });
+        if (roomError && (roomError.code === "PGRST202" || roomError.code === "42883") && user?.id) {
+          const direct = await supabase.from("meet_rooms").upsert({
+            id: roomCode,
+            community_id: selectedCommunity.id,
+            title: cleanTitle.slice(0, 140),
+            call_type: callType,
+            created_by: user.id,
+          } as never);
+          roomError = direct.error;
+        }
         if (roomError && !isMissingRelationError(roomError)) {
           setErrorMsg(roomError.message || "Could not create community meeting room.");
           return;

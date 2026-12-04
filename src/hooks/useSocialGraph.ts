@@ -248,9 +248,13 @@ export function useSocialGraph() {
             description: "Apply the social migration in Connect & Q&A to enable following.",
           });
         } else {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : typedErr?.message || "Please try again.";
           toast({
             title: "Could not update follow status",
-            description: err instanceof Error ? err.message : "Please try again.",
+            description: msg,
             variant: "destructive",
           });
         }

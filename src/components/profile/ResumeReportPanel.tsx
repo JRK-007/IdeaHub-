@@ -205,12 +205,17 @@ export function ResumeReportPanel({
   );
 
   useEffect(() => {
+    if (!resumeUrl) {
+      setReport(null);
+      setErrorMessage(null);
+      return;
+    }
     if (uploadSignal > 0 && resumeUrl) {
       void runAnalysis({ silent: true });
     }
-    // Only auto-refresh when a new resume finishes uploading
+    // Only auto-refresh when a new resume finishes uploading or is removed
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uploadSignal]);
+  }, [uploadSignal, resumeUrl]);
 
   const requestAiComments = async () => {
     if (!report) {

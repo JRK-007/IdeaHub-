@@ -125,6 +125,26 @@ function normalizeMime(mime: string): string {
   return mime.split(";")[0].trim().toLowerCase();
 }
 
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message.trim()) return err.message.trim();
+  if (err && typeof err === "object") {
+    const obj = err as {
+      message?: unknown;
+      details?: unknown;
+      hint?: unknown;
+      error_description?: unknown;
+    };
+    const msg =
+      typeof obj.message === "string" && obj.message.trim()
+        ? obj.message.trim()
+        : typeof obj.error_description === "string" && obj.error_description.trim()
+          ? obj.error_description.trim()
+          : "";
+    if (msg) return msg;
+  }
+  return fallback;
+}
+
 function sanitizeDocumentName(rawName: string): string {
   const cleaned = rawName.replace(/[^\w.\- ()]/g, "_").trim();
   return cleaned.slice(0, 180) || "document";
@@ -641,13 +661,80 @@ export function useDirectMessages(
           return null;
         }
 
-        const args = requestNote?.trim()
-          ? { p_other_user_id: otherUserId, p_request_note: requestNote.trim().slice(0, 280) }
-          : { p_other_user_id: otherUserId };
-        const { data, error: rpcErr } = await supabase.rpc(
+        const noteVal = requestNote?.trim().slice(0, 280) || null;
+        // Always pass p_request_note explicitly (even null) to avoid Postgres PGRST203 overload ambiguity
+        let { data, error: rpcErr } = await supabase.rpc(
           "get_or_create_direct_conversation",
-          args,
+          { p_other_user_id: otherUserId, p_request_note: noteVal },
         );
+
+        // Fallback if remote schema only defines the 1-arg signature
+        if (rpcErr && (rpcErr.code === "PGRST202" || rpcErr.code === "42883")) {
+          const retry = await supabase.rpc("get_or_create_direct_conversation", {
+            p_other_user_id: otherUserId,
+          });
+          data = retry.data;
+          rpcErr = retry.error;
+        }
+
+        // Direct table fallback if RPC fails due to signature/overload mismatch
+        if (
+          rpcErr &&
+          (rpcErr.code === "PGRST203" ||
+            rpcErr.code === "PGRST202" ||
+            rpcErr.code === "42883" ||
+            (rpcErr.message ?? "").includes("Could not choose the best candidate"))
+        ) {
+          const minId = userId < otherUserId ? userId : otherUserId;
+          const maxId = userId < otherUserId ? otherUserId : userId;
+          const pair = `${minId}:${maxId}`;
+          const { data: existingRow } = await supabase
+            .from("direct_conversations")
+            .select(CONVO_SELECT)
+            .eq("participant_pair", pair)
+            .maybeSingle();
+
+          if (existingRow) {
+            data = existingRow as never;
+            rpcErr = null;
+          } else {
+            const { data: insertedRow, error: insErr } = await supabase
+              .from("direct_conversations")
+              .insert({
+                participant_a: minId,
+                participant_b: maxId,
+                participant_pair: pair,
+                status: viewerIsAdmin ? "accepted" : "pending",
+                accepted_at: viewerIsAdmin ? new Date().toISOString() : null,
+                requested_by: userId,
+                request_note: noteVal,
+                last_message_text:
+                  noteVal || (viewerIsAdmin ? "Official IdeaHub+ thread opened" : "Chat request sent"),
+                last_message_sender_id: userId,
+                last_message_at: new Date().toISOString(),
+              } as never)
+              .select(CONVO_SELECT)
+              .single();
+
+            if (!insErr && insertedRow) {
+              data = insertedRow as never;
+              rpcErr = null;
+            } else if (insErr?.code === "23505") {
+              const { data: refetchRow } = await supabase
+                .from("direct_conversations")
+                .select(CONVO_SELECT)
+                .eq("participant_pair", pair)
+                .maybeSingle();
+              if (refetchRow) {
+                data = refetchRow as never;
+                rpcErr = null;
+              }
+            } else if (insErr) {
+              rpcErr = insErr;
+            }
+          }
+        }
+
         if (rpcErr) throw rpcErr;
         if (!data) return null;
 
@@ -662,13 +749,13 @@ export function useDirectMessages(
         }
         toast({
           title: "Cannot open conversation",
-          description: err instanceof Error ? err.message : "Messaging is unavailable right now.",
+          description: extractErrorMessage(err, "Messaging is unavailable right now."),
           variant: "destructive",
         });
         return null;
       }
     },
-    [userId, tokenReady, schemaMissing, profilesMap, upsertLocalConversation, toast],
+    [userId, tokenReady, schemaMissing, profilesMap, viewerIsAdmin, upsertLocalConversation, toast],
   );
 
   const respondToChatRequest = useCallback(
@@ -676,10 +763,29 @@ export function useDirectMessages(
       if (!userId || !tokenReady || !conversationId) return null;
       setRespondingRequestId(conversationId);
       try {
-        const { data, error: rpcErr } = await supabase.rpc("respond_to_chat_request", {
+        let { data, error: rpcErr } = await supabase.rpc("respond_to_chat_request", {
           p_conversation_id: conversationId,
           p_accept: accept,
         });
+
+        if (rpcErr && (rpcErr.code === "PGRST202" || rpcErr.code === "42883")) {
+          const nowIso = new Date().toISOString();
+          const direct = await supabase
+            .from("direct_conversations")
+            .update({
+              status: accept ? "accepted" : "declined",
+              accepted_at: accept ? nowIso : null,
+              declined_at: accept ? null : nowIso,
+              last_message_text: accept ? "Chat request accepted" : "Chat request declined",
+              last_message_at: nowIso,
+            } as never)
+            .eq("id", conversationId)
+            .select(CONVO_SELECT)
+            .single();
+          data = direct.data as never;
+          rpcErr = direct.error;
+        }
+
         if (rpcErr) throw rpcErr;
         if (!data) return null;
 
@@ -695,7 +801,7 @@ export function useDirectMessages(
       } catch (err) {
         toast({
           title: "Could not update chat request",
-          description: err instanceof Error ? err.message : "Please try again.",
+          description: extractErrorMessage(err, "Please try again."),
           variant: "destructive",
         });
         return null;
@@ -795,10 +901,10 @@ export function useDirectMessages(
         }
         toast({
           title: "Message not sent",
-          description:
-            err instanceof Error
-              ? err.message
-              : "Messages can only be sent after the recipient accepts your chat request.",
+          description: extractErrorMessage(
+            err,
+            "Messages can only be sent after the recipient accepts your chat request.",
+          ),
           variant: "destructive",
         });
         return false;
@@ -865,7 +971,7 @@ export function useDirectMessages(
       } catch (err) {
         toast({
           title: "Could not send image",
-          description: err instanceof Error ? err.message : "Please try again.",
+          description: extractErrorMessage(err, "Please try again."),
           variant: "destructive",
         });
         return false;
@@ -928,7 +1034,7 @@ export function useDirectMessages(
       } catch (err) {
         toast({
           title: "Could not send voice note",
-          description: err instanceof Error ? err.message : "Please try again.",
+          description: extractErrorMessage(err, "Please try again."),
           variant: "destructive",
         });
         return false;
@@ -1010,7 +1116,7 @@ export function useDirectMessages(
         } else {
           toast({
             title: "Could not send document",
-            description: err instanceof Error ? err.message : "Please try again.",
+            description: extractErrorMessage(err, "Please try again."),
             variant: "destructive",
           });
         }
@@ -1054,7 +1160,7 @@ export function useDirectMessages(
       } catch (err) {
         toast({
           title: "Could not send meeting invite",
-          description: err instanceof Error ? err.message : "Please try again.",
+          description: extractErrorMessage(err, "Please try again."),
           variant: "destructive",
         });
         return false;
@@ -1084,7 +1190,7 @@ export function useDirectMessages(
       } catch (err) {
         toast({
           title: "Could not update RSVP",
-          description: err instanceof Error ? err.message : "Please try again.",
+          description: extractErrorMessage(err, "Please try again."),
           variant: "destructive",
         });
         return false;
@@ -1135,7 +1241,7 @@ export function useDirectMessages(
         } else {
           toast({
             title: "Could not update reaction",
-            description: err instanceof Error ? err.message : "Please try again.",
+            description: extractErrorMessage(err, "Please try again."),
             variant: "destructive",
           });
         }
@@ -1182,7 +1288,7 @@ export function useDirectMessages(
         } else {
           toast({
             title: "Could not star message",
-            description: err instanceof Error ? err.message : "Please try again.",
+            description: extractErrorMessage(err, "Please try again."),
             variant: "destructive",
           });
         }
@@ -1219,7 +1325,7 @@ export function useDirectMessages(
         }
         toast({
           title: "Could not delete message",
-          description: err instanceof Error ? err.message : "Please try again.",
+          description: extractErrorMessage(err, "Please try again."),
           variant: "destructive",
         });
         return false;
@@ -1233,9 +1339,24 @@ export function useDirectMessages(
       if (!userId || !tokenReady || !conversationId) return false;
       setDeletingConversationId(conversationId);
       try {
-        const { error: rpcErr } = await supabase.rpc("delete_direct_conversation", {
+        let { error: rpcErr } = await supabase.rpc("delete_direct_conversation", {
           p_conversation_id: conversationId,
         });
+        if (rpcErr && (rpcErr.code === "PGRST202" || rpcErr.code === "42883")) {
+          const targetConvo = rawConversations.find((c) => c.id === conversationId);
+          if (targetConvo) {
+            const nowIso = new Date().toISOString();
+            const patch =
+              targetConvo.participant_a === userId
+                ? { deleted_for_a_at: nowIso }
+                : { deleted_for_b_at: nowIso };
+            const upd = await supabase
+              .from("direct_conversations")
+              .update(patch as never)
+              .eq("id", conversationId);
+            rpcErr = upd.error;
+          }
+        }
         if (rpcErr) throw rpcErr;
 
         locallyReadConvoIdsRef.current.delete(conversationId);
@@ -1266,7 +1387,7 @@ export function useDirectMessages(
         }
         toast({
           title: "Could not delete chat",
-          description: err instanceof Error ? err.message : "Please try again.",
+          description: extractErrorMessage(err, "Please try again."),
           variant: "destructive",
         });
         return false;
@@ -1274,7 +1395,7 @@ export function useDirectMessages(
         setDeletingConversationId(null);
       }
     },
-    [userId, tokenReady, activeConversationId, toast],
+    [userId, tokenReady, activeConversationId, rawConversations, toast],
   );
 
   const conversations: DirectConversationItem[] = useMemo(() => {

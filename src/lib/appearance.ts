@@ -232,17 +232,51 @@ export const ROLE_THEME_OPTIONS: Array<{
 export const MAX_BG_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const ALLOWED_BG_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 
-export function mapUserTypeToRoleTheme(userType?: string | null): RoleTheme {
-  if (userType === "school_student") return "school";
+export function mapUserTypeToRoleTheme(
+  userType?: string | null,
+  education?: unknown,
+  background?: string | null,
+): RoleTheme {
+  const normalized = (userType ?? "").trim().toLowerCase();
+  if (normalized === "school_student" || normalized === "school" || normalized === "student") {
+    return "school";
+  }
   if (
-    userType === "professional" ||
-    userType === "faculty" ||
-    userType === "industry_mentor" ||
-    userType === "recruiter" ||
-    userType === "startup_founder" ||
-    userType === "organization"
+    normalized === "college_student" ||
+    normalized === "college" ||
+    normalized === "research_scholar" ||
+    normalized === "institution"
+  ) {
+    return "college";
+  }
+  if (
+    normalized === "professional" ||
+    normalized === "faculty" ||
+    normalized === "industry_mentor" ||
+    normalized === "recruiter" ||
+    normalized === "startup_founder" ||
+    normalized === "organization"
   ) {
     return "professional";
+  }
+
+  // Fallback inspection from background or education when user_type is unset or "other"
+  const bg = (background ?? "").toLowerCase();
+  if (/\b(school|high school|class\s*\d+|grade\s*\d+|cbse|icse|igcse)\b/i.test(bg)) {
+    return "school";
+  }
+  if (Array.isArray(education) && education.length > 0) {
+    const eduText = JSON.stringify(education).toLowerCase();
+    if (
+      /\b(b\.?tech|b\.?e\.?|b\.?sc|b\.?a\.?|m\.?tech|m\.?sc|mba|phd|bachelor|master|university|college|diploma)\b/i.test(
+        eduText,
+      )
+    ) {
+      return "college";
+    }
+    if (/\b(school|high school|secondary|class\s*\d+|grade\s*\d+)\b/i.test(eduText)) {
+      return "school";
+    }
   }
   return "college";
 }

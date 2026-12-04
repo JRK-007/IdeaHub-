@@ -214,7 +214,7 @@ export function ThemeProvider({
       const [{ data: profileRow }, { data: appearanceRow }] = await Promise.all([
         supabase
           .from("profiles")
-          .select("user_type")
+          .select("user_type, education, background")
           .eq("user_id", user.id)
           .maybeSingle(),
         supabase
@@ -224,8 +224,18 @@ export function ThemeProvider({
           .maybeSingle(),
       ]);
 
+      const typedProfile = profileRow as {
+        user_type?: string | null;
+        education?: unknown;
+        background?: string | null;
+      } | null;
+
       setProfileRoleTheme(
-        mapUserTypeToRoleTheme((profileRow as { user_type?: string | null } | null)?.user_type),
+        mapUserTypeToRoleTheme(
+          typedProfile?.user_type,
+          typedProfile?.education,
+          typedProfile?.background,
+        ),
       );
 
       if (appearanceRow || localExtra) {

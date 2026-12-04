@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { useUser } from "@clerk/react";
+import { useUser, useAuth } from "@clerk/react";
 import { useClerkSupabase } from "@/hooks/useClerkSupabase";
 import { useAiQuota } from "@/hooks/useAiQuota";
 import { Button } from "@/components/ui/button";
@@ -76,6 +76,7 @@ export function CreateAiQuizDialog({
   onCreated,
 }: CreateAiQuizDialogProps) {
   const { isSignedIn } = useUser();
+  const { getToken } = useAuth();
   const { invokeFunction } = useClerkSupabase();
   const { toast } = useToast();
   const quizQuota = useAiQuota("quiz_generate");
@@ -206,21 +207,73 @@ export function CreateAiQuizDialog({
         };
       }
 
-      const { data, error } = await invokeFunction<{
+      const token = await getToken();
+      if (!token) {
+        setErrorMsg("Session expired. Please sign in again to create a private AI quiz.");
+        return;
+      }
+
+      const response = await fetch("/api/ai/generate-quiz", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const data = (await response.json().catch(() => ({}))) as {
         success?: boolean;
+        code?: string;
         quiz?: PublicQuizSummary;
         quota?: { used: number; limit: number; remaining: number; resetAt: string | null };
         error?: string;
-      }>("quizzes", { body: payload });
+      };
 
       if (data?.quota) {
         quizQuota.applyServerQuota(data.quota);
       }
 
-      if (error || !data?.success || !data.quiz) {
+      if (!response.ok || !data?.success || !data.quiz) {
+        if (data?.code === "NOT_CONFIGURED" || response.status === 503 || response.status === 404) {
+          const edgeRes = await invokeFunction<{
+            success?: boolean;
+            quiz?: PublicQuizSummary;
+            quota?: { used: number; limit: number; remaining: number; resetAt: string | null };
+            error?: string;
+          }>("quizzes", { body: payload });
+
+          if (edgeRes.data?.quota) {
+            quizQuota.applyServerQuota(edgeRes.data.quota);
+          }
+
+          if (!edgeRes.error && edgeRes.data?.success && edgeRes.data.quiz) {
+            toast({
+              title: "Private AI quiz ready",
+              description: `Created "${edgeRes.data.quiz.title}" (${edgeRes.data.quiz.question_count} questions).`,
+            });
+            setTopic("");
+            setSelectedFile(null);
+            onOpenChange(false);
+            onCreated(edgeRes.data.quiz);
+            return;
+          }
+
+          const edgeMsg =
+            edgeRes.error?.message ||
+            edgeRes.data?.error ||
+            data?.error ||
+            "AI Quiz generation requires GEMINI_API_KEY in Settings > Secrets.";
+          setErrorMsg(
+            edgeMsg.includes("404") || edgeMsg.includes("gemini-2.5-flash")
+              ? "Please configure GEMINI_API_KEY in Settings > Secrets to generate AI quizzes."
+              : edgeMsg,
+          );
+          return;
+        }
+
         const message =
           data?.error ||
-          error?.message ||
           "Could not generate AI quiz right now. Please try again.";
         if (message.toLowerCase().includes("daily limit")) {
           quizQuota.markLimitReached();

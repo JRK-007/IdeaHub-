@@ -53,6 +53,17 @@ import { PolicyAcceptanceDialog } from "@/components/safety/PolicyAcceptanceDial
 import { useAiQuota } from "@/hooks/useAiQuota";
 import { useSocialGraph } from "@/hooks/useSocialGraph";
 import type { AiQuotaStatus } from "../../supabase/functions/_shared/aiLimits.ts";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Trash2 } from "lucide-react";
 
 interface ExpertiseResponse {
   suggestions: string[];
@@ -124,6 +135,12 @@ const Profile = () => {
   const { followersCount, followingCount } = useSocialGraph();
   const [resumeLimitError, setResumeLimitError] = useState<string | null>(null);
   const [expertiseLimitError, setExpertiseLimitError] = useState<string | null>(null);
+  const [pendingResumeReplace, setPendingResumeReplace] = useState<{
+    file: File;
+    existingPaths: string[];
+    existingLabel: string;
+  } | null>(null);
+  const [deletingExistingResume, setDeletingExistingResume] = useState(false);
 
   useEffect(() => {
     if (isLoaded && !user) {
@@ -240,19 +257,94 @@ const Profile = () => {
     }
   };
 
-  const handleResumeUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file || !user) return;
-    if (file.size > 10 * 1024 * 1024) {
-      toast({
-        title: "File too large",
-        description: "Resume must be under 10MB.",
-        variant: "destructive",
-      });
-      return;
+  const deleteExistingResumeData = async (knownPaths: string[]) => {
+    if (!user) return;
+    const pathsToDelete = new Set<string>();
+    for (const p of knownPaths) {
+      if (p && !/^https?:\/\//i.test(p)) {
+        pathsToDelete.add(p.replace(/^\/+/, ""));
+      }
     }
+    if (resumeUrl && !/^https?:\/\//i.test(resumeUrl)) {
+      pathsToDelete.add(resumeUrl.replace(/^\/+/, ""));
+    }
+    if (lastResumePath && !/^https?:\/\//i.test(lastResumePath)) {
+      pathsToDelete.add(lastResumePath.replace(/^\/+/, ""));
+    }
+
+    try {
+      const { data: listed } = await supabase.storage.from("resumes").list(user.id, { limit: 100 });
+      for (const item of listed ?? []) {
+        if (item.name && item.id !== null) {
+          pathsToDelete.add(`${user.id}/${item.name}`);
+        }
+      }
+    } catch {
+      /* ignore bucket listing failure */
+    }
+
+    try {
+      const { data: histRows } = await supabase
+        .from("resume_import_history" as never)
+        .select("resume_url")
+        .eq("user_id", user.id);
+      for (const row of (histRows ?? []) as Array<{ resume_url?: string | null }>) {
+        if (row.resume_url && !/^https?:\/\//i.test(row.resume_url)) {
+          pathsToDelete.add(row.resume_url.replace(/^\/+/, ""));
+        }
+      }
+    } catch {
+      /* ignore history query error */
+    }
+
+    const removeList = Array.from(pathsToDelete).filter(Boolean);
+    if (removeList.length > 0) {
+      await supabase.storage.from("resumes").remove(removeList);
+    }
+
+    await supabase
+      .from("resume_import_history" as never)
+      .delete()
+      .eq("user_id", user.id);
+
+    await supabase
+      .from("resume_reports")
+      .delete()
+      .eq("user_id", user.id);
+
+    await supabase
+      .from("profiles")
+      .update({ resume_url: null })
+      .eq("user_id", user.id);
+
+    setResumeUrl(null);
+    setLastResumePath(null);
+    setLastResumeFileName(null);
+    setParsedResume(null);
+    setImportSteps(null);
+    setResumeUploadSignal((n) => n + 1);
+  };
+
+  const performResumeUpload = async (
+    file: File,
+    opts?: { deleteExisting?: boolean; existingPaths?: string[] },
+  ) => {
+    if (!user) return;
     setUploadingResume(true);
     try {
+      if (opts?.deleteExisting) {
+        setDeletingExistingResume(true);
+        try {
+          await deleteExistingResumeData(opts.existingPaths ?? []);
+          toast({
+            title: "Existing resume deleted",
+            description: `Removed your previous resume. Now uploading ${file.name}...`,
+          });
+        } finally {
+          setDeletingExistingResume(false);
+        }
+      }
+
       const ext = file.name.split(".").pop() || "pdf";
       const path = `${user.id}/resume-${Date.now()}.${ext}`;
       const { error: uploadError } = await supabase.storage
@@ -386,6 +478,70 @@ const Profile = () => {
       setUploadingResume(false);
       if (resumeInputRef.current) resumeInputRef.current.value = "";
     }
+  };
+
+  const handleResumeUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file || !user) return;
+    if (file.size > 10 * 1024 * 1024) {
+      toast({
+        title: "File too large",
+        description: "Resume must be under 10MB.",
+        variant: "destructive",
+      });
+      if (resumeInputRef.current) resumeInputRef.current.value = "";
+      return;
+    }
+
+    // Check whether the user already has an uploaded resume or prior import history.
+    const existingPaths: string[] = [];
+    if (resumeUrl) existingPaths.push(resumeUrl);
+    if (lastResumePath && !existingPaths.includes(lastResumePath)) {
+      existingPaths.push(lastResumePath);
+    }
+
+    let existingLabel = lastResumeFileName || (resumeUrl ? resumeUrl.split("/").pop() || "current resume" : "");
+    let hasExisting = Boolean(resumeUrl || lastResumePath);
+
+    try {
+      const { data: histRows } = await supabase
+        .from("resume_import_history" as never)
+        .select("id, file_name, resume_url")
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false })
+        .limit(10);
+
+      const list = (histRows ?? []) as Array<{
+        id: string;
+        file_name?: string | null;
+        resume_url?: string | null;
+      }>;
+      if (list.length > 0) {
+        hasExisting = true;
+        if (!existingLabel) {
+          existingLabel = list[0]?.file_name || "previous resume";
+        }
+        for (const r of list) {
+          if (r.resume_url && !existingPaths.includes(r.resume_url)) {
+            existingPaths.push(r.resume_url);
+          }
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+
+    if (hasExisting) {
+      if (resumeInputRef.current) resumeInputRef.current.value = "";
+      setPendingResumeReplace({
+        file,
+        existingPaths,
+        existingLabel: existingLabel || "previous resume",
+      });
+      return;
+    }
+
+    await performResumeUpload(file, { deleteExisting: false });
   };
 
   const handleApplyResume = async (
@@ -942,6 +1098,31 @@ const Profile = () => {
                     </Button>
                   )}
                   {resumeUrl && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={uploadingResume || parsingResume || deletingExistingResume}
+                      onClick={() => {
+                        void (async () => {
+                          setDeletingExistingResume(true);
+                          try {
+                            await deleteExistingResumeData([]);
+                            toast({
+                              title: "Resume deleted",
+                              description: "Your uploaded resume and history have been removed.",
+                            });
+                          } finally {
+                            setDeletingExistingResume(false);
+                          }
+                        })();
+                      }}
+                      className="gap-1.5 text-destructive hover:text-destructive hover:bg-destructive/10"
+                    >
+                      <Trash2 className="w-4 h-4" /> Delete existing
+                    </Button>
+                  )}
+                  {resumeUrl && (
                     <span className="text-xs text-muted-foreground truncate max-w-xs">
                       {resumeUrl.split("/").pop()}
                     </span>
@@ -955,7 +1136,13 @@ const Profile = () => {
                 <div>
                   <ResumeImportHistory
                     userId={user!.id}
-                    onProfileChanged={() => user && fetchProfile(user.id)}
+                    refreshSignal={resumeUploadSignal}
+                    onProfileChanged={() => {
+                      if (user) {
+                        void fetchProfile(user.id);
+                        setResumeUploadSignal((n) => n + 1);
+                      }
+                    }}
                   />
                 </div>
               </div>
@@ -1095,6 +1282,51 @@ const Profile = () => {
         isSubmitting={isAccepting}
         onAccept={acceptPolicies}
       />
+      <AlertDialog
+        open={Boolean(pendingResumeReplace)}
+        onOpenChange={(open) => {
+          if (!open && !deletingExistingResume) setPendingResumeReplace(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete existing resume before uploading new one?</AlertDialogTitle>
+            <AlertDialogDescription>
+              You already have an uploaded resume ({" "}
+              <span className="font-medium text-foreground">
+                {pendingResumeReplace?.existingLabel}
+              </span>
+              {" "}). Uploading{" "}
+              <span className="font-medium text-foreground">
+                {pendingResumeReplace?.file.name}
+              </span>{" "}
+              will automatically delete your already existing resume and replace it with the new file.
+              Do you want to delete the already existing resume and continue?
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingExistingResume}>
+              Keep existing resume
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deletingExistingResume}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => {
+                const pending = pendingResumeReplace;
+                setPendingResumeReplace(null);
+                if (pending) {
+                  void performResumeUpload(pending.file, {
+                    deleteExisting: true,
+                    existingPaths: pending.existingPaths,
+                  });
+                }
+              }}
+            >
+              Delete existing &amp; upload new
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 };

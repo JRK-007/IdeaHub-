@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useUser } from "@clerk/react";
+import { useUser, useAuth } from "@clerk/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
@@ -131,6 +131,7 @@ interface LeaderboardRow {
 
 export default function Quizzes() {
   const { user, isSignedIn } = useUser();
+  const { getToken } = useAuth();
   const { invokeFunction } = useClerkSupabase();
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -282,56 +283,79 @@ export default function Quizzes() {
       const { data: quizRows, error: qErr } = await query;
       if (qErr) throw qErr;
       const list = quizRows ?? [];
-      if (list.length === 0) return [];
+      let remoteList: PublicQuizSummary[] = [];
+      if (quizIds.length > 0) {
+        const { data: questionRows, error: qqErr } = await supabase
+          .from("quiz_questions")
+          .select("quiz_id")
+          .in("quiz_id", quizIds);
 
-      const quizIds = list.map((q) => q.id);
+        if (qqErr) throw qqErr;
 
-      const { data: questionRows, error: qqErr } = await supabase
-        .from("quiz_questions")
-        .select("quiz_id")
-        .in("quiz_id", quizIds);
+        const countMap = new Map<string, number>();
+        for (const row of questionRows ?? []) {
+          countMap.set(row.quiz_id, (countMap.get(row.quiz_id) ?? 0) + 1);
+        }
 
-      if (qqErr) throw qqErr;
+        const claimedSet = new Set<string>();
+        const bestScoreMap = new Map<string, number>();
 
-      const countMap = new Map<string, number>();
-      for (const row of questionRows ?? []) {
-        countMap.set(row.quiz_id, (countMap.get(row.quiz_id) ?? 0) + 1);
+        if (user?.id) {
+          const [{ data: awardRows }, { data: attemptRows }] = await Promise.all([
+            supabase.from("quiz_coin_awards").select("quiz_id").eq("user_id", user.id),
+            supabase.from("quiz_attempts").select("quiz_id, score_percent").eq("user_id", user.id),
+          ]);
+
+          for (const a of awardRows ?? []) claimedSet.add(a.quiz_id);
+          for (const att of attemptRows ?? []) {
+            const prev = bestScoreMap.get(att.quiz_id) ?? -1;
+            if (att.score_percent > prev) bestScoreMap.set(att.quiz_id, att.score_percent);
+          }
+        }
+
+        remoteList = list
+          .filter((q) => (countMap.get(q.id) ?? 0) > 0)
+          .map((q) => ({
+            id: q.id,
+            title: q.title,
+            description: q.description,
+            category: q.category,
+            difficulty: q.difficulty,
+            domain_tags: Array.isArray(q.domain_tags) ? q.domain_tags : [],
+            reward_coins: q.reward_coins,
+            time_limit_seconds: q.time_limit_seconds,
+            is_ai_generated: Boolean(q.is_ai_generated),
+            source_type: q.source_type,
+            source_label: q.source_label,
+            question_count: countMap.get(q.id) ?? 0,
+            already_claimed_coins: claimedSet.has(q.id),
+            best_score_percent: bestScoreMap.get(q.id) ?? null,
+          }));
       }
 
-      const claimedSet = new Set<string>();
-      const bestScoreMap = new Map<string, number>();
-
+      let localAiList: PublicQuizSummary[] = [];
       if (user?.id) {
-        const [{ data: awardRows }, { data: attemptRows }] = await Promise.all([
-          supabase.from("quiz_coin_awards").select("quiz_id").eq("user_id", user.id),
-          supabase.from("quiz_attempts").select("quiz_id, score_percent").eq("user_id", user.id),
-        ]);
-
-        for (const a of awardRows ?? []) claimedSet.add(a.quiz_id);
-        for (const att of attemptRows ?? []) {
-          const prev = bestScoreMap.get(att.quiz_id) ?? -1;
-          if (att.score_percent > prev) bestScoreMap.set(att.quiz_id, att.score_percent);
+        try {
+          const token = await getToken();
+          if (token) {
+            const localRes = await fetch("/api/quizzes/local", {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            if (localRes.ok) {
+              const localPayload = (await localRes.json()) as {
+                quizzes?: PublicQuizSummary[];
+              };
+              if (Array.isArray(localPayload.quizzes)) {
+                localAiList = localPayload.quizzes;
+              }
+            }
+          }
+        } catch {
+          // Best-effort local private quizzes
         }
       }
 
-      return list
-        .filter((q) => (countMap.get(q.id) ?? 0) > 0)
-        .map((q) => ({
-          id: q.id,
-          title: q.title,
-          description: q.description,
-          category: q.category,
-          difficulty: q.difficulty,
-          domain_tags: Array.isArray(q.domain_tags) ? q.domain_tags : [],
-          reward_coins: q.reward_coins,
-          time_limit_seconds: q.time_limit_seconds,
-          is_ai_generated: Boolean(q.is_ai_generated),
-          source_type: q.source_type,
-          source_label: q.source_label,
-          question_count: countMap.get(q.id) ?? 0,
-          already_claimed_coins: claimedSet.has(q.id),
-          best_score_percent: bestScoreMap.get(q.id) ?? null,
-        }));
+      return [...localAiList, ...remoteList];
     },
   });
 
@@ -345,6 +369,27 @@ export default function Quizzes() {
     enabled: Boolean(isSignedIn && user?.id),
     queryFn: async () => {
       if (!user?.id) return [];
+
+      let localAttempts: AttemptHistoryRow[] = [];
+      try {
+        const token = await getToken();
+        if (token) {
+          const localRes = await fetch("/api/quizzes/local", {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (localRes.ok) {
+            const payload = (await localRes.json()) as {
+              attempts?: AttemptHistoryRow[];
+            };
+            if (Array.isArray(payload.attempts)) {
+              localAttempts = payload.attempts;
+            }
+          }
+        }
+      } catch {
+        // Ignore local attempt fetch failure
+      }
+
       const { data: rows, error } = await supabase
         .from("quiz_attempts")
         .select(
@@ -356,7 +401,7 @@ export default function Quizzes() {
 
       if (error) throw error;
       const attemptList = rows ?? [];
-      if (attemptList.length === 0) return [];
+      if (attemptList.length === 0) return localAttempts;
 
       const qIds = Array.from(new Set(attemptList.map((a) => a.quiz_id)));
       const { data: qMeta } = await supabase
@@ -377,7 +422,7 @@ export default function Quizzes() {
         });
       }
 
-      return attemptList.map((a) => {
+      const remoteAttempts = attemptList.map((a) => {
         const meta = metaMap.get(a.quiz_id);
         return {
           id: a.id,
@@ -400,6 +445,10 @@ export default function Quizzes() {
           answers: Array.isArray(a.answers) ? (a.answers as unknown as GradedQuestionResult[]) : [],
         };
       });
+
+      return [...localAttempts, ...remoteAttempts].sort(
+        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+      );
     },
   });
 
@@ -409,6 +458,20 @@ export default function Quizzes() {
     enabled: Boolean(isSignedIn && user?.id),
     queryFn: async () => {
       if (!user?.id) return null;
+      try {
+        const token = await getToken();
+        if (token) {
+          const localRes = await fetch("/api/quizzes/local", {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (localRes.ok) {
+            const payload = (await localRes.json()) as { activeQuizId?: string | null };
+            if (payload.activeQuizId) return payload.activeQuizId;
+          }
+        }
+      } catch {
+        // Fallback to Supabase check
+      }
       const { data } = await supabase
         .from("quiz_sessions")
         .select("quiz_id")
@@ -624,17 +687,30 @@ export default function Quizzes() {
     if (!deleteAiTarget) return;
     setDeletingAi(true);
     try {
-      const { data, error } = await invokeFunction<{ success?: boolean; error?: string }>(
-        "quizzes",
-        {
-          body: {
-            action: "delete_ai_quiz",
-            quizId: deleteAiTarget.id,
+      if (deleteAiTarget.id.startsWith("local-ai-")) {
+        const token = await getToken();
+        if (!token) throw new Error("Sign in required.");
+        const res = await fetch(`/api/quizzes/local/${encodeURIComponent(deleteAiTarget.id)}`, {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const payload = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
+        if (!res.ok || !payload.success) {
+          throw new Error(payload.error || "Could not delete private quiz.");
+        }
+      } else {
+        const { data, error } = await invokeFunction<{ success?: boolean; error?: string }>(
+          "quizzes",
+          {
+            body: {
+              action: "delete_ai_quiz",
+              quizId: deleteAiTarget.id,
+            },
           },
-        },
-      );
-      if (error || !data?.success) {
-        throw new Error(error?.message || data?.error || "Could not delete private quiz.");
+        );
+        if (error || !data?.success) {
+          throw new Error(error?.message || data?.error || "Could not delete private quiz.");
+        }
       }
       toast({
         title: "Private quiz deleted",
@@ -669,19 +745,41 @@ export default function Quizzes() {
 
     setReporting(true);
     try {
-      const { data, error } = await invokeFunction<{ success?: boolean; error?: string }>(
-        "quizzes",
-        {
-          body: {
+      if (reportTarget.quizId.startsWith("local-ai-")) {
+        const token = await getToken();
+        if (!token) throw new Error("Sign in required.");
+        const res = await fetch("/api/quizzes/local/session", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
             action: "report_question",
             quizId: reportTarget.quizId,
             questionId: reportTarget.questionId,
             reason: trimmed,
+          }),
+        });
+        const payload = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
+        if (!res.ok || !payload.success) {
+          throw new Error(payload.error || "Could not submit report.");
+        }
+      } else {
+        const { data, error } = await invokeFunction<{ success?: boolean; error?: string }>(
+          "quizzes",
+          {
+            body: {
+              action: "report_question",
+              quizId: reportTarget.quizId,
+              questionId: reportTarget.questionId,
+              reason: trimmed,
+            },
           },
-        },
-      );
-      if (error || !data?.success) {
-        throw new Error(error?.message || data?.error || "Could not submit report.");
+        );
+        if (error || !data?.success) {
+          throw new Error(error?.message || data?.error || "Could not submit report.");
+        }
       }
       setReportedIds((prev) => ({ ...prev, [reportTarget.questionId]: true }));
       setReportTarget(null);

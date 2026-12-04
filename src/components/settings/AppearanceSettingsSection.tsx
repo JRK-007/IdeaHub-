@@ -150,7 +150,12 @@ export function AppearanceSettingsSection() {
     const next: AppearanceRecord = {
       ...appearance,
       presetId: preset.id,
-      roleThemePreference: preset.roleTheme,
+      roleThemePreference:
+        preset.id === "classic-auto"
+          ? "auto"
+          : appearance.roleThemePreference === "auto"
+            ? "auto"
+            : preset.roleTheme,
       colorMode: theme,
       customAccentHex: preset.id === "classic-auto" ? null : preset.accentHex,
       customAccentLightHsl: preset.id === "classic-auto" ? null : preset.lightAccentHsl,

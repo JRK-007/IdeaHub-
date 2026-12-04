@@ -9,10 +9,11 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
-import { ChevronLeft, ChevronRight, GraduationCap, Briefcase, BookOpen, FlaskConical, User, ShieldCheck, Sparkles, Check, Search, Users, Rocket, Building2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, GraduationCap, Briefcase, BookOpen, FlaskConical, User, ShieldCheck, Sparkles, Check, Search, Users, Rocket, Building2, AlertTriangle, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { useOnboardingProfile, type UserType } from "@/hooks/useOnboardingProfile";
 import { VerifyEmailGate } from "./VerifyEmailGate";
 import { CascadingLocation, type LocationValue } from "./CascadingLocation";
@@ -50,8 +51,16 @@ const USER_TYPES: { key: UserType; icon: React.ElementType; label: string; hint:
 export function OnboardingWizard() {
   const navigate = useNavigate();
   const { user, isLoaded } = useUser();
-  const { profile, update } = useOnboardingProfile();
+  const {
+    profile,
+    update,
+    duplicateNotice,
+    cleaningDuplicates,
+    cleanupDuplicatesNow,
+    dismissDuplicateNotice,
+  } = useOnboardingProfile();
   const [stepIdx, setStepIdx] = useState(0);
+  const [duplicateToastShown, setDuplicateToastShown] = useState(false);
 
   const [userType, setUserType] = useState<UserType | "">("");
   const [location, setLocation] = useState<LocationValue>({
@@ -130,6 +139,20 @@ export function OnboardingWizard() {
     }
   }, [stepIdx, userType, location, institution, company, program, gradeYear, role, yearsExp, needsInstitution, isStudentType, isPro, isFaculty, isResearcher]);
 
+  useEffect(() => {
+    if (!duplicateNotice || duplicateToastShown) return;
+    setDuplicateToastShown(true);
+    if (duplicateNotice.deletedCount > 0 && duplicateNotice.remainingProfiles.length === 0) {
+      toast.info(
+        `Existing profile found for ${duplicateNotice.email}. Removed ${duplicateNotice.deletedCount} duplicate profile(s) on this email ID.`,
+      );
+    } else if (duplicateNotice.foundProfiles.length > 0) {
+      toast.warning(
+        `Another existing account/profile was found for ${duplicateNotice.email}.`,
+      );
+    }
+  }, [duplicateNotice, duplicateToastShown]);
+
   if (!isLoaded) return null;
   if (!emailVerified) return <VerifyEmailGate />;
 
@@ -138,7 +161,15 @@ export function OnboardingWizard() {
     if (stepIdx < STEPS.length - 1) setStepIdx(stepIdx + 1);
     else void handleFinish();
   };
-  const goBack = () => stepIdx > 0 && setStepIdx(stepIdx - 1);
+  const goBack = () => {
+    if (stepIdx > 0) {
+      setStepIdx(stepIdx - 1);
+    } else if (window.history.length > 1) {
+      navigate(-1);
+    } else {
+      navigate("/");
+    }
+  };
 
   const handleFinish = async () => {
     if (!user?.id) return;
@@ -237,6 +268,7 @@ export function OnboardingWizard() {
         if (saved.error) throw saved.error;
       }
 
+      await cleanupDuplicatesNow();
       toast.success("Welcome aboard!");
       navigate("/");
     } catch (e: unknown) {
@@ -255,7 +287,19 @@ export function OnboardingWizard() {
         {/* Header */}
         <div className="mb-8">
           <div className="mb-2 flex items-center justify-between text-xs text-muted-foreground">
-            <span>Step {stepIdx + 1} of {STEPS.length}</span>
+            <div className="flex items-center gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={goBack}
+                disabled={submitting}
+                className="h-7 px-2.5 text-xs border-white/20 bg-white/5 hover:bg-white/10 text-foreground"
+              >
+                <ChevronLeft className="mr-1 h-3.5 w-3.5" /> Back
+              </Button>
+              <span>Step {stepIdx + 1} of {STEPS.length}</span>
+            </div>
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" /> Email verified
             </div>
@@ -264,6 +308,56 @@ export function OnboardingWizard() {
             <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${progress}%` }} />
           </div>
         </div>
+
+        {duplicateNotice && (
+          <Alert className="mb-6 border-amber-500/40 bg-amber-500/10 text-foreground">
+            <AlertTriangle className="h-4 w-4 text-amber-400" />
+            <AlertTitle className="text-sm font-semibold">
+              Existing account detected for {duplicateNotice.email}
+            </AlertTitle>
+            <AlertDescription className="mt-1 space-y-2 text-xs text-muted-foreground">
+              {duplicateNotice.remainingProfiles.length === 0 ? (
+                <p>
+                  Found {duplicateNotice.foundProfiles.length} duplicate profile(s) on this email ID
+                  and automatically deleted them so only your current account stays active.
+                </p>
+              ) : (
+                <p>
+                  Found {duplicateNotice.remainingProfiles.length} other existing profile(s) on{" "}
+                  <span className="font-medium text-foreground">{duplicateNotice.email}</span> (
+                  {duplicateNotice.remainingProfiles
+                    .map((p) => p.display_name || p.user_id)
+                    .join(", ")}
+                  ).
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2 pt-1">
+                {duplicateNotice.remainingProfiles.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    disabled={cleaningDuplicates}
+                    onClick={() => void cleanupDuplicatesNow()}
+                    className="h-7 text-xs gap-1"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    {cleaningDuplicates ? "Removing..." : "Delete other profiles now"}
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={dismissDuplicateNotice}
+                  className="h-7 text-xs"
+                >
+                  Dismiss
+                </Button>
+              </div>
+            </AlertDescription>
+          </Alert>
+        )}
 
         <div className="rounded-2xl border border-white/10 bg-[#1B2535] p-6 sm:p-8 shadow-xl">
           <h1 className="text-2xl font-semibold tracking-tight">{STEPS[stepIdx].title}</h1>
@@ -443,11 +537,18 @@ export function OnboardingWizard() {
           </div>
 
           {/* Nav */}
-          <div className="mt-8 flex items-center justify-between">
-            <Button variant="ghost" onClick={goBack} disabled={stepIdx === 0} className={stepIdx === 0 ? "invisible" : undefined}>
-              <ChevronLeft className="mr-1 h-4 w-4" /> Back
+          <div className="mt-8 flex items-center justify-between gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={goBack}
+              disabled={submitting}
+              className="border-white/20 bg-white/5 hover:bg-white/10 text-foreground"
+            >
+              <ChevronLeft className="mr-1 h-4 w-4" />
+              {stepIdx === 0 ? "Back" : "Back"}
             </Button>
-            <Button onClick={goNext} disabled={!canNext || submitting}>
+            <Button type="button" onClick={goNext} disabled={!canNext || submitting}>
               {stepIdx === STEPS.length - 1 ? (submitting ? "Setting up…" : "Finish") : (<>Continue <ChevronRight className="ml-1 h-4 w-4" /></>)}
             </Button>
           </div>

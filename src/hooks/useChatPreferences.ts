@@ -195,6 +195,15 @@ export function useChatPreferences() {
     void load();
   }, [load]);
 
+function extractPrefError(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message.trim()) return err.message.trim();
+  if (err && typeof err === "object") {
+    const msg = (err as { message?: unknown }).message;
+    if (typeof msg === "string" && msg.trim()) return msg.trim();
+  }
+  return fallback;
+}
+
   const updateChatPrefs = useCallback(
     async (patch: Partial<ChatPreferences>) => {
       if (!userId || !tokenReady) return false;
@@ -230,7 +239,7 @@ export function useChatPreferences() {
         } else {
           toast({
             title: "Could not save chat settings",
-            description: err instanceof Error ? err.message : "Please try again.",
+            description: extractPrefError(err, "Please try again."),
             variant: "destructive",
           });
         }

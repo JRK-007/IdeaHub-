@@ -35,7 +35,17 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { useTheme } from "@/components/theme-provider";
 import { useToast } from "@/hooks/use-toast";
+import { useOnboardingProfile } from "@/hooks/useOnboardingProfile";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { supabase } from "@/integrations/supabase/client";
 import {
   COMMUNITY_GUIDELINES_RULES,
@@ -107,6 +117,13 @@ export default function Settings() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { toast } = useToast();
+  const { refreshAppearance } = useTheme();
+  const {
+    duplicateNotice,
+    cleaningDuplicates,
+    cleanupDuplicatesNow,
+    dismissDuplicateNotice,
+  } = useOnboardingProfile();
 
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -117,7 +134,7 @@ export default function Settings() {
   const [displayName, setDisplayName] = useState("");
   const [aboutMe, setAboutMe] = useState("");
   const [backgroundSummary, setBackgroundSummary] = useState("");
-  const [roleLabel, setRoleLabel] = useState<string | null>(null);
+  const [roleLabel, setRoleLabel] = useState<string>("college_student");
   const [isLoadingProfile, setIsLoadingProfile] = useState(false);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
 
@@ -145,7 +162,7 @@ export default function Settings() {
           );
           setAboutMe(data.about_me || "");
           setBackgroundSummary(data.background || "");
-          setRoleLabel(data.user_type || null);
+          setRoleLabel(data.user_type || "college_student");
         } else {
           setDisplayName(user.fullName || user.firstName || user.username || "");
         }
@@ -185,6 +202,7 @@ export default function Settings() {
           display_name: trimmedName,
           about_me: aboutMe.trim() || null,
           background: backgroundSummary.trim() || null,
+          user_type: roleLabel || null,
           email: user.primaryEmailAddress?.emailAddress ?? null,
           avatar_url: user.imageUrl ?? null,
           updated_at: new Date().toISOString(),
@@ -201,9 +219,11 @@ export default function Settings() {
         return;
       }
 
+      await refreshAppearance();
+
       toast({
         title: "Profile updated",
-        description: "Your display name, about info, and background summary are saved.",
+        description: "Your profile, account role, and automatic theme base are saved.",
       });
     } finally {
       setIsSavingProfile(false);
@@ -502,9 +522,59 @@ export default function Settings() {
                     </div>
                   </div>
 
+                  {duplicateNotice && (
+                    <Alert className="border-amber-500/40 bg-amber-500/10">
+                      <ShieldAlert className="h-4 w-4 text-amber-500" />
+                      <AlertTitle className="text-sm font-semibold">
+                        Existing account detected on {duplicateNotice.email}
+                      </AlertTitle>
+                      <AlertDescription className="mt-1 space-y-2 text-xs text-muted-foreground">
+                        {duplicateNotice.remainingProfiles.length === 0 ? (
+                          <p>
+                            Detected {duplicateNotice.foundProfiles.length} duplicate profile(s) on
+                            this email ID and automatically deleted them.
+                          </p>
+                        ) : (
+                          <p>
+                            Detected {duplicateNotice.remainingProfiles.length} other profile(s)
+                            sharing {duplicateNotice.email} (
+                            {duplicateNotice.remainingProfiles
+                              .map((p) => p.display_name || p.user_id)
+                              .join(", ")}
+                            ).
+                          </p>
+                        )}
+                        <div className="flex flex-wrap gap-2">
+                          {duplicateNotice.remainingProfiles.length > 0 && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="destructive"
+                              disabled={cleaningDuplicates}
+                              onClick={() => void cleanupDuplicatesNow()}
+                              className="h-7 text-xs gap-1"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              {cleaningDuplicates ? "Removing..." : "Delete other profiles"}
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={dismissDuplicateNotice}
+                            className="h-7 text-xs"
+                          >
+                            Dismiss
+                          </Button>
+                        </div>
+                      </AlertDescription>
+                    </Alert>
+                  )}
+
                   {/* Inline Quick Profile Editor */}
                   <form onSubmit={(e) => void handleSaveProfile(e)} className="space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                       <div className="space-y-1.5">
                         <Label htmlFor="settings-display-name" className="text-xs font-semibold">
                           Display Name
@@ -516,6 +586,33 @@ export default function Settings() {
                           placeholder="Your full name"
                           disabled={isLoadingProfile || isSavingProfile}
                         />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="settings-user-type" className="text-xs font-semibold">
+                          Account Role (Role Theme)
+                        </Label>
+                        <Select
+                          value={roleLabel}
+                          onValueChange={setRoleLabel}
+                          disabled={isLoadingProfile || isSavingProfile}
+                        >
+                          <SelectTrigger id="settings-user-type">
+                            <SelectValue placeholder="Choose role" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="school_student">School Student (School theme)</SelectItem>
+                            <SelectItem value="college_student">College Student (College theme)</SelectItem>
+                            <SelectItem value="professional">Working Professional</SelectItem>
+                            <SelectItem value="faculty">Faculty / Teacher</SelectItem>
+                            <SelectItem value="research_scholar">Researcher / Scholar</SelectItem>
+                            <SelectItem value="industry_mentor">Industry Mentor</SelectItem>
+                            <SelectItem value="recruiter">Recruiter</SelectItem>
+                            <SelectItem value="startup_founder">Startup Founder</SelectItem>
+                            <SelectItem value="institution">Institution</SelectItem>
+                            <SelectItem value="organization">Organization</SelectItem>
+                            <SelectItem value="other">Other</SelectItem>
+                          </SelectContent>
+                        </Select>
                       </div>
                       <div className="space-y-1.5">
                         <Label htmlFor="settings-background" className="text-xs font-semibold">

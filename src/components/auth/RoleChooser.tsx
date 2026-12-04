@@ -10,7 +10,8 @@ export type RoleOption = {
 };
 
 export const ROLE_OPTIONS: RoleOption[] = [
-  { key: "college_student", label: "Student", hint: "School, college or university", icon: GraduationCap },
+  { key: "school_student", label: "School Student", hint: "Class 5 – 12 (School theme)", icon: BookOpen },
+  { key: "college_student", label: "College Student", hint: "UG, PG or diploma (College theme)", icon: GraduationCap },
   { key: "professional", label: "Professional", hint: "Working in industry", icon: Briefcase },
   { key: "faculty", label: "Faculty", hint: "Teacher or professor", icon: User },
   { key: "recruiter", label: "Recruiter", hint: "Hiring talent", icon: Search },
@@ -18,7 +19,7 @@ export const ROLE_OPTIONS: RoleOption[] = [
   { key: "industry_mentor", label: "Mentor", hint: "Guide students & juniors", icon: Users },
   { key: "startup_founder", label: "Founder", hint: "Building a startup", icon: Rocket },
   { key: "institution", label: "Institution", hint: "School / college / university", icon: Building2 },
-  { key: "organization", label: "Organization", hint: "Company or non-profit", icon: BookOpen },
+  { key: "organization", label: "Organization", hint: "Company or non-profit", icon: Building2 },
   { key: "other", label: "Other", hint: "Prefer not to say", icon: Sparkles },
 ];
 

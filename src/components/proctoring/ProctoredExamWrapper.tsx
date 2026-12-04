@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { useUser } from "@clerk/react";
+import { useUser, useAuth } from "@clerk/react";
 import { useClerkSupabase } from "@/hooks/useClerkSupabase";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -253,7 +253,42 @@ export function ProctoredExamWrapper({
   children,
 }: ProctoredExamWrapperProps) {
   const { isSignedIn } = useUser();
+  const { getToken } = useAuth();
   const { invokeFunction } = useClerkSupabase();
+
+  const invokeExamAction = useCallback(
+    async <T,>(body: Record<string, unknown>): Promise<{ data: T | null; error: { message: string } | null }> => {
+      if (quizId.startsWith("local-ai-")) {
+        try {
+          const token = await getToken();
+          if (!token) return { data: null, error: { message: "Sign in required." } };
+          const res = await fetch("/api/quizzes/local/session", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ quizId, ...body }),
+          });
+          const payload = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
+          if (!res.ok) {
+            return {
+              data: payload,
+              error: { message: payload?.error || `Request failed (${res.status})` },
+            };
+          }
+          return { data: payload, error: null };
+        } catch (err) {
+          return {
+            data: null,
+            error: { message: err instanceof Error ? err.message : "Network error" },
+          };
+        }
+      }
+      return invokeFunction<T>("quizzes", { body });
+    },
+    [quizId, getToken, invokeFunction],
+  );
 
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const [supportsFullscreen, setSupportsFullscreen] = useState<boolean>(true);
@@ -396,14 +431,12 @@ export function ProctoredExamWrapper({
       }
       setCheckingSession(true);
       try {
-        const { data, error } = await invokeFunction<{
+        const { data, error } = await invokeExamAction<{
           success?: boolean;
           serverNow?: string;
           session?: ProctoredSessionData | null;
           expiredSession?: { message?: string };
-        }>("quizzes", {
-          body: { action: "get_active_session", quizId },
-        });
+        }>({ action: "get_active_session", quizId });
         if (cancelled) return;
         if (!error && data?.success) {
           if (data.serverNow) {
@@ -444,7 +477,7 @@ export function ProctoredExamWrapper({
     return () => {
       cancelled = true;
     };
-  }, [quizId, isSignedIn, invokeFunction, onRestoreAnswers, onRestoreMarked, onRestoreSectionElapsed]);
+  }, [quizId, isSignedIn, invokeExamAction, onRestoreAnswers, onRestoreMarked, onRestoreSectionElapsed]);
 
   // Exit fullscreen and stop camera/mic automatically once quiz completes
   useEffect(() => {
@@ -487,22 +520,20 @@ export function ProctoredExamWrapper({
     const timer = window.setTimeout(async () => {
       setSavingStatus("saving");
       try {
-        const { data, error } = await invokeFunction<{
+        const { data, error } = await invokeExamAction<{
           success?: boolean;
           expired?: boolean;
           error?: string;
-        }>("quizzes", {
-          body: {
-            action: "save_answers",
-            sessionId: session.id,
-            answers,
-            ...(latestMarkedRef.current !== undefined
-              ? { markedQuestions: latestMarkedRef.current }
-              : {}),
-            ...(latestSectionElapsedRef.current !== undefined
-              ? { sectionElapsed: latestSectionElapsedRef.current }
-              : {}),
-          },
+        }>({
+          action: "save_answers",
+          sessionId: session.id,
+          answers,
+          ...(latestMarkedRef.current !== undefined
+            ? { markedQuestions: latestMarkedRef.current }
+            : {}),
+          ...(latestSectionElapsedRef.current !== undefined
+            ? { sectionElapsed: latestSectionElapsedRef.current }
+            : {}),
         });
         if (error || !data?.success) {
           if (data?.expired) {
@@ -521,7 +552,7 @@ export function ProctoredExamWrapper({
     }, 650);
 
     return () => window.clearTimeout(timer);
-  }, [answers, markedQuestionIds, session, isCompleted, invokeFunction]);
+  }, [answers, markedQuestionIds, session, isCompleted, invokeExamAction]);
 
   // Periodically sync section elapsed timers (when provided) every 15s
   const trackSectionElapsed = sectionElapsed !== undefined;
@@ -529,23 +560,21 @@ export function ProctoredExamWrapper({
     if (!session || isCompleted || !trackSectionElapsed) return;
     const interval = window.setInterval(async () => {
       try {
-        await invokeFunction("quizzes", {
-          body: {
-            action: "save_answers",
-            sessionId: session.id,
-            answers: latestAnswersRef.current,
-            ...(latestMarkedRef.current !== undefined
-              ? { markedQuestions: latestMarkedRef.current }
-              : {}),
-            sectionElapsed: latestSectionElapsedRef.current ?? {},
-          },
+        await invokeExamAction({
+          action: "save_answers",
+          sessionId: session.id,
+          answers: latestAnswersRef.current,
+          ...(latestMarkedRef.current !== undefined
+            ? { markedQuestions: latestMarkedRef.current }
+            : {}),
+          sectionElapsed: latestSectionElapsedRef.current ?? {},
         });
       } catch {
         // Silent periodic sync; next answer or interval will retry
       }
     }, 15_000);
     return () => window.clearInterval(interval);
-  }, [session, isCompleted, trackSectionElapsed, invokeFunction]);
+  }, [session, isCompleted, trackSectionElapsed, invokeExamAction]);
 
   const recordViolation = useCallback(
     async (eventType: ProctorEventType) => {
@@ -565,7 +594,7 @@ export function ProctoredExamWrapper({
       eventInFlightRef.current = true;
 
       try {
-        const { data, error } = await invokeFunction<{
+        const { data, error } = await invokeExamAction<{
           success?: boolean;
           deduped?: boolean;
           expired?: boolean;
@@ -574,16 +603,14 @@ export function ProctoredExamWrapper({
           events?: ProctorEventRecord[];
           submission?: Record<string, unknown>;
           error?: string;
-        }>("quizzes", {
-          body: {
-            action: "record_proctor_event",
-            sessionId: current.id,
-            eventType,
-            answers: latestAnswersRef.current,
-            ...(latestSectionElapsedRef.current !== undefined
-              ? { sectionElapsed: latestSectionElapsedRef.current }
-              : {}),
-          },
+        }>({
+          action: "record_proctor_event",
+          sessionId: current.id,
+          eventType,
+          answers: latestAnswersRef.current,
+          ...(latestSectionElapsedRef.current !== undefined
+            ? { sectionElapsed: latestSectionElapsedRef.current }
+            : {}),
         });
 
         if (data?.expired) {
@@ -629,7 +656,7 @@ export function ProctoredExamWrapper({
         eventInFlightRef.current = false;
       }
     },
-    [invokeFunction, isCompleted, onAutoViolationSubmit],
+    [invokeExamAction, isCompleted, onAutoViolationSubmit, stopCameraAndMic],
   );
 
   // Attach browser proctoring listeners while exam session is active
@@ -723,18 +750,16 @@ export function ProctoredExamWrapper({
 
     setStarting(true);
     try {
-      const { data, error } = await invokeFunction<{
+      const { data, error } = await invokeExamAction<{
         success?: boolean;
         serverNow?: string;
         session?: ProctoredSessionData;
         error?: string;
-      }>("quizzes", {
-        body: {
-          action: "start_session",
-          quizId,
-          agreedToRules: true,
-          fullscreenSupported: fsSupported,
-        },
+      }>({
+        action: "start_session",
+        quizId,
+        agreedToRules: true,
+        fullscreenSupported: fsSupported,
       });
 
       if (error || !data?.success || !data.session) {

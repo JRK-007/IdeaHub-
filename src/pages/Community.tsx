@@ -694,15 +694,26 @@ const Community = () => {
         setStartingCallMode(mode);
         try {
           const code = generateMeetRoomCode(community.id);
-          const { error } = await supabase.rpc('create_community_meet_room', {
+          const roomTitle = `${community.name} ${mode === 'audio' ? 'Voice Call' : 'Video Meet'}`.slice(
+            0,
+            140,
+          );
+          let { error } = await supabase.rpc('create_community_meet_room', {
             p_room_id: code,
             p_community_id: community.id,
-            p_title: `${community.name} ${mode === 'audio' ? 'Voice Call' : 'Video Meet'}`.slice(
-              0,
-              140,
-            ),
+            p_title: roomTitle,
             p_call_type: mode,
           });
+          if (error && (error.code === 'PGRST202' || error.code === '42883')) {
+            const direct = await supabase.from('meet_rooms').upsert({
+              id: code,
+              community_id: community.id,
+              title: roomTitle,
+              call_type: mode,
+              created_by: user.id,
+            } as never);
+            error = direct.error;
+          }
           if (
             error &&
             !error.message?.toLowerCase().includes('function') &&
@@ -712,9 +723,15 @@ const Community = () => {
           }
           navigate(`/meet/${code}?mode=${mode}`);
         } catch (err) {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : typeof (err as { message?: unknown })?.message === 'string'
+                ? String((err as { message: string }).message)
+                : 'Please try again.';
           toast({
             title: 'Could not start community call',
-            description: err instanceof Error ? err.message : 'Please try again.',
+            description: msg,
             variant: 'destructive',
           });
         } finally {

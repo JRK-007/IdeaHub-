@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useUser, useClerk } from "@clerk/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { Mail, RefreshCcw, ShieldCheck, LogOut } from "lucide-react";
+import { Mail, RefreshCcw, ShieldCheck, LogOut, ChevronLeft } from "lucide-react";
 import { toast } from "sonner";
 import { useClerkSupabase } from "@/hooks/useClerkSupabase";
 
 export function VerifyEmailGate() {
+  const navigate = useNavigate();
   const { user } = useUser();
   const { signOut } = useClerk();
   const qc = useQueryClient();
@@ -21,9 +23,20 @@ export function VerifyEmailGate() {
     if (!verified || !user?.id) return;
     let cancelled = false;
     (async () => {
-      const { error } = await invokeFunction("sync-verification");
+      const { data, error } = await invokeFunction<{
+        success?: boolean;
+        duplicate_profiles_found?: number;
+        duplicate_profiles_deleted?: number;
+      }>("sync-verification");
       if (cancelled) return;
       if (!error) {
+        if ((data?.duplicate_profiles_found ?? 0) > 0) {
+          toast.info(
+            data?.duplicate_profiles_deleted
+              ? `Existing profile detected for ${email}. Removed ${data.duplicate_profiles_deleted} duplicate profile(s) on this email ID.`
+              : `Existing profile detected for ${email}. Please review your profile settings.`,
+          );
+        }
         await Promise.all([
           qc.invalidateQueries({ queryKey: ["onboarding-profile", user.id] }),
           qc.invalidateQueries({ queryKey: ["portal-access", user.id] }),
@@ -33,7 +46,7 @@ export function VerifyEmailGate() {
     return () => {
       cancelled = true;
     };
-  }, [verified, user?.id, invokeFunction, qc]);
+  }, [verified, user?.id, email, invokeFunction, qc]);
 
   useEffect(() => {
     if (!cooldown) return;
@@ -62,10 +75,21 @@ export function VerifyEmailGate() {
     try {
       await user?.reload();
       if (user?.primaryEmailAddress?.verification?.status === "verified") {
-        const { error } = await invokeFunction("sync-verification");
+        const { data, error } = await invokeFunction<{
+          success?: boolean;
+          duplicate_profiles_found?: number;
+          duplicate_profiles_deleted?: number;
+        }>("sync-verification");
         if (error) {
           toast.error(error.message || "Could not sync verified email");
           return;
+        }
+        if ((data?.duplicate_profiles_found ?? 0) > 0) {
+          toast.info(
+            data?.duplicate_profiles_deleted
+              ? `Existing account detected for ${email}. Deleted ${data.duplicate_profiles_deleted} duplicate profile(s).`
+              : `Existing account detected for ${email}.`,
+          );
         }
         await Promise.all([
           qc.invalidateQueries({ queryKey: ["onboarding-profile", user.id] }),
@@ -79,12 +103,25 @@ export function VerifyEmailGate() {
     }
   };
 
+  const handleBack = () => {
+    if (window.history.length > 1) {
+      navigate(-1);
+    } else {
+      navigate("/");
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#0B1220] text-foreground">
       <div className="mx-auto flex min-h-screen max-w-lg items-center justify-center p-6">
         <div className="w-full rounded-2xl border border-white/10 bg-[#1B2535] p-8 shadow-2xl">
-          <div className="mb-6 flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10">
-            <Mail className="h-6 w-6 text-primary" />
+          <div className="mb-4 flex items-center justify-between">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10">
+              <Mail className="h-6 w-6 text-primary" />
+            </div>
+            <Button variant="outline" size="sm" onClick={handleBack} className="gap-1">
+              <ChevronLeft className="h-4 w-4" /> Back
+            </Button>
           </div>
           <h1 className="text-2xl font-semibold">Verify your email</h1>
           <p className="mt-2 text-sm text-muted-foreground">
@@ -114,3 +151,4 @@ export function VerifyEmailGate() {
     </div>
   );
 }
+

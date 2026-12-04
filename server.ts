@@ -1,7 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import express from "express";
 import type { Request, Response } from "express";
+import JSZip from "jszip";
+import { extractText, getDocumentProxy } from "unpdf";
 import { GoogleGenAI, Type } from "@google/genai";
 
 function loadLocalEnv(): void {
@@ -53,7 +56,17 @@ const JWT_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
 function getGeminiKey(): string | undefined {
   const key = process.env.GEMINI_API_KEY?.trim();
-  return key || undefined;
+  if (!key) return undefined;
+  if (
+    /^MY_/i.test(key) ||
+    /^YOUR_/i.test(key) ||
+    key.includes("REPLACE_ME") ||
+    key.startsWith("<") ||
+    key.length < 20
+  ) {
+    return undefined;
+  }
+  return key;
 }
 
 function getGenAiClient(): GoogleGenAI | null {
@@ -135,6 +148,25 @@ async function requireUser(req: Request, res: Response): Promise<string | null> 
   return entry.userId;
 }
 
+function decodeJwtSub(token: string): string {
+  try {
+    const parts = token.split(".");
+    if (parts.length >= 2) {
+      const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+      const pad = b64.length % 4 === 0 ? "" : "=".repeat(4 - (b64.length % 4));
+      const payload = JSON.parse(Buffer.from(b64 + pad, "base64").toString("utf8")) as {
+        sub?: unknown;
+      };
+      if (typeof payload.sub === "string" && payload.sub.trim()) {
+        return payload.sub.trim();
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+  return `tok_${crypto.createHash("sha256").update(token).digest("hex").slice(0, 24)}`;
+}
+
 function extractYouTubeId(rawUrl: string): { ok: true; videoId: string; canonicalUrl: string } | { ok: false; error: string } {
   const trimmed = String(rawUrl ?? "").trim();
   if (!trimmed) return { ok: false, error: "Paste a YouTube video URL." };
@@ -202,10 +234,12 @@ async function generateWithFallback(
       lastError = err;
       const msg = err instanceof Error ? err.message : String(err);
       const canFallback =
+        msg.includes("400") ||
         msg.includes("404") ||
         msg.includes("429") ||
         msg.includes("503") ||
         msg.includes("NOT_FOUND") ||
+        msg.includes("INVALID_ARGUMENT") ||
         msg.includes("UNAVAILABLE");
       if (!canFallback || i === MODELS.length - 1) throw err;
     }
@@ -214,7 +248,7 @@ async function generateWithFallback(
 }
 
 const app = express();
-app.use(express.json({ limit: "18mb" }));
+app.use(express.json({ limit: "32mb" }));
 
 app.get("/api/health", (_req: Request, res: Response) => {
   res.json({ ok: true, aiConfigured: Boolean(getGeminiKey()) });
@@ -423,13 +457,24 @@ app.post("/api/ai/chat", async (req: Request, res: Response) => {
       const safeName = String(doc?.name ?? "document").slice(0, 120);
       const mimeType = String(doc?.mimeType ?? "").toLowerCase();
       if (mimeType === "application/pdf" && typeof doc?.base64Data === "string" && doc.base64Data.length > 0) {
-        userParts.push({
-          inlineData: {
-            mimeType: "application/pdf",
-            data: doc.base64Data,
-          },
-        });
-        docNotes.push(`Attached PDF document: ${safeName}`);
+        let extractedPdfText = typeof doc?.textContent === "string" ? doc.textContent.trim() : "";
+        if (!extractedPdfText) {
+          extractedPdfText = await extractPdfTextServer(doc.base64Data);
+        }
+        // Only send inline PDF bytes when under ~3.5MB encoded; otherwise send extracted text so books succeed reliably
+        if (doc.base64Data.length <= 4_500_000) {
+          userParts.push({
+            inlineData: {
+              mimeType: "application/pdf",
+              data: doc.base64Data,
+            },
+          });
+        }
+        if (extractedPdfText) {
+          docNotes.push(`[PDF Document: ${safeName}]\n${extractedPdfText.slice(0, 35000)}`);
+        } else {
+          docNotes.push(`Attached PDF document: ${safeName}`);
+        }
       } else if (typeof doc?.textContent === "string" && doc.textContent.trim()) {
         docNotes.push(
           `[Document: ${safeName}]\n${doc.textContent.trim().slice(0, 35000)}`,
@@ -475,7 +520,6 @@ app.post("/api/ai/chat", async (req: Request, res: Response) => {
       contents,
       config: {
         systemInstruction,
-        temperature: 0.5,
       },
     }));
 
@@ -488,8 +532,39 @@ app.post("/api/ai/chat", async (req: Request, res: Response) => {
     res.json({ success: true, message: text });
   } catch (err) {
     console.error("[/api/ai/chat] error:", err);
-    const msg = err instanceof Error ? err.message : "AI chat request failed.";
-    res.status(502).json({ success: false, error: msg });
+    const rawMsg = err instanceof Error ? err.message : "AI chat request failed.";
+    const lower = rawMsg.toLowerCase();
+    if (lower.includes("api_key_invalid") || lower.includes("api key not valid")) {
+      res.status(503).json({
+        success: false,
+        code: "NOT_CONFIGURED",
+        error: "Gemini API key is invalid or not configured. Please check GEMINI_API_KEY in Settings > Secrets.",
+      });
+      return;
+    }
+    const friendly =
+      lower.includes("payload") || lower.includes("too large") || lower.includes("request entity")
+        ? "That document is too large to analyze all at once. Try uploading a smaller section or PDF under 6 MB."
+        : rawMsg;
+    res.status(502).json({ success: false, error: friendly });
+  }
+});
+
+app.post("/api/documents/extract-pdf", async (req: Request, res: Response) => {
+  if (!requireBearerJwt(req, res)) return;
+  try {
+    const fileBase64 = typeof req.body?.fileBase64 === "string" ? req.body.fileBase64.trim() : "";
+    if (!fileBase64) {
+      res.status(400).json({ success: false, error: "Missing PDF data." });
+      return;
+    }
+    const text = await extractPdfTextServer(fileBase64);
+    res.json({ success: true, text: text.slice(0, 45000) });
+  } catch (err) {
+    res.status(422).json({
+      success: false,
+      error: err instanceof Error ? err.message : "Could not extract PDF text.",
+    });
   }
 });
 
@@ -538,7 +613,6 @@ app.post("/api/ai/transcribe", async (req: Request, res: Response) => {
           ],
         },
       ],
-      config: { temperature: 0.1 },
     }));
 
     res.json({ success: true, transcript: (response.text ?? "").trim() });
@@ -638,7 +712,6 @@ app.post("/api/ai/career-roadmap", async (req: Request, res: Response) => {
             "steps",
           ],
         },
-        temperature: 0.4,
       },
     }));
 
@@ -714,7 +787,6 @@ app.post("/api/ai/career-interview", async (req: Request, res: Response) => {
           },
           required: ["questions"],
         },
-        temperature: 0.45,
       },
     }));
 
@@ -778,7 +850,6 @@ app.post("/api/ai/career-feedback", async (req: Request, res: Response) => {
           },
           required: ["summary", "strengths", "gaps"],
         },
-        temperature: 0.3,
       },
     }));
 
@@ -791,6 +862,789 @@ app.post("/api/ai/career-feedback", async (req: Request, res: Response) => {
       error: err instanceof Error ? err.message : "Could not evaluate answer.",
     });
   }
+});
+
+// =============================================================================
+// Local Private AI Quiz Store & Generation (@google/genai)
+// =============================================================================
+
+interface LocalAiQuestionRecord {
+  id: string;
+  position: number;
+  prompt: string;
+  options: string[];
+  correctOptionIndex: number;
+  explanation: string | null;
+}
+
+interface LocalAiQuizRecord {
+  id: string;
+  userId: string;
+  title: string;
+  description: string | null;
+  category: string;
+  difficulty: string;
+  domainTags: string[];
+  timeLimitSeconds: number;
+  sourceType: "topic" | "file";
+  sourceLabel: string | null;
+  createdAt: string;
+  questions: LocalAiQuestionRecord[];
+}
+
+interface LocalProctorEvent {
+  id: string;
+  eventType: string;
+  warningNumber: number;
+  actionTaken: string;
+  details: string | null;
+  occurredAt: string;
+}
+
+interface LocalQuizSessionRecord {
+  id: string;
+  quizId: string;
+  userId: string;
+  status: "in_progress" | "submitted";
+  startedAt: string;
+  endsAt: string;
+  answers: Record<string, number>;
+  markedQuestions: string[];
+  sectionElapsed: Record<string, number>;
+  violationCount: number;
+  events: LocalProctorEvent[];
+}
+
+interface LocalGradedAnswer {
+  questionId: string;
+  position: number;
+  prompt: string;
+  options: string[];
+  selectedIndex: number;
+  correctIndex: number;
+  isCorrect: boolean;
+  explanation: string | null;
+}
+
+interface LocalQuizAttemptRecord {
+  id: string;
+  quiz_id: string;
+  quiz_title: string;
+  quiz_category: string;
+  quiz_difficulty: string;
+  is_ai_generated: true;
+  user_id: string;
+  correct_count: number;
+  total_questions: number;
+  score_percent: number;
+  coins_awarded: number;
+  duration_seconds: number | null;
+  created_at: string;
+  submission_reason: string;
+  violation_count: number;
+  proctor_events: LocalProctorEvent[];
+  answers: LocalGradedAnswer[];
+}
+
+interface LocalQuestionReport {
+  id: string;
+  quizId: string;
+  questionId: string;
+  userId: string;
+  reason: string;
+  createdAt: string;
+}
+
+interface LocalQuizStore {
+  quizzes: LocalAiQuizRecord[];
+  sessions: LocalQuizSessionRecord[];
+  attempts: LocalQuizAttemptRecord[];
+  reports: LocalQuestionReport[];
+}
+
+const QUIZ_STORE_DIR = path.resolve(process.cwd(), ".data");
+const QUIZ_STORE_FILE = path.join(QUIZ_STORE_DIR, "ai-quizzes-store.json");
+
+function loadQuizStore(): LocalQuizStore {
+  try {
+    if (fs.existsSync(QUIZ_STORE_FILE)) {
+      const raw = fs.readFileSync(QUIZ_STORE_FILE, "utf8");
+      const parsed = JSON.parse(raw) as Partial<LocalQuizStore>;
+      return {
+        quizzes: Array.isArray(parsed.quizzes) ? parsed.quizzes : [],
+        sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+        attempts: Array.isArray(parsed.attempts) ? parsed.attempts : [],
+        reports: Array.isArray(parsed.reports) ? parsed.reports : [],
+      };
+    }
+  } catch (err) {
+    console.warn("[ai-quizzes-store] Could not read store, using fresh:", err);
+  }
+  return { quizzes: [], sessions: [], attempts: [], reports: [] };
+}
+
+function saveQuizStore(store: LocalQuizStore): void {
+  try {
+    fs.mkdirSync(QUIZ_STORE_DIR, { recursive: true });
+    fs.writeFileSync(QUIZ_STORE_FILE, JSON.stringify(store, null, 2), "utf8");
+  } catch (err) {
+    console.error("[ai-quizzes-store] Could not persist store:", err);
+  }
+}
+
+async function extractDocxTextServer(base64: string): Promise<string> {
+  const buf = Buffer.from(base64, "base64");
+  const zip = await JSZip.loadAsync(buf);
+  const doc = zip.file("word/document.xml");
+  if (!doc) {
+    throw new Error("Could not find word/document.xml inside that DOCX file.");
+  }
+  const xml = await doc.async("text");
+  return xml
+    .replace(/<w:p\b[^>]*>/gi, "\n")
+    .replace(/<w:tab\b[^>]*\/>/gi, "\t")
+    .replace(/<w:br\b[^>]*\/>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+async function extractPdfTextServer(base64: string): Promise<string> {
+  try {
+    const cleaned = base64.replace(/\s+/g, "");
+    const buf = Buffer.from(cleaned, "base64");
+    const pdf = await getDocumentProxy(new Uint8Array(buf));
+    const { text } = await extractText(pdf, { mergePages: true });
+    return (Array.isArray(text) ? text.join("\n") : String(text ?? "")).trim();
+  } catch (err) {
+    console.warn("[extractPdfTextServer] failed:", err instanceof Error ? err.message : err);
+    return "";
+  }
+}
+
+function gradeLocalQuizSession(
+  store: LocalQuizStore,
+  quiz: LocalAiQuizRecord,
+  session: LocalQuizSessionRecord,
+  submittedAnswers: Record<string, number>,
+  submissionReason: string,
+) {
+  const nowIso = new Date().toISOString();
+  const startedMs = new Date(session.startedAt).getTime();
+  const durationSeconds = Number.isFinite(startedMs)
+    ? Math.max(1, Math.round((Date.now() - startedMs) / 1000))
+    : null;
+
+  let correctCount = 0;
+  const graded: LocalGradedAnswer[] = quiz.questions.map((q) => {
+    const rawSel = submittedAnswers[q.id];
+    const selectedIndex =
+      typeof rawSel === "number" && Number.isInteger(rawSel) && rawSel >= 0 && rawSel < q.options.length
+        ? rawSel
+        : -1;
+    const isCorrect = selectedIndex === q.correctOptionIndex;
+    if (isCorrect) correctCount += 1;
+    return {
+      questionId: q.id,
+      position: q.position,
+      prompt: q.prompt,
+      options: q.options,
+      selectedIndex,
+      correctIndex: q.correctOptionIndex,
+      isCorrect,
+      explanation: q.explanation,
+    };
+  });
+
+  const totalQuestions = Math.max(1, quiz.questions.length);
+  const scorePercent = Math.round((correctCount / totalQuestions) * 100);
+  const attemptId = `local-att-${crypto.randomUUID()}`;
+
+  const attemptRow: LocalQuizAttemptRecord = {
+    id: attemptId,
+    quiz_id: quiz.id,
+    quiz_title: quiz.title,
+    quiz_category: quiz.category,
+    quiz_difficulty: quiz.difficulty,
+    is_ai_generated: true,
+    user_id: quiz.userId,
+    correct_count: correctCount,
+    total_questions: totalQuestions,
+    score_percent: scorePercent,
+    coins_awarded: 0,
+    duration_seconds: durationSeconds,
+    created_at: nowIso,
+    submission_reason: submissionReason,
+    violation_count: session.violationCount,
+    proctor_events: [...session.events],
+    answers: graded,
+  };
+
+  session.status = "submitted";
+  session.answers = { ...submittedAnswers };
+  store.attempts.unshift(attemptRow);
+  saveQuizStore(store);
+
+  return {
+    success: true,
+    attemptId,
+    sessionId: session.id,
+    createdAt: nowIso,
+    startedAt: session.startedAt,
+    endsAt: session.endsAt,
+    submittedAt: nowIso,
+    submissionReason,
+    violationCount: session.violationCount,
+    proctorEvents: session.events,
+    quizId: quiz.id,
+    isAiGenerated: true,
+    sourceType: quiz.sourceType,
+    sourceLabel: quiz.sourceLabel,
+    correctCount,
+    totalQuestions,
+    scorePercent,
+    durationSeconds,
+    coinsAwarded: 0,
+    alreadyAwarded: true,
+    totalCoins: 0,
+    results: graded,
+  };
+}
+
+function summarizeLocalQuiz(quiz: LocalAiQuizRecord, attempts: LocalQuizAttemptRecord[]) {
+  const quizAttempts = attempts.filter((a) => a.quiz_id === quiz.id && a.user_id === quiz.userId);
+  const best = quizAttempts.reduce<number | null>(
+    (acc, cur) => (acc === null || cur.score_percent > acc ? cur.score_percent : acc),
+    null,
+  );
+  return {
+    id: quiz.id,
+    title: quiz.title,
+    description: quiz.description,
+    category: quiz.category,
+    difficulty: quiz.difficulty,
+    domain_tags: quiz.domainTags,
+    reward_coins: 0,
+    time_limit_seconds: quiz.timeLimitSeconds,
+    is_ai_generated: true,
+    source_type: quiz.sourceType,
+    source_label: quiz.sourceLabel,
+    question_count: quiz.questions.length,
+    already_claimed_coins: true,
+    best_score_percent: best,
+  };
+}
+
+app.post("/api/ai/generate-quiz", async (req: Request, res: Response) => {
+  const token = requireBearerJwt(req, res);
+  if (!token) return;
+  const userId = decodeJwtSub(token);
+
+  const ai = getGenAiClient();
+  if (!ai) {
+    res.status(503).json({
+      success: false,
+      code: "NOT_CONFIGURED",
+      error: "AI quiz generation requires GEMINI_API_KEY configured on the server.",
+    });
+    return;
+  }
+
+  try {
+    const mode = req.body?.mode === "file" ? "file" : "topic";
+    const domain = String(req.body?.domain ?? "General Knowledge").trim().slice(0, 60) || "General Knowledge";
+    const difficulty = ["Beginner", "Intermediate", "Advanced"].includes(String(req.body?.difficulty))
+      ? String(req.body.difficulty)
+      : "Intermediate";
+    const requestedCount = Math.max(5, Math.min(30, Math.round(Number(req.body?.questionCount) || 10)));
+
+    const userParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+    let sourceLabel: string;
+
+    if (mode === "topic") {
+      const topic = String(req.body?.topic ?? "").trim().slice(0, 160);
+      if (topic.length < 2) {
+        res.status(400).json({ success: false, error: "Please enter a topic between 2 and 160 characters." });
+        return;
+      }
+      sourceLabel = topic;
+      userParts.push({
+        text: [
+          `Generate a high-quality ${difficulty} multiple-choice quiz with exactly ${requestedCount} questions on the topic: "${topic}".`,
+          `Domain/subject area: ${domain}.`,
+          "For every question: provide 4 distinct options, exact integer correct_option_index (0-3), a concise educational explanation, and a short concept source_line.",
+          "Return valid JSON matching the schema with insufficient_content = false.",
+        ].join("\n"),
+      });
+    } else {
+      const fileName = String(req.body?.fileName ?? "notes").trim().slice(0, 120);
+      const mimeType = String(req.body?.mimeType ?? "").toLowerCase();
+      const fileBase64 = typeof req.body?.fileBase64 === "string" ? req.body.fileBase64.trim() : "";
+      if (!fileBase64) {
+        res.status(400).json({ success: false, error: "Please upload a PDF or DOCX file." });
+        return;
+      }
+      sourceLabel = fileName;
+      const isDocx =
+        fileName.toLowerCase().endsWith(".docx") ||
+        mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+      if (isDocx) {
+        const extracted = await extractDocxTextServer(fileBase64);
+        if (extracted.length < 40) {
+          res.status(400).json({
+            success: false,
+            error: "Not enough readable text found inside that DOCX file.",
+          });
+          return;
+        }
+        userParts.push({
+          text: [
+            `Generate a ${difficulty} multiple-choice quiz with up to ${requestedCount} questions grounded strictly in this uploaded DOCX ("${fileName}"):`,
+            `Domain: ${domain}`,
+            "",
+            extracted.slice(0, 55000),
+          ].join("\n"),
+        });
+      } else {
+        const extractedPdf = await extractPdfTextServer(fileBase64);
+        if (fileBase64.length <= 4_500_000 || !extractedPdf) {
+          userParts.push({
+            inlineData: {
+              mimeType: "application/pdf",
+              data: fileBase64,
+            },
+          });
+        }
+        userParts.push({
+          text: extractedPdf
+            ? `Generate a ${difficulty} multiple-choice quiz with ${requestedCount} questions grounded strictly in the PDF "${fileName}" (domain: ${domain}). Include exact source_line references from the document for each explanation.\n\nDocument excerpt:\n${extractedPdf.slice(0, 50000)}`
+            : `Generate a ${difficulty} multiple-choice quiz with ${requestedCount} questions grounded strictly in the attached PDF "${fileName}" (domain: ${domain}). Include exact source_line references from the document for each explanation.`,
+        });
+      }
+    }
+
+    const response = await generateWithFallback(ai, (model) => ({
+      model,
+      contents: [{ role: "user", parts: userParts }],
+      config: {
+        systemInstruction:
+          "You are an expert educator writing clear, accurate, non-ambiguous multiple-choice practice questions with 4 distinct answer choices per question and concise explanations.",
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            insufficient_content: { type: Type.BOOLEAN },
+            insufficient_reason: { type: Type.STRING },
+            title: { type: Type.STRING },
+            description: { type: Type.STRING },
+            domain_tags: { type: Type.ARRAY, items: { type: Type.STRING } },
+            questions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  prompt: { type: Type.STRING },
+                  options: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  correct_option_index: { type: Type.INTEGER },
+                  explanation: { type: Type.STRING },
+                  source_line: { type: Type.STRING },
+                },
+                required: [
+                  "prompt",
+                  "options",
+                  "correct_option_index",
+                  "explanation",
+                  "source_line",
+                ],
+              },
+            },
+          },
+          required: [
+            "insufficient_content",
+            "insufficient_reason",
+            "title",
+            "description",
+            "domain_tags",
+            "questions",
+          ],
+        },
+      },
+    }));
+
+    const parsed = JSON.parse(response.text || "{}") as {
+      insufficient_content?: boolean;
+      insufficient_reason?: string;
+      title?: string;
+      description?: string;
+      domain_tags?: string[];
+      questions?: Array<{
+        prompt?: string;
+        options?: string[];
+        correct_option_index?: number;
+        explanation?: string;
+        source_line?: string;
+      }>;
+    };
+
+    if (parsed.insufficient_content) {
+      res.status(400).json({
+        success: false,
+        error: parsed.insufficient_reason || "Not enough material to generate a quiz from that source.",
+      });
+      return;
+    }
+
+    const rawQuestions = Array.isArray(parsed.questions) ? parsed.questions : [];
+    const normalizedQuestions: LocalAiQuestionRecord[] = [];
+    for (let i = 0; i < rawQuestions.length && normalizedQuestions.length < 30; i++) {
+      const q = rawQuestions[i];
+      const prompt = String(q?.prompt ?? "").trim();
+      const opts = Array.isArray(q?.options)
+        ? q.options.map((o) => String(o ?? "").trim()).filter(Boolean)
+        : [];
+      if (!prompt || opts.length < 2) continue;
+      while (opts.length < 4) opts.push(`Option ${opts.length + 1}`);
+      const fourOpts = opts.slice(0, 4);
+      const rawIdx = Number(q?.correct_option_index ?? 0);
+      const correctIdx =
+        Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < fourOpts.length ? rawIdx : 0;
+      const baseExp = String(q?.explanation ?? "").trim();
+      const srcLine = String(q?.source_line ?? "").trim();
+      const explanation =
+        srcLine && !baseExp.toLowerCase().includes("source:")
+          ? `${baseExp}\n\nSource: ${srcLine}`.trim()
+          : baseExp || null;
+
+      normalizedQuestions.push({
+        id: `lq-${crypto.randomUUID()}`,
+        position: normalizedQuestions.length + 1,
+        prompt,
+        options: fourOpts,
+        correctOptionIndex: correctIdx,
+        explanation,
+      });
+    }
+
+    if (normalizedQuestions.length === 0) {
+      res.status(502).json({
+        success: false,
+        error: "AI could not construct valid questions. Try refining your topic.",
+      });
+      return;
+    }
+
+    const quizRecord: LocalAiQuizRecord = {
+      id: `local-ai-${crypto.randomUUID()}`,
+      userId,
+      title: String(parsed.title || `${sourceLabel} Practice Quiz`).trim().slice(0, 140),
+      description: String(
+        parsed.description || `Private AI practice quiz on ${sourceLabel}.`,
+      )
+        .trim()
+        .slice(0, 400),
+      category: domain,
+      difficulty,
+      domainTags: Array.isArray(parsed.domain_tags)
+        ? parsed.domain_tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 8)
+        : [domain],
+      timeLimitSeconds: Math.min(10800, Math.max(300, normalizedQuestions.length * 90)),
+      sourceType: mode,
+      sourceLabel,
+      createdAt: new Date().toISOString(),
+      questions: normalizedQuestions,
+    };
+
+    const store = loadQuizStore();
+    store.quizzes.unshift(quizRecord);
+    saveQuizStore(store);
+
+    res.json({
+      success: true,
+      quiz: summarizeLocalQuiz(quizRecord, store.attempts),
+    });
+  } catch (err) {
+    console.error("[/api/ai/generate-quiz] error:", err);
+    const rawMsg = err instanceof Error ? err.message : "Could not generate AI quiz right now.";
+    const lower = rawMsg.toLowerCase();
+    if (lower.includes("api_key_invalid") || lower.includes("api key not valid")) {
+      res.status(503).json({
+        success: false,
+        code: "NOT_CONFIGURED",
+        error: "Gemini API key is invalid or not configured. Please check GEMINI_API_KEY in Settings > Secrets.",
+      });
+      return;
+    }
+    res.status(502).json({
+      success: false,
+      error: rawMsg,
+    });
+  }
+});
+
+app.get("/api/quizzes/local", (req: Request, res: Response) => {
+  const token = requireBearerJwt(req, res);
+  if (!token) return;
+  const userId = decodeJwtSub(token);
+  const store = loadQuizStore();
+  const userQuizzes = store.quizzes
+    .filter((q) => q.userId === userId)
+    .map((q) => summarizeLocalQuiz(q, store.attempts));
+  const userAttempts = store.attempts.filter((a) => a.user_id === userId);
+  const nowMs = Date.now();
+  const activeSession = store.sessions.find(
+    (s) =>
+      s.userId === userId &&
+      s.status === "in_progress" &&
+      new Date(s.endsAt).getTime() > nowMs,
+  );
+  res.json({
+    success: true,
+    quizzes: userQuizzes,
+    attempts: userAttempts,
+    activeQuizId: activeSession?.quizId ?? null,
+  });
+});
+
+app.get("/api/quizzes/local/:quizId/questions", (req: Request, res: Response) => {
+  const token = requireBearerJwt(req, res);
+  if (!token) return;
+  const userId = decodeJwtSub(token);
+  const quizId = String(req.params.quizId ?? "");
+  const store = loadQuizStore();
+  const quiz = store.quizzes.find((q) => q.id === quizId && q.userId === userId);
+  if (!quiz) {
+    res.status(404).json({ success: false, error: "Private AI quiz not found." });
+    return;
+  }
+  res.json({
+    success: true,
+    questions: quiz.questions.map((q) => ({
+      id: q.id,
+      position: q.position,
+      prompt: q.prompt,
+      options: q.options,
+    })),
+  });
+});
+
+app.delete("/api/quizzes/local/:quizId", (req: Request, res: Response) => {
+  const token = requireBearerJwt(req, res);
+  if (!token) return;
+  const userId = decodeJwtSub(token);
+  const quizId = String(req.params.quizId ?? "");
+  const store = loadQuizStore();
+  const before = store.quizzes.length;
+  store.quizzes = store.quizzes.filter((q) => !(q.id === quizId && q.userId === userId));
+  if (store.quizzes.length === before) {
+    res.status(404).json({ success: false, error: "Private AI quiz not found." });
+    return;
+  }
+  store.sessions = store.sessions.filter((s) => !(s.quizId === quizId && s.userId === userId));
+  store.attempts = store.attempts.filter((a) => !(a.quiz_id === quizId && a.user_id === userId));
+  saveQuizStore(store);
+  res.json({ success: true });
+});
+
+app.post("/api/quizzes/local/session", (req: Request, res: Response) => {
+  const token = requireBearerJwt(req, res);
+  if (!token) return;
+  const userId = decodeJwtSub(token);
+  const action = String(req.body?.action ?? "");
+  const quizId = String(req.body?.quizId ?? "");
+  const store = loadQuizStore();
+  const quiz = store.quizzes.find((q) => q.id === quizId && q.userId === userId);
+  const serverNow = new Date().toISOString();
+
+  if (action === "report_question") {
+    const questionId = String(req.body?.questionId ?? "");
+    const reason = String(req.body?.reason ?? "").trim().slice(0, 400);
+    if (!reason) {
+      res.status(400).json({ success: false, error: "Please include a reason." });
+      return;
+    }
+    store.reports.push({
+      id: `rep-${crypto.randomUUID()}`,
+      quizId,
+      questionId,
+      userId,
+      reason,
+      createdAt: serverNow,
+    });
+    saveQuizStore(store);
+    res.json({ success: true });
+    return;
+  }
+
+  if (!quiz) {
+    res.status(404).json({ success: false, error: "Private AI quiz not found." });
+    return;
+  }
+
+  const formatSession = (s: LocalQuizSessionRecord) => ({
+    id: s.id,
+    quizId: s.quizId,
+    status: s.status,
+    startedAt: s.startedAt,
+    endsAt: s.endsAt,
+    answers: s.answers,
+    markedQuestions: s.markedQuestions,
+    sectionElapsed: s.sectionElapsed,
+    violationCount: s.violationCount,
+    fullscreenSupported: true,
+    events: s.events,
+  });
+
+  if (action === "get_active_session") {
+    const active = store.sessions.find(
+      (s) => s.quizId === quizId && s.userId === userId && s.status === "in_progress",
+    );
+    if (active && new Date(active.endsAt).getTime() <= Date.now()) {
+      gradeLocalQuizSession(store, quiz, active, active.answers, "time_up");
+      res.json({
+        success: true,
+        serverNow,
+        session: null,
+        expiredSession: { message: "Your previous timed session expired and was auto-submitted." },
+      });
+      return;
+    }
+    res.json({ success: true, serverNow, session: active ? formatSession(active) : null });
+    return;
+  }
+
+  if (action === "start_session") {
+    const existing = store.sessions.find(
+      (s) =>
+        s.quizId === quizId &&
+        s.userId === userId &&
+        s.status === "in_progress" &&
+        new Date(s.endsAt).getTime() > Date.now(),
+    );
+    if (existing) {
+      res.json({ success: true, serverNow, session: formatSession(existing) });
+      return;
+    }
+    const startMs = Date.now();
+    const limitSec = Math.max(300, quiz.timeLimitSeconds || quiz.questions.length * 90);
+    const created: LocalQuizSessionRecord = {
+      id: `lses-${crypto.randomUUID()}`,
+      quizId,
+      userId,
+      status: "in_progress",
+      startedAt: new Date(startMs).toISOString(),
+      endsAt: new Date(startMs + limitSec * 1000).toISOString(),
+      answers: {},
+      markedQuestions: [],
+      sectionElapsed: {},
+      violationCount: 0,
+      events: [],
+    };
+    store.sessions.unshift(created);
+    saveQuizStore(store);
+    res.json({ success: true, serverNow, session: formatSession(created) });
+    return;
+  }
+
+  const sessionId = String(req.body?.sessionId ?? "");
+  const session = store.sessions.find(
+    (s) => s.id === sessionId && s.quizId === quizId && s.userId === userId,
+  );
+  if (!session) {
+    res.status(404).json({ success: false, error: "Exam session not found." });
+    return;
+  }
+
+  if (action === "save_answers") {
+    if (req.body?.answers && typeof req.body.answers === "object") {
+      session.answers = req.body.answers as Record<string, number>;
+    }
+    if (Array.isArray(req.body?.markedQuestions)) {
+      session.markedQuestions = req.body.markedQuestions.map(String);
+    }
+    if (req.body?.sectionElapsed && typeof req.body.sectionElapsed === "object") {
+      session.sectionElapsed = req.body.sectionElapsed as Record<string, number>;
+    }
+    saveQuizStore(store);
+    res.json({ success: true, serverNow });
+    return;
+  }
+
+  if (action === "record_proctor_event") {
+    const eventType = String(req.body?.eventType ?? "tab_switch");
+    const details = req.body?.details ? String(req.body.details).slice(0, 200) : null;
+    if (req.body?.answers && typeof req.body.answers === "object") {
+      session.answers = req.body.answers as Record<string, number>;
+    }
+    session.violationCount += 1;
+    const autoSubmitted = session.violationCount >= 3;
+    const eventRec: LocalProctorEvent = {
+      id: `ev-${crypto.randomUUID()}`,
+      eventType,
+      warningNumber: session.violationCount,
+      actionTaken: autoSubmitted ? "auto_submitted" : "warned",
+      details,
+      occurredAt: serverNow,
+    };
+    session.events.push(eventRec);
+
+    if (autoSubmitted) {
+      const submissionPayload = gradeLocalQuizSession(
+        store,
+        quiz,
+        session,
+        session.answers,
+        "auto_violation",
+      );
+      res.json({
+        success: true,
+        warningNumber: session.violationCount,
+        violationCount: session.violationCount,
+        autoSubmitted: true,
+        event: eventRec,
+        events: session.events,
+        submission: submissionPayload,
+        submissionPayload,
+      });
+      return;
+    }
+    saveQuizStore(store);
+    res.json({
+      success: true,
+      warningNumber: session.violationCount,
+      violationCount: session.violationCount,
+      autoSubmitted: false,
+      event: eventRec,
+      events: session.events,
+    });
+    return;
+  }
+
+  if (action === "submit") {
+    const submittedAnswers =
+      req.body?.answers && typeof req.body.answers === "object"
+        ? (req.body.answers as Record<string, number>)
+        : session.answers;
+    const submissionReason = String(req.body?.submissionReason ?? "manual");
+    const submissionPayload = gradeLocalQuizSession(
+      store,
+      quiz,
+      session,
+      submittedAnswers,
+      submissionReason,
+    );
+    res.json(submissionPayload);
+    return;
+  }
+
+  res.status(400).json({ success: false, error: "Unsupported session action." });
 });
 
 async function startServer() {

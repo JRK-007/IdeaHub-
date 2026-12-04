@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { useUser } from "@clerk/react";
+import { useUser, useAuth } from "@clerk/react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useClerkSupabase } from "@/hooks/useClerkSupabase";
@@ -133,6 +133,7 @@ export function QuizRunner({
   onViewLeaderboard,
 }: QuizRunnerProps) {
   const { user, isSignedIn } = useUser();
+  const { getToken } = useAuth();
   const { invokeFunction } = useClerkSupabase();
   const { toast } = useToast();
 
@@ -159,10 +160,28 @@ export function QuizRunner({
   const [reportedIds, setReportedIds] = useState<Record<string, boolean>>({});
 
   const isAiQuiz = Boolean(quiz.is_ai_generated);
+  const isLocalAiQuiz = quiz.id.startsWith("local-ai-");
 
   const { data: questions = [], isLoading, isError } = useQuery<SafeQuizQuestion[]>({
     queryKey: ["quiz-questions", quiz.id],
     queryFn: async () => {
+      if (isLocalAiQuiz) {
+        const token = await getToken();
+        if (!token) throw new Error("Sign in required.");
+        const res = await fetch(`/api/quizzes/local/${encodeURIComponent(quiz.id)}/questions`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const payload = (await res.json().catch(() => ({}))) as {
+          success?: boolean;
+          questions?: SafeQuizQuestion[];
+          error?: string;
+        };
+        if (!res.ok || !payload.success) {
+          throw new Error(payload.error || "Could not load quiz questions.");
+        }
+        return payload.questions ?? [];
+      }
+
       // Strictly query only prompt & options (answer keys live in a service-role-only table)
       const { data, error } = await supabase
         .from("quiz_questions")
@@ -260,22 +279,48 @@ export function QuizRunner({
 
       setSubmitting(true);
       try {
-        const { data, error } = await invokeFunction<QuizSubmitResponse>("quizzes", {
-          body: {
-            action: "submit",
-            quizId: quiz.id,
-            sessionId,
-            answers: currentAnswers,
-            submissionReason: reason,
-          },
-        });
+        let resultData: QuizSubmitResponse | null = null;
+        if (isLocalAiQuiz) {
+          const token = await getToken();
+          if (!token) throw new Error("Sign in required.");
+          const res = await fetch("/api/quizzes/local/session", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              action: "submit",
+              quizId: quiz.id,
+              sessionId,
+              answers: currentAnswers,
+              submissionReason: reason,
+            }),
+          });
+          const payload = (await res.json().catch(() => null)) as QuizSubmitResponse | null;
+          if (!res.ok || !payload?.success) {
+            throw new Error(payload?.error || "Could not submit quiz.");
+          }
+          resultData = payload;
+        } else {
+          const { data, error } = await invokeFunction<QuizSubmitResponse>("quizzes", {
+            body: {
+              action: "submit",
+              quizId: quiz.id,
+              sessionId,
+              answers: currentAnswers,
+              submissionReason: reason,
+            },
+          });
 
-        if (error || !data?.success) {
-          throw new Error(error?.message || data?.error || "Could not submit quiz.");
+          if (error || !data?.success) {
+            throw new Error(error?.message || data?.error || "Could not submit quiz.");
+          }
+          resultData = data;
         }
 
         finalizeResult(
-          data,
+          resultData,
           reason === "time_up"
             ? "Time limit reached. Your autosaved answers were submitted automatically."
             : undefined,
@@ -290,7 +335,7 @@ export function QuizRunner({
         setSubmitting(false);
       }
     },
-    [isSignedIn, questions, invokeFunction, quiz.id, finalizeResult, toast],
+    [isSignedIn, isLocalAiQuiz, questions, getToken, invokeFunction, quiz.id, finalizeResult, toast],
   );
 
   const handleTimeExpired = useCallback(
@@ -320,19 +365,41 @@ export function QuizRunner({
 
     setReporting(true);
     try {
-      const { data, error } = await invokeFunction<{ success?: boolean; error?: string }>(
-        "quizzes",
-        {
-          body: {
+      if (isLocalAiQuiz) {
+        const token = await getToken();
+        if (!token) throw new Error("Sign in required.");
+        const res = await fetch("/api/quizzes/local/session", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
             action: "report_question",
             quizId: quiz.id,
             questionId: reportTarget.questionId,
             reason: trimmed,
+          }),
+        });
+        const payload = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
+        if (!res.ok || !payload.success) {
+          throw new Error(payload.error || "Could not submit report.");
+        }
+      } else {
+        const { data, error } = await invokeFunction<{ success?: boolean; error?: string }>(
+          "quizzes",
+          {
+            body: {
+              action: "report_question",
+              quizId: quiz.id,
+              questionId: reportTarget.questionId,
+              reason: trimmed,
+            },
           },
-        },
-      );
-      if (error || !data?.success) {
-        throw new Error(error?.message || data?.error || "Could not submit report.");
+        );
+        if (error || !data?.success) {
+          throw new Error(error?.message || data?.error || "Could not submit report.");
+        }
       }
 
       setReportedIds((prev) => ({ ...prev, [reportTarget.questionId]: true }));

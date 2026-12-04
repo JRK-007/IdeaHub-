@@ -206,11 +206,106 @@ Deno.serve(async (req) => {
       return respond(500, { success: false, error: 'Failed to refresh portal access' });
     }
 
+    // Detect & remove any other existing profiles that use the exact same verified email ID.
+    const duplicateProfiles: Array<{
+      user_id: string;
+      display_name: string | null;
+      email: string | null;
+    }> = [];
+    let duplicateDeleted = 0;
+
+    const { data: sameEmailProfiles } = await supa
+      .from('profiles')
+      .select('user_id, display_name, email')
+      .ilike('email', email)
+      .neq('user_id', userId);
+
+    const dupRows = (sameEmailProfiles ?? []) as Array<{
+      user_id: string;
+      display_name: string | null;
+      email: string | null;
+    }>;
+
+    const safeDeleteEq = async (table: string, col: string, val: string) => {
+      try {
+        await supa.from(table).delete().eq(col, val);
+      } catch {
+        /* ignore optional/missing tables */
+      }
+    };
+
+    for (const dup of dupRows) {
+      const dupId = dup.user_id;
+      if (!dupId || dupId === userId) continue;
+      duplicateProfiles.push(dup);
+
+      // Reassign any communities owned by the duplicate profile so FKs remain intact.
+      try {
+        await supa
+          .from('communities')
+          .update({ admin_user_id: userId })
+          .eq('admin_user_id', dupId);
+      } catch {
+        /* ignore */
+      }
+
+      const { data: dupGoals } = await supa
+        .from('goals')
+        .select('id')
+        .eq('user_id', dupId);
+      const dupGoalIds = (dupGoals ?? []).map((g) => g.id as string);
+      if (dupGoalIds.length > 0) {
+        try {
+          await supa.from('goal_progress').delete().in('goal_id', dupGoalIds);
+          await supa.from('goal_completions').delete().in('goal_id', dupGoalIds);
+        } catch {
+          /* ignore */
+        }
+      }
+
+      await safeDeleteEq('goal_completions', 'user_id', dupId);
+      await safeDeleteEq('goals', 'user_id', dupId);
+      await safeDeleteEq('community_posts', 'user_id', dupId);
+      await safeDeleteEq('community_members', 'user_id', dupId);
+      await safeDeleteEq('notifications', 'user_id', dupId);
+      await safeDeleteEq('user_follows', 'follower_id', dupId);
+      await safeDeleteEq('user_follows', 'following_id', dupId);
+      await safeDeleteEq('direct_messages', 'sender_id', dupId);
+      await safeDeleteEq('direct_messages', 'recipient_id', dupId);
+      await safeDeleteEq('direct_conversations', 'participant_a', dupId);
+      await safeDeleteEq('direct_conversations', 'participant_b', dupId);
+      await safeDeleteEq('portal_access', 'user_id', dupId);
+      await safeDeleteEq('user_verifications', 'user_id', dupId);
+      await safeDeleteEq('user_roles', 'user_id', dupId);
+      await safeDeleteEq('user_education', 'user_id', dupId);
+      await safeDeleteEq('professional_profile', 'user_id', dupId);
+      await safeDeleteEq('resume_import_history', 'user_id', dupId);
+      await safeDeleteEq('resume_reports', 'user_id', dupId);
+      await safeDeleteEq('user_appearance_settings', 'user_id', dupId);
+      await safeDeleteEq('user_coins', 'user_id', dupId);
+      await safeDeleteEq('daily_rewards', 'user_id', dupId);
+      await safeDeleteEq('coin_transactions', 'user_id', dupId);
+
+      const { error: delDupErr } = await supa
+        .from('profiles')
+        .delete()
+        .eq('user_id', dupId);
+
+      if (!delDupErr) {
+        duplicateDeleted += 1;
+      } else {
+        console.warn('Could not delete duplicate profile:', dupId, delDupErr.message);
+      }
+    }
+
     return respond(200, {
       success: true,
       verified: true,
       profile,
       portal_access: portalAccess ?? null,
+      duplicate_profiles_found: duplicateProfiles.length,
+      duplicate_profiles_deleted: duplicateDeleted,
+      duplicate_profiles: duplicateProfiles,
     });
   } catch (err) {
     console.error('sync-verification error:', err instanceof Error ? err.message : 'Unknown error');

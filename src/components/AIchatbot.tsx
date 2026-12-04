@@ -313,6 +313,7 @@ const AIChatbot = () => {
     if (!files || files.length === 0) return;
     setParsingFile(true);
     try {
+      const token = await getToken();
       for (const file of Array.from(files).slice(0, 4)) {
         if (file.type.startsWith("image/")) {
           if (file.size > 5 * 1024 * 1024) {
@@ -331,7 +332,7 @@ const AIChatbot = () => {
           });
           setAttachedImage(dataUrl);
         } else {
-          const doc = await extractDocumentForChat(file);
+          const doc = await extractDocumentForChat(file, token);
           setAttachedDocs((prev) => [...prev.slice(0, 3), doc]);
         }
       }
@@ -372,7 +373,7 @@ const AIChatbot = () => {
 
     // 1. Primary path: local Express + @google/genai backend (handles images + PDF/DOCX/TXT docs)
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 50000);
+    const timeout = setTimeout(() => controller.abort(), 110000);
 
     try {
       const localRes = await fetch("/api/ai/chat", {
@@ -408,11 +409,23 @@ const AIChatbot = () => {
         return { ok: true, message: localPayload.message };
       }
 
-      // If local Gemini key is not set (503 NOT_CONFIGURED), seamlessly fall back to Supabase Edge Function
-      if (localPayload.code !== "NOT_CONFIGURED" && localRes.status !== 404) {
+      const localErrLower = (localPayload.error || "").toLowerCase();
+      const shouldFallbackToEdge =
+        localPayload.code === "NOT_CONFIGURED" ||
+        localRes.status === 404 ||
+        localRes.status === 503 ||
+        localErrLower.includes("api_key_invalid") ||
+        localErrLower.includes("api key not valid");
+
+      // If local Gemini key is not configured or invalid, seamlessly fall back to Supabase Edge Function
+      if (!shouldFallbackToEdge) {
         return {
           ok: false,
-          error: localPayload.error || "AI assistant could not process your request.",
+          error:
+            localPayload.error ||
+            (localRes.status === 413
+              ? "Attached file is too large for one message. Please upload a PDF under 10 MB."
+              : "AI assistant could not process your request."),
           retryable: localRes.status >= 500,
         };
       }
@@ -421,7 +434,7 @@ const AIChatbot = () => {
         clearTimeout(timeout);
         return {
           ok: false,
-          error: "The AI took too long to respond. Please try again.",
+          error: "The AI took too long to process that document. Please try a shorter excerpt or ask again.",
           retryable: true,
         };
       }
@@ -430,12 +443,30 @@ const AIChatbot = () => {
       clearTimeout(timeout);
     }
 
-    // 2. Fallback: Supabase Edge Function (note: append any extracted text documents inline)
+    // 2. Fallback: Supabase Edge Function (strictly keep message <= 1950 chars & context <= 480 chars)
+    const hasBinaryOnlyPdf =
+      docs.length > 0 && docs.every((d) => !d.textContent && d.mimeType === "application/pdf");
+    if (hasBinaryOnlyPdf) {
+      return {
+        ok: false,
+        error:
+          "That PDF has no selectable text (scanned PDF) and local Gemini is not configured. Check GEMINI_API_KEY in Settings > Secrets, or attach a text-based PDF/DOCX.",
+        retryable: false,
+      };
+    }
+
     const edgeDocsText = docs
       .filter((d) => d.textContent)
-      .map((d) => `\n\n[Attached document: ${d.name}]\n${d.textContent?.slice(0, 6000)}`)
+      .map((d) => `\n\n[Document: ${d.name}]\n${d.textContent?.slice(0, 1400)}`)
       .join("");
-    const combinedPrompt = `${textToSend}${edgeDocsText}`.slice(0, 8000);
+    const combinedPrompt = `${textToSend}${edgeDocsText}`.slice(0, 1950);
+    const edgeContext = [
+      context,
+      docs.length > 0 ? `Attached: ${docs.map((d) => d.name).join(", ")}` : "",
+    ]
+      .filter(Boolean)
+      .join(" | ")
+      .slice(0, 480);
 
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
@@ -455,7 +486,7 @@ const AIChatbot = () => {
             role: m.role,
             content: m.content.slice(0, 2000),
           })),
-          context,
+          context: edgeContext,
           imageDataUrl: imageDataUrl ?? null,
           persona,
         }),
