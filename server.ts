@@ -69,18 +69,70 @@ function getGenAiClient(): GoogleGenAI | null {
   });
 }
 
-function requireBearerJwt(req: Request, res: Response): string | null {
+const SUPABASE_URL = "https://zqfbkmabjhckeyjrnprh.supabase.co";
+// Publishable (anon) key: public by design, identical to the one in the browser client.
+const SUPABASE_PUBLISHABLE_KEY =
+  process.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InpxZmJrbWFiamhja2V5anJucHJoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQyMTU1MjYsImV4cCI6MjA5OTc5MTUyNn0.qUWZfgYxmumzZx0yVrh0RRjMdX3xoQ-A_kpxDkBTngQ";
+
+const verifiedTokens = new Map<string, { userId: string; expires: number }>();
+const rateWindow = new Map<string, number[]>();
+const RATE_LIMIT_PER_MIN = 20;
+
+/**
+ * Verifies the caller's session with Supabase (which checks the Clerk token's signature),
+ * then applies a small per-user rate limit so nobody can drain the free AI quota.
+ * Returns the user id, or null after sending an error response.
+ */
+async function requireUser(req: Request, res: Response): Promise<string | null> {
   const authHeader = req.headers.authorization ?? "";
   if (!authHeader.startsWith("Bearer ")) {
     res.status(401).json({ success: false, error: "Authentication required. Please sign in." });
     return null;
   }
   const token = authHeader.slice(7).trim();
-  if (!token || (!JWT_RE.test(token) && token.length < 16)) {
+  if (!token || !JWT_RE.test(token)) {
     res.status(401).json({ success: false, error: "Invalid session token. Please sign in again." });
     return null;
   }
-  return token;
+
+  const now = Date.now();
+  let entry = verifiedTokens.get(token);
+  if (!entry || entry.expires < now) {
+    try {
+      const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/clerk_user_id`, {
+        method: "POST",
+        headers: {
+          apikey: SUPABASE_PUBLISHABLE_KEY,
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: "{}",
+        signal: AbortSignal.timeout(6000),
+      });
+      const userId = r.ok ? await r.json().catch(() => null) : null;
+      if (typeof userId !== "string" || !userId) {
+        res.status(401).json({ success: false, error: "Invalid session token. Please sign in again." });
+        return null;
+      }
+      entry = { userId, expires: now + 60_000 };
+      verifiedTokens.set(token, entry);
+      if (verifiedTokens.size > 2000) verifiedTokens.clear();
+    } catch {
+      res.status(503).json({ success: false, error: "Could not verify your session. Please try again." });
+      return null;
+    }
+  }
+
+  const recent = (rateWindow.get(entry.userId) ?? []).filter((t) => now - t < 60_000);
+  if (recent.length >= RATE_LIMIT_PER_MIN) {
+    res.status(429).json({ success: false, error: "Too many AI requests. Please wait a minute." });
+    return null;
+  }
+  recent.push(now);
+  rateWindow.set(entry.userId, recent);
+  if (rateWindow.size > 5000) rateWindow.clear();
+  return entry.userId;
 }
 
 function extractYouTubeId(rawUrl: string): { ok: true; videoId: string; canonicalUrl: string } | { ok: false; error: string } {
@@ -168,7 +220,20 @@ app.get("/api/health", (_req: Request, res: Response) => {
   res.json({ ok: true, aiConfigured: Boolean(getGeminiKey()) });
 });
 
+const ipWindow = new Map<string, number[]>();
 app.post("/api/youtube/metadata", async (req: Request, res: Response) => {
+  // Public lookup, but limited per address so the YouTube quota cannot be drained.
+  const ip = String(req.ip ?? "unknown");
+  const nowMs = Date.now();
+  const hits = (ipWindow.get(ip) ?? []).filter((t) => nowMs - t < 60_000);
+  if (hits.length >= 30) {
+    res.status(429).json({ success: false, error: "Too many requests. Please wait a minute." });
+    return;
+  }
+  hits.push(nowMs);
+  ipWindow.set(ip, hits);
+  if (ipWindow.size > 5000) ipWindow.clear();
+
   const rawUrl = typeof req.body?.youtubeUrl === "string" ? req.body.youtubeUrl : "";
   const parsed = extractYouTubeId(rawUrl);
   if (parsed.ok === false) {
@@ -309,7 +374,7 @@ interface ChatDocInput {
 }
 
 app.post("/api/ai/chat", async (req: Request, res: Response) => {
-  if (!requireBearerJwt(req, res)) return;
+  if (!(await requireUser(req, res))) return;
 
   const ai = getGenAiClient();
   if (!ai) {
@@ -429,7 +494,7 @@ app.post("/api/ai/chat", async (req: Request, res: Response) => {
 });
 
 app.post("/api/ai/transcribe", async (req: Request, res: Response) => {
-  if (!requireBearerJwt(req, res)) return;
+  if (!(await requireUser(req, res))) return;
 
   const ai = getGenAiClient();
   if (!ai) {
@@ -487,7 +552,7 @@ app.post("/api/ai/transcribe", async (req: Request, res: Response) => {
 });
 
 app.post("/api/ai/career-roadmap", async (req: Request, res: Response) => {
-  if (!requireBearerJwt(req, res)) return;
+  if (!(await requireUser(req, res))) return;
   const ai = getGenAiClient();
   if (!ai) {
     res.status(503).json({ success: false, code: "NOT_CONFIGURED", error: "AI not configured." });
@@ -589,7 +654,7 @@ app.post("/api/ai/career-roadmap", async (req: Request, res: Response) => {
 });
 
 app.post("/api/ai/career-interview", async (req: Request, res: Response) => {
-  if (!requireBearerJwt(req, res)) return;
+  if (!(await requireUser(req, res))) return;
   const ai = getGenAiClient();
   if (!ai) {
     res.status(503).json({ success: false, code: "NOT_CONFIGURED", error: "AI not configured." });
@@ -665,7 +730,7 @@ app.post("/api/ai/career-interview", async (req: Request, res: Response) => {
 });
 
 app.post("/api/ai/career-feedback", async (req: Request, res: Response) => {
-  if (!requireBearerJwt(req, res)) return;
+  if (!(await requireUser(req, res))) return;
   const ai = getGenAiClient();
   if (!ai) {
     res.status(503).json({ success: false, code: "NOT_CONFIGURED", error: "AI not configured." });

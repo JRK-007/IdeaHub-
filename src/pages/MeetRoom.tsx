@@ -137,7 +137,7 @@ interface SpeechRecognitionLike {
   stop: () => void;
 }
 
-interface AudioSinkElement extends HTMLAudioElement {
+interface AudioSinkElement extends Omit<HTMLAudioElement, "setSinkId"> {
   setSinkId?: (sinkId: string) => Promise<void>;
 }
 

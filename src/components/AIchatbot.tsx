@@ -555,7 +555,7 @@ const AIChatbot = () => {
         content: m.text.slice(0, 2000),
       }));
 
-    let result = await callChatbot(userMessage.text, history, image, docs);
+    let result: Awaited<ReturnType<typeof callChatbot>> = await callChatbot(userMessage.text, history, image, docs);
     if (result.ok === false && result.retryable) {
       await new Promise((r) => setTimeout(r, 700));
       result = await callChatbot(userMessage.text, history, image, docs);
@@ -571,7 +571,7 @@ const AIChatbot = () => {
       appendMessagesToThread(targetThreadId, [aiMessage]);
       if (voice.voiceReplies) voice.speak(result.message);
     } else {
-      const errText = result.error;
+      const errText = (result as { ok: false; error: string }).error;
       appendMessagesToThread(targetThreadId, [
         {
           id: `${Date.now() + 1}`,

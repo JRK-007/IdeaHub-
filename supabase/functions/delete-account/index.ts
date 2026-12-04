@@ -716,6 +716,9 @@ Deno.serve(async (req) => {
     await deleteRowsByEq(supa, "company_requests", "requested_by", userId);
 
     // Newer feature data
+    await deleteRowsByEq(supa, "user_chat_preferences", "user_id", userId, true);
+    await deleteRowsByEq(supa, "official_group_followers", "user_id", userId, true);
+    await deleteRowsByEq(supa, "meet_rooms", "created_by", userId, true);
     await deleteRowsByEq(supa, "quiz_question_reports", "user_id", userId, true);
     await deleteRowsByEq(supa, "quiz_proctor_events", "user_id", userId, true);
     await deleteRowsByEq(supa, "quiz_sessions", "user_id", userId, true);
