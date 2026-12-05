@@ -5,7 +5,6 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
 import { ThemeProvider } from "@/components/theme-provider";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useUser } from "@clerk/react";
 import { useClerkUserSync } from "@/hooks/useClerkUserSync";
 import { useClerkSupabaseAuth } from "@/hooks/useClerkSupabaseAuth";
@@ -13,8 +12,8 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { PrivateBackgroundLayer } from "@/components/PrivateBackgroundLayer";
 import { Loader2 } from "lucide-react";
+import Index from "./pages/Index";
 
-const Index = lazy(() => import("./pages/Index"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 const SignIn = lazy(() => import("./pages/SignIn"));
 const SignUp = lazy(() => import("./pages/SignUp"));
@@ -51,18 +50,15 @@ const Messages = lazy(() => import("./pages/Messages"));
 const MeetRoom = lazy(() => import("./pages/MeetRoom"));
 const DeleteAccount = lazy(() => import("./pages/DeleteAccount"));
 const Privacy = lazy(() => import("./pages/Privacy"));
-const OwlMascot = lazy(() => import("@/components/OwlMascot"));
 
-const queryClient = new QueryClient();
-
-const AUTH_ROUTES = [
-  "/sign-in",
-  "/sign-up",
-  "/onboarding",
-  "/forgot-password",
-  "/reset-password",
-  "/verify-email",
-];
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 60_000,
+      refetchOnWindowFocus: false,
+    },
+  },
+});
 
 function RouteFallback() {
   return (
@@ -82,9 +78,7 @@ const AnimatedRoutes = () => {
   useClerkSupabaseAuth();
   const { user } = useUser();
   const location = useLocation();
-  const shouldReduceMotion = useReducedMotion();
   const userKey = user?.id ?? "anon";
-  const showOwl = AUTH_ROUTES.some((p) => location.pathname.startsWith(p));
 
   // Every page opens at its top, not wherever the previous page was scrolled.
   useEffect(() => {
@@ -94,88 +88,15 @@ const AnimatedRoutes = () => {
   return (
     <>
       <PrivateBackgroundLayer />
-      <AnimatePresence mode="wait">
       <ErrorBoundary key={location.pathname}>
         <Suspense fallback={<RouteFallback />}>
           <Routes location={location} key={location.pathname}>
-            <Route
-              path="/"
-              element={
-                <motion.div
-                  initial={shouldReduceMotion ? false : { opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={shouldReduceMotion ? undefined : { opacity: 0 }}
-                  transition={{ duration: 0.25, ease: "easeInOut" }}
-                >
-                  <Index />
-                </motion.div>
-              }
-            />
-            <Route
-              path="/sign-in"
-              element={
-                <motion.div
-                  initial={shouldReduceMotion ? false : { opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={shouldReduceMotion ? undefined : { opacity: 0, y: -12 }}
-                  transition={{ duration: 0.2 }}
-                >
-                  <SignIn />
-                </motion.div>
-              }
-            />
-            <Route
-              path="/sign-up"
-              element={
-                <motion.div
-                  initial={shouldReduceMotion ? false : { opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={shouldReduceMotion ? undefined : { opacity: 0, y: -12 }}
-                  transition={{ duration: 0.2 }}
-                >
-                  <SignUp />
-                </motion.div>
-              }
-            />
-            <Route
-              path="/profile"
-              element={
-                <motion.div
-                  initial={shouldReduceMotion ? false : { opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={shouldReduceMotion ? undefined : { opacity: 0 }}
-                  transition={{ duration: 0.15 }}
-                >
-                  <Profile key={userKey} />
-                </motion.div>
-              }
-            />
-            <Route
-              path="/explore"
-              element={
-                <motion.div
-                  initial={shouldReduceMotion ? false : { opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={shouldReduceMotion ? undefined : { opacity: 0, y: -12 }}
-                  transition={{ duration: 0.15 }}
-                >
-                  <Explore />
-                </motion.div>
-              }
-            />
-            <Route
-              path="/community/:id"
-              element={
-                <motion.div
-                  initial={shouldReduceMotion ? false : { opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={shouldReduceMotion ? undefined : { opacity: 0 }}
-                  transition={{ duration: 0.15 }}
-                >
-                  <Community key={userKey} />
-                </motion.div>
-              }
-            />
+            <Route path="/" element={<Index />} />
+            <Route path="/sign-in" element={<SignIn />} />
+            <Route path="/sign-up" element={<SignUp />} />
+            <Route path="/profile" element={<Profile key={userKey} />} />
+            <Route path="/explore" element={<Explore />} />
+            <Route path="/community/:id" element={<Community key={userKey} />} />
             <Route path="/onboarding" element={<OnboardingWizard />} />
             <Route path="/onboarding/legacy" element={<OnboardingFlow />} />
             <Route path="/admin/moderation" element={<ModerationPage />} />
@@ -212,12 +133,6 @@ const AnimatedRoutes = () => {
           </Routes>
         </Suspense>
       </ErrorBoundary>
-      {showOwl && (
-        <Suspense fallback={null}>
-          <OwlMascot />
-        </Suspense>
-      )}
-      </AnimatePresence>
     </>
   );
 };

@@ -12,6 +12,7 @@ import { useFeedPreferences } from "@/hooks/useFeedPreferences";
 import { useNotifications } from "@/hooks/useNotifications";
 import { useFeedRealtime } from "@/hooks/useFeedRealtime";
 import { useUserBlocks } from "@/hooks/useUserBlocks";
+import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { FEED_MODULES, type FeedModuleKey } from "@/lib/feedModules";
 import { Bell, Inbox, Loader2 } from "lucide-react";
 
@@ -19,6 +20,7 @@ const PAGE_SIZE = 12;
 
 export default function HomeFeed() {
   const { user } = useUser();
+  const viewerIsAdmin = useIsAdmin();
   const { preferences, isLoading: prefsLoading } = useFeedPreferences();
   const { unreadCount, unreadByModule, isSignedIn } = useNotifications();
   const { isBlocked, blockUser } = useUserBlocks();
@@ -174,20 +176,27 @@ export default function HomeFeed() {
                 key={item.id}
                 item={item}
                 currentUserId={user?.id}
-                onReport={(targetItem) =>
-                  setReportTarget({
-                    targetType: "post",
-                    targetId: targetItem.id,
-                    targetUserId: targetItem.author_user_id ?? null,
-                    communityId: targetItem.community_id ?? null,
-                    label: targetItem.title,
-                  })
+                onReport={
+                  viewerIsAdmin
+                    ? (targetItem) =>
+                        setReportTarget({
+                          targetType: "post",
+                          targetId: targetItem.id,
+                          targetUserId: targetItem.author_user_id ?? null,
+                          communityId: targetItem.community_id ?? null,
+                          label: targetItem.title,
+                        })
+                    : undefined
                 }
-                onBlockAuthor={(targetItem) => {
-                  if (targetItem.author_user_id) {
-                    void blockUser(targetItem.author_user_id, targetItem.author_name);
-                  }
-                }}
+                onBlockAuthor={
+                  viewerIsAdmin
+                    ? (targetItem) => {
+                        if (targetItem.author_user_id) {
+                          void blockUser(targetItem.author_user_id, targetItem.author_name);
+                        }
+                      }
+                    : undefined
+                }
               />
             ))}
           </div>
@@ -219,12 +228,14 @@ export default function HomeFeed() {
         </div>
       )}
 
-      <ReportDialog
-        target={reportTarget}
-        onOpenChange={(open) => {
-          if (!open) setReportTarget(null);
-        }}
-      />
+      {viewerIsAdmin && (
+        <ReportDialog
+          target={reportTarget}
+          onOpenChange={(open) => {
+            if (!open) setReportTarget(null);
+          }}
+        />
+      )}
     </section>
   );
 }

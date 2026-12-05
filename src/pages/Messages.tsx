@@ -675,6 +675,7 @@ const Messages = () => {
             )}
           </div>
         )}
+        <div className="h-20" aria-hidden="true" />
       </main>
 
       <Footer />

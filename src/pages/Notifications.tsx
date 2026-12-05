@@ -6,15 +6,24 @@ import { cn } from "@/lib/utils";
 import { useNotifications } from "@/hooks/useNotifications";
 import { useFeedRealtime } from "@/hooks/useFeedRealtime";
 
+import { toast } from "sonner";
 import { FeedPreferencesDialog } from "@/components/feed/FeedPreferencesDialog";
 import { moduleLabel } from "@/lib/feedModules";
 import { AlertCircle, BellOff, Check, CheckCheck, Loader2, RefreshCw, Trash2 } from "lucide-react";
 
 export default function Notifications() {
-  const { notifications, unreadCount, isLoading, isError, refetch, isSignedIn, markRead, remove } =
+  const { notifications, unreadCount, isLoading, isError, refetch, isSignedIn, markRead, remove, clearAll } =
     useNotifications();
   useFeedRealtime();
 
+  const handleClearAll = async () => {
+    try {
+      await clearAll.mutateAsync();
+      toast.success("All notifications cleared");
+    } catch {
+      toast.error("Could not clear notifications. Please try again.");
+    }
+  };
 
   return (
     <PageScaffold
@@ -24,6 +33,20 @@ export default function Notifications() {
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <FeedPreferencesDialog />
+          <Button
+            size="sm"
+            variant="outline"
+            className="gap-2 text-destructive hover:text-destructive"
+            disabled={!isSignedIn || notifications.length === 0 || clearAll.isPending}
+            onClick={() => void handleClearAll()}
+          >
+            {clearAll.isPending ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Trash2 className="h-4 w-4" />
+            )}
+            Clear all
+          </Button>
           <Button
             size="sm"
             className="gap-2"

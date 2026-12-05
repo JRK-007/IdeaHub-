@@ -11,6 +11,7 @@ import { PolicyAcceptanceDialog } from '@/components/safety/PolicyAcceptanceDial
 import { ReportDialog, type ReportTarget } from '@/components/safety/ReportDialog';
 import { usePolicyAcceptance } from '@/hooks/usePolicyAcceptance';
 import { useUserBlocks } from '@/hooks/useUserBlocks';
+import { useIsAdmin } from '@/hooks/useIsAdmin';
 import { SAFETY_CONTACT_EMAIL } from '@/lib/policies';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -37,10 +38,16 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { useToast } from '@/components/ui/use-toast';
-import { useUser } from '@clerk/react';
+import { useAuth, useUser } from '@clerk/react';
 import { supabase } from '@/integrations/supabase/client';
 import { postSchema } from '@/lib/validations';
 import type { Json } from '@/integrations/supabase/types';
+import {
+  checkTextSafety,
+  useLiveContentModeration,
+  verifyContentBeforeSend,
+} from '@/lib/contentSafety';
+import { SafetyWarningBanner } from '@/components/safety/SafetyWarningBanner';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -134,6 +141,8 @@ const Community = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { user } = useUser();
+  const viewerIsAdmin = useIsAdmin();
+  const { getToken } = useAuth();
   const { toast } = useToast();
 
   const {
@@ -186,6 +195,17 @@ const Community = () => {
     name: string;
   } | null>(null);
   const [startingCallMode, setStartingCallMode] = useState<'video' | 'audio' | null>(null);
+
+  const postSafety = useLiveContentModeration({
+    text: newPost,
+    enabled: isMember && !isSuspended,
+    toastOnFlag: true,
+  });
+  const editPostSafety = useLiveContentModeration({
+    text: editPostText,
+    enabled: Boolean(editingPost),
+    toastOnFlag: true,
+  });
 
   const MAX_MEDIA = 4;
   const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
@@ -415,6 +435,21 @@ const Community = () => {
           });
           continue;
         }
+        const token = await getToken().catch(() => null);
+        const mediaCheck = await verifyContentBeforeSend({
+          file,
+          authToken: token,
+        });
+        if (!mediaCheck.safe) {
+          toast({
+            title: 'Attachment blocked — unwanted content detected',
+            description:
+              mediaCheck.reason ||
+              `${file.name} was flagged for unsafe content and cannot be attached.`,
+            variant: 'destructive',
+          });
+          continue;
+        }
         const ext = file.name.split('.').pop() || (isImage ? 'jpg' : 'mp4');
         const path = `${id}/${user.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
         const { error: upErr } = await supabase.storage
@@ -509,6 +544,21 @@ const Community = () => {
         });
         return;
       }
+
+      const token = await getToken().catch(() => null);
+      const safety = await verifyContentBeforeSend({
+        text: newPost,
+        authToken: token,
+      });
+      if (!safety.safe) {
+        toast({
+          title: 'Posting disabled — unwanted content detected',
+          description:
+            safety.reason || 'Please revise or delete the flagged text before posting.',
+          variant: 'destructive',
+        });
+        return;
+      }
     }
 
     await requirePolicyAcceptance('publish a post', async () => {
@@ -557,6 +607,21 @@ const Community = () => {
       return;
     }
 
+    const token = await getToken().catch(() => null);
+    const safety = await verifyContentBeforeSend({
+      text,
+      authToken: token,
+    });
+    if (!safety.safe) {
+      toast({
+        title: 'Sending disabled — unwanted content detected',
+        description:
+          safety.reason || 'Please revise or delete the flagged text before commenting.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
     await requirePolicyAcceptance('post a comment', async () => {
       await executeCreateComment(postId);
     });
@@ -578,6 +643,20 @@ const Community = () => {
     if (!editingPost) return;
     const trimmed = editPostText.trim();
     if (!trimmed) return;
+    const token = await getToken().catch(() => null);
+    const safety = await verifyContentBeforeSend({
+      text: trimmed,
+      authToken: token,
+    });
+    if (!safety.safe) {
+      toast({
+        title: 'Saving disabled — unwanted content detected',
+        description:
+          safety.reason || 'Please revise or delete the flagged text before saving.',
+        variant: 'destructive',
+      });
+      return;
+    }
     const { error } = await supabase
       .from('community_posts')
       .update({ content: trimmed })
@@ -1029,6 +1108,13 @@ const Community = () => {
                           disabled={isSuspended}
                         />
 
+                        <SafetyWarningBanner
+                          blocked={postSafety.blocked}
+                          checking={postSafety.checking}
+                          reason={postSafety.reason}
+                          compact
+                        />
+
                         {pendingMedia.length > 0 && (
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                             {pendingMedia.map((m, idx) => (
@@ -1105,7 +1191,9 @@ const Community = () => {
                               isSuspended ||
                               (!newPost.trim() && pendingMedia.length === 0) ||
                               postLoading ||
-                              uploadingMedia
+                              uploadingMedia ||
+                              postSafety.blocked ||
+                              postSafety.checking
                             }
                           >
                             <Send className="h-4 w-4 mr-2" />
@@ -1245,7 +1333,7 @@ const Community = () => {
                                   </button>
                                 )}
 
-                                {user && post.user_id !== user.id && (
+                                {user && viewerIsAdmin && post.user_id !== user.id && (
                                   <>
                                     <button
                                       type="button"
@@ -1333,7 +1421,7 @@ const Community = () => {
                                                     Delete
                                                   </button>
                                                 )}
-                                              {user && comment.user_id !== user.id && (
+                                              {user && viewerIsAdmin && comment.user_id !== user.id && (
                                                 <>
                                                   <button
                                                     type="button"
@@ -1377,44 +1465,60 @@ const Community = () => {
                                   </div>
                                 )}
 
-                                {canDiscuss && (
-                                  <div className="flex gap-2 pt-1">
-                                    <Input
-                                      value={commentDrafts[post.id] ?? ''}
-                                      onChange={(e) =>
-                                        setCommentDrafts((prev) => ({
-                                          ...prev,
-                                          [post.id]: e.target.value,
-                                        }))
-                                      }
-                                      placeholder="Write a comment..."
-                                      maxLength={2000}
-                                      disabled={isSuspended || submittingCommentFor === post.id}
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter' && !e.shiftKey) {
-                                          e.preventDefault();
-                                          void handleCreateComment(post.id);
-                                        }
-                                      }}
-                                    />
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      onClick={() => void handleCreateComment(post.id)}
-                                      disabled={
-                                        isSuspended ||
-                                        !(commentDrafts[post.id] ?? '').trim() ||
-                                        submittingCommentFor === post.id
-                                      }
-                                    >
-                                      {submittingCommentFor === post.id ? (
-                                        <Loader2 className="h-4 w-4 animate-spin" />
-                                      ) : (
-                                        <Send className="h-4 w-4" />
+                                {canDiscuss && (() => {
+                                  const commentDraft = commentDrafts[post.id] ?? '';
+                                  const commentSafety = checkTextSafety(commentDraft);
+                                  return (
+                                    <div className="space-y-2 pt-1">
+                                      {!commentSafety.safe && (
+                                        <SafetyWarningBanner
+                                          blocked
+                                          reason={commentSafety.reason}
+                                          compact
+                                        />
                                       )}
-                                    </Button>
-                                  </div>
-                                )}
+                                      <div className="flex gap-2">
+                                        <Input
+                                          value={commentDraft}
+                                          onChange={(e) =>
+                                            setCommentDrafts((prev) => ({
+                                              ...prev,
+                                              [post.id]: e.target.value,
+                                            }))
+                                          }
+                                          placeholder="Write a comment..."
+                                          maxLength={2000}
+                                          disabled={isSuspended || submittingCommentFor === post.id}
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Enter' && !e.shiftKey) {
+                                              e.preventDefault();
+                                              if (commentSafety.safe) {
+                                                void handleCreateComment(post.id);
+                                              }
+                                            }
+                                          }}
+                                        />
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          onClick={() => void handleCreateComment(post.id)}
+                                          disabled={
+                                            isSuspended ||
+                                            !commentDraft.trim() ||
+                                            !commentSafety.safe ||
+                                            submittingCommentFor === post.id
+                                          }
+                                        >
+                                          {submittingCommentFor === post.id ? (
+                                            <Loader2 className="h-4 w-4 animate-spin" />
+                                          ) : (
+                                            <Send className="h-4 w-4" />
+                                          )}
+                                        </Button>
+                                      </div>
+                                    </div>
+                                  );
+                                })()}
                               </div>
                             )}
                           </CardContent>
@@ -1492,7 +1596,7 @@ const Community = () => {
                                     </Avatar>
                                     <Link to={`/user/${member.user_id}`} className="text-xs truncate hover:underline">{mName}</Link>
                                   </div>
-                                  {user && !isSelf && (
+                                  {user && viewerIsAdmin && !isSelf && (
                                     <div className="flex items-center gap-1 shrink-0">
                                       <button
                                         type="button"
@@ -1575,19 +1679,21 @@ const Community = () => {
         onAccept={acceptPolicies}
       />
 
-      {/* Report Dialog */}
-      <ReportDialog
-        target={reportTarget}
-        onOpenChange={(open) => {
-          if (!open) setReportTarget(null);
-        }}
-        onReported={(t, alsoBlocked) => {
-          if (alsoBlocked && t.targetUserId) {
-            setPosts((prev) => prev.filter((p) => p.user_id !== t.targetUserId));
-            setMembers((prev) => prev.filter((m) => m.user_id !== t.targetUserId));
-          }
-        }}
-      />
+      {/* Report Dialog (Admin-only) */}
+      {viewerIsAdmin && (
+        <ReportDialog
+          target={reportTarget}
+          onOpenChange={(open) => {
+            if (!open) setReportTarget(null);
+          }}
+          onReported={(t, alsoBlocked) => {
+            if (alsoBlocked && t.targetUserId) {
+              setPosts((prev) => prev.filter((p) => p.user_id !== t.targetUserId));
+              setMembers((prev) => prev.filter((m) => m.user_id !== t.targetUserId));
+            }
+          }}
+        />
+      )}
 
       {/* Edit Post Dialog */}
       <Dialog
@@ -1607,11 +1713,20 @@ const Community = () => {
             rows={4}
             maxLength={2000}
           />
+          <SafetyWarningBanner
+            blocked={editPostSafety.blocked}
+            checking={editPostSafety.checking}
+            reason={editPostSafety.reason}
+            compact
+          />
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditingPost(null)}>
               Cancel
             </Button>
-            <Button onClick={confirmSaveEditPost} disabled={!editPostText.trim()}>
+            <Button
+              onClick={confirmSaveEditPost}
+              disabled={!editPostText.trim() || editPostSafety.blocked || editPostSafety.checking}
+            >
               Save Changes
             </Button>
           </DialogFooter>
@@ -1670,33 +1785,35 @@ const Community = () => {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Block User Confirmation */}
-      <AlertDialog
-        open={Boolean(blockConfirmTarget)}
-        onOpenChange={(open) => {
-          if (!open) setBlockConfirmTarget(null);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Block {blockConfirmTarget?.name}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Blocking hides all posts, comments, profiles, and communities between you and{' '}
-              {blockConfirmTarget?.name} in both directions. You can unblock them later in
-              Settings.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={confirmBlockUser}
-              className="bg-destructive hover:bg-destructive/90"
-            >
-              Block User
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {/* Block User Confirmation (Admin-only) */}
+      {viewerIsAdmin && (
+        <AlertDialog
+          open={Boolean(blockConfirmTarget)}
+          onOpenChange={(open) => {
+            if (!open) setBlockConfirmTarget(null);
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Block {blockConfirmTarget?.name}?</AlertDialogTitle>
+              <AlertDialogDescription>
+                Blocking hides all posts, comments, profiles, and communities between you and{' '}
+                {blockConfirmTarget?.name} in both directions. You can unblock them later in
+                Settings.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={confirmBlockUser}
+                className="bg-destructive hover:bg-destructive/90"
+              >
+                Block User
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
 
       <Footer />
       <AIchatbot />

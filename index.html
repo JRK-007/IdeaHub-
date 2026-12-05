@@ -12,29 +12,135 @@
     <link rel="shortcut icon" type="image/svg+xml" href="/icon.svg?v=2" />
     <link rel="mask-icon" href="/icon.svg?v=2" color="#1e40af" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+    <!-- Fast DNS/TLS warm-up for fonts, database, and authentication -->
+    <link rel="preconnect" href="https://zqfbkmabjhckeyjrnprh.supabase.co" crossorigin />
+    <link rel="dns-prefetch" href="https://zqfbkmabjhckeyjrnprh.supabase.co" />
+    <link rel="preconnect" href="https://exotic-bobcat-9066.clerk.accounts.dev" crossorigin />
+    <link rel="dns-prefetch" href="https://exotic-bobcat-9066.clerk.accounts.dev" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
-    <title>IdeaHub+ - Student Learning Community</title>
-    <meta name="description" content="IdeaHub+ - Discover your passions, connect with like-minded students, join study groups, and unlock your potential in a safe, supportive learning community." />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
+
+    <title>IdeaHub+ – Student Learning & Career Community</title>
+    <meta
+      name="description"
+      content="Connect with peers on IdeaHub+, join study communities, practice timed quizzes, and track career goals in a safe learning space."
+    />
     <meta name="author" content="IdeaHub+" />
-    <meta name="keywords" content="students, education, study groups, interests, learning community, career guidance, academic goals" />
+    <meta name="application-name" content="IdeaHub+" />
+    <meta
+      name="keywords"
+      content="IdeaHub+, students, education, study groups, quizzes, learning community, career guidance, academic goals"
+    />
 
-    <meta property="og:title" content="IdeaHub+ - Student Learning Community" />
-    <meta property="og:description" content="Connect with like-minded students, explore your interests, join study groups, and achieve your academic goals together." />
+    <!-- OpenGraph social share metadata -->
     <meta property="og:type" content="website" />
-    <meta property="og:image" content="https://lovable.dev/opengraph-image-p98pqg.png" />
+    <meta property="og:site_name" content="IdeaHub+" />
+    <meta property="og:title" content="IdeaHub+ – Student Learning & Career Community" />
+    <meta
+      property="og:description"
+      content="Connect with peers on IdeaHub+, join study communities, practice timed quizzes, and track career goals in a safe learning space."
+    />
+    <meta property="og:image" content="/pwa-512x512.png" />
+    <meta property="og:image:alt" content="IdeaHub+ – Student Learning & Career Community" />
 
+    <!-- Twitter / X share card -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:site" content="@lovable_dev" />
-    <meta name="twitter:image" content="https://lovable.dev/opengraph-image-p98pqg.png" />
+    <meta name="twitter:site" content="@ideahubplus" />
+    <meta name="twitter:title" content="IdeaHub+ – Student Learning & Career Community" />
+    <meta
+      name="twitter:description"
+      content="Connect with peers on IdeaHub+, join study communities, practice timed quizzes, and track career goals in a safe learning space."
+    />
+    <meta name="twitter:image" content="/pwa-512x512.png" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "IdeaHub+",
+        "alternateName": "IdeaHub Plus",
+        "applicationCategory": "EducationalApplication",
+        "operatingSystem": "All",
+        "description": "Student learning and career community for peer study rooms, timed quizzes, mock interviews, and academic goal tracking.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    </script>
+    <style>
+      #ih-boot-shell {
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #0b1120;
+        color: #f8fafc;
+      }
+      @media (prefers-color-scheme: light) {
+        #ih-boot-shell {
+          background: #fafafa;
+          color: #0f172a;
+        }
+      }
+      #ih-boot-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-weight: 700;
+        font-size: 1.25rem;
+        letter-spacing: -0.02em;
+      }
+      #ih-boot-bar {
+        width: 140px;
+        height: 3px;
+        border-radius: 999px;
+        background: rgba(148, 163, 184, 0.25);
+        overflow: hidden;
+      }
+      #ih-boot-bar::after {
+        content: "";
+        display: block;
+        width: 48%;
+        height: 100%;
+        border-radius: 999px;
+        background: #2563eb;
+        animation: ih-slide 0.9s ease-in-out infinite alternate;
+      }
+      @keyframes ih-slide {
+        from { transform: translateX(-10%); }
+        to { transform: translateX(120%); }
+      }
+    </style>
   </head>
 
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="ih-boot-shell" aria-label="Loading IdeaHub+">
+        <div id="ih-boot-badge">
+          <img src="/icon.svg?v=2" alt="" width="32" height="32" />
+          <span>IdeaHub+</span>
+        </div>
+        <div id="ih-boot-bar"></div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -3,9 +3,10 @@ import { useNavigate } from "react-router-dom";
 import { useUser, useClerk } from "@clerk/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { Mail, RefreshCcw, ShieldCheck, LogOut, ChevronLeft } from "lucide-react";
+import { Mail, RefreshCcw, ShieldAlert, ShieldCheck, LogOut, ChevronLeft } from "lucide-react";
 import { toast } from "sonner";
 import { useClerkSupabase } from "@/hooks/useClerkSupabase";
+import { validateSignupEmail } from "@/lib/emailValidation";
 
 export function VerifyEmailGate() {
   const navigate = useNavigate();
@@ -18,9 +19,10 @@ export function VerifyEmailGate() {
   const [checking, setChecking] = useState(false);
   const email = user?.primaryEmailAddress?.emailAddress ?? "";
   const verified = user?.primaryEmailAddress?.verification?.status === "verified";
+  const emailValidation = validateSignupEmail(email);
 
   useEffect(() => {
-    if (!verified || !user?.id) return;
+    if (!verified || !user?.id || emailValidation.disposable) return;
     let cancelled = false;
     (async () => {
       const { data, error } = await invokeFunction<{
@@ -46,7 +48,7 @@ export function VerifyEmailGate() {
     return () => {
       cancelled = true;
     };
-  }, [verified, user?.id, email, invokeFunction, qc]);
+  }, [verified, user?.id, email, emailValidation.disposable, invokeFunction, qc]);
 
   useEffect(() => {
     if (!cooldown) return;
@@ -56,7 +58,7 @@ export function VerifyEmailGate() {
 
   const resend = async () => {
     const em = user?.primaryEmailAddress;
-    if (!em) return;
+    if (!em || emailValidation.disposable) return;
     try {
       setSending(true);
       await em.prepareVerification({ strategy: "email_link", redirectUrl: window.location.origin + "/onboarding" });
@@ -71,6 +73,7 @@ export function VerifyEmailGate() {
   };
 
   const refresh = async () => {
+    if (emailValidation.disposable) return;
     setChecking(true);
     try {
       await user?.reload();
@@ -110,6 +113,33 @@ export function VerifyEmailGate() {
       navigate("/");
     }
   };
+
+  if (emailValidation.disposable) {
+    return (
+      <div className="min-h-screen bg-[#0B1220] text-foreground">
+        <div className="mx-auto flex min-h-screen max-w-lg items-center justify-center p-6">
+          <div className="w-full rounded-2xl border border-destructive/40 bg-[#1B2535] p-8 shadow-2xl space-y-4">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-destructive/15 text-destructive">
+              <ShieldAlert className="h-6 w-6" />
+            </div>
+            <h1 className="text-2xl font-semibold">Email not accepted</h1>
+            <p className="text-sm text-muted-foreground">
+              The address <span className="font-medium text-foreground">{email}</span> is from a
+              temporary or disposable mail service and cannot be used on IdeaHub+. Please sign out
+              and register with Google Mail (Gmail) or another valid mail provider.
+            </p>
+            <Button
+              variant="destructive"
+              className="w-full"
+              onClick={() => void signOut({ redirectUrl: "/sign-up" })}
+            >
+              <LogOut className="mr-2 h-4 w-4" /> Sign out and use a valid email
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#0B1220] text-foreground">

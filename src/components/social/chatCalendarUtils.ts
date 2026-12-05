@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import type { MeetingInviteData } from "@/hooks/useDirectMessages";
+import { getPublicAppOrigin } from "@/lib/appUrl";
 
 export function generateMeetRoomCode(conversationId?: string): string {
   const randomPart = Math.random().toString(36).slice(2, 6);
@@ -14,11 +15,7 @@ export function generateMeetRoomCode(conversationId?: string): string {
 
 export function buildDefaultMeetingUrl(conversationId?: string): string {
   const code = generateMeetRoomCode(conversationId);
-  const origin =
-    typeof window !== "undefined" && window.location?.origin
-      ? window.location.origin
-      : "https://ideahub.meet";
-  return `${origin}/meet/${code}`;
+  return `${getPublicAppOrigin()}/meet/${code}`;
 }
 
 export function extractInternalMeetPath(
@@ -35,9 +32,11 @@ export function extractInternalMeetPath(
     try {
       const parsed = new URL(trimmed);
       if (
-        typeof window !== "undefined" &&
-        parsed.origin === window.location.origin &&
-        /^\/meet\/[a-zA-Z0-9_-]+/.test(parsed.pathname)
+        (typeof window !== "undefined" &&
+          parsed.origin === window.location.origin &&
+          /^\/meet\/[a-zA-Z0-9_-]+/.test(parsed.pathname)) ||
+        (parsed.origin === getPublicAppOrigin() &&
+          /^\/meet\/[a-zA-Z0-9_-]+/.test(parsed.pathname))
       ) {
         pathname = parsed.pathname;
       } else if (/^\/meet\/ih-[a-zA-Z0-9_-]+$/.test(parsed.pathname)) {

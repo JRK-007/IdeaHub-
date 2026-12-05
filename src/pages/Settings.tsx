@@ -27,6 +27,7 @@ import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import LanguageSettings from "@/components/LanguageSettings";
 import { BlockedUsersSection } from "@/components/safety/BlockedUsersSection";
+import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { AppearanceSettingsSection } from "@/components/settings/AppearanceSettingsSection";
 import { DeleteAccountSection } from "@/components/settings/DeleteAccountSection";
 import { Button } from "@/components/ui/button";
@@ -113,6 +114,7 @@ const SECTION_KEYWORDS = {
 
 export default function Settings() {
   const { user, isLoaded, isSignedIn } = useUser();
+  const viewerIsAdmin = useIsAdmin();
   const { signOut } = useClerk();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -956,10 +958,12 @@ export default function Settings() {
                     )}
                   </Card>
 
-                  {/* Blocked Users */}
-                  <div id="blocked-users">
-                    <BlockedUsersSection />
-                  </div>
+                  {/* Blocked Users (Admin only) */}
+                  {viewerIsAdmin && (
+                    <div id="blocked-users">
+                      <BlockedUsersSection />
+                    </div>
+                  )}
                 </>
               )}
 

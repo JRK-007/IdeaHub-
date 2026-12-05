@@ -106,6 +106,7 @@ import { ReportDialog, type ReportTarget } from "@/components/safety/ReportDialo
 import { useUserBlocks } from "@/hooks/useUserBlocks";
 import { useToast } from "@/components/ui/use-toast";
 import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@clerk/react";
 import { ScheduleMeetingDialog } from "./ScheduleMeetingDialog";
 import {
   buildGoogleCalendarUrl,
@@ -113,6 +114,11 @@ import {
   extractInternalMeetPath,
   useSignedDmMediaUrl,
 } from "./chatCalendarUtils";
+import {
+  useLiveContentModeration,
+  verifyContentBeforeSend,
+} from "@/lib/contentSafety";
+import { SafetyWarningBanner } from "@/components/safety/SafetyWarningBanner";
 
 interface WhatsAppChatPaneProps {
   conversations: DirectConversationItem[];
@@ -626,6 +632,7 @@ export function WhatsAppChatPane({
   onOpenQuestion,
 }: WhatsAppChatPaneProps) {
   const { user } = useUser();
+  const { getToken } = useAuth();
   const viewerIsAdmin = useIsAdmin();
   const { toast } = useToast();
   const { blockUser, isBlocked } = useUserBlocks();
@@ -1060,8 +1067,54 @@ export function WhatsAppChatPane({
     }
   };
 
+  const dmComposerActive = Boolean(
+    activeConversation &&
+      activeConversation.status === "accepted" &&
+      !activeConversation.otherProfile?.is_admin,
+  );
+  const chatSafety = useLiveContentModeration({
+    text: draft,
+    file: stagedImage || stagedDoc,
+    enabled: dmComposerActive,
+    toastOnFlag: true,
+  });
+  const officialSafety = useLiveContentModeration({
+    text: `${officialTitle}\n${officialBody}`,
+    enabled: Boolean(selectedOfficialChannel && officialGroupProps?.isAdmin),
+    toastOnFlag: true,
+  });
+
   const handleSend = async () => {
     if (!activeConversation || activeConversation.status !== "accepted" || sending) return;
+    if (chatSafety.blocked || chatSafety.checking) {
+      if (chatSafety.blocked && chatSafety.reason) {
+        toast({
+          title: "Sending disabled — unwanted content detected",
+          description: chatSafety.reason,
+          variant: "destructive",
+        });
+      }
+      return;
+    }
+
+    const token = await getToken().catch(() => null);
+    const safetyCheck = await verifyContentBeforeSend({
+      text: draft,
+      file: stagedImage || stagedDoc,
+      authToken: token,
+      skipServerWhenLocalSafe: !stagedImage && !stagedDoc && draft.trim().length < 3,
+    });
+    if (!safetyCheck.safe) {
+      toast({
+        title: "Sending disabled — unwanted content detected",
+        description:
+          safetyCheck.reason ||
+          "Please edit or remove the flagged text or attachment before sending.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     if (typingTimeoutRef.current) window.clearTimeout(typingTimeoutRef.current);
     onTypingChange?.(null);
 
@@ -2047,6 +2100,21 @@ export function WhatsAppChatPane({
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
+                  if (officialSafety.blocked || officialSafety.checking) return;
+                  const token = await getToken().catch(() => null);
+                  const check = await verifyContentBeforeSend({
+                    text: `${officialTitle}\n${officialBody}`,
+                    authToken: token,
+                  });
+                  if (!check.safe) {
+                    toast({
+                      title: "Sending disabled — unwanted content detected",
+                      description:
+                        check.reason || "Please remove flagged language before posting.",
+                      variant: "destructive",
+                    });
+                    return;
+                  }
                   const ok = await officialGroupProps.onPublishPost({
                     category: officialCategory,
                     title: officialTitle,
@@ -2093,6 +2161,12 @@ export function WhatsAppChatPane({
                     Pin
                   </label>
                 </div>
+                <SafetyWarningBanner
+                  blocked={officialSafety.blocked}
+                  checking={officialSafety.checking}
+                  reason={officialSafety.reason}
+                  compact
+                />
                 <div className="flex items-end gap-2">
                   <Textarea
                     value={officialBody}
@@ -2105,7 +2179,11 @@ export function WhatsAppChatPane({
                   <Button
                     type="submit"
                     size="sm"
-                    disabled={officialGroupProps.publishing}
+                    disabled={
+                      officialGroupProps.publishing ||
+                      officialSafety.blocked ||
+                      officialSafety.checking
+                    }
                     className="h-10 px-4 bg-[#00a884] hover:bg-[#008f6f] text-white gap-1.5 shrink-0"
                   >
                     {officialGroupProps.publishing ? (
@@ -2941,6 +3019,19 @@ export function WhatsAppChatPane({
                   </div>
                 )}
 
+                {(chatSafety.blocked || chatSafety.checking) &&
+                  !isIncomingAdminBroadcast &&
+                  !isRecording && (
+                    <div className="px-3 pt-2 bg-[#f0f2f5] dark:bg-[#202c33] border-t border-border shrink-0">
+                      <SafetyWarningBanner
+                        blocked={chatSafety.blocked}
+                        checking={chatSafety.checking}
+                        reason={chatSafety.reason}
+                        compact
+                      />
+                    </div>
+                  )}
+
                 {/* WhatsApp Bottom Composer Bar (or read-only official admin broadcast bar) */}
                 {isIncomingAdminBroadcast ? (
                   <div className="px-4 py-3 border-t border-border bg-[#f0f2f5] dark:bg-[#202c33] flex flex-wrap items-center justify-between gap-2 shrink-0">
@@ -3073,10 +3164,10 @@ export function WhatsAppChatPane({
                         type="submit"
                         size="icon"
                         className="h-[42px] w-[42px] rounded-full bg-[#00a884] hover:bg-[#008f6f] text-white shrink-0"
-                        disabled={sending}
+                        disabled={sending || chatSafety.blocked || chatSafety.checking}
                         aria-label="Send message"
                       >
-                        {sending ? (
+                        {sending || chatSafety.checking ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
                         ) : (
                           <Send className="w-4 h-4" />

@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useUser } from "@clerk/react";
+import { useAuth, useUser } from "@clerk/react";
+import { getPublicAppOrigin } from "@/lib/appUrl";
+import { SafetyWarningBanner } from "@/components/safety/SafetyWarningBanner";
+import { useLiveContentModeration, verifyContentBeforeSend } from "@/lib/contentSafety";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -110,6 +113,12 @@ export function ScheduleMeetingDialog({
   const [selectedCommunityId, setSelectedCommunityId] = useState("");
   const [loadingCommunities, setLoadingCommunities] = useState(false);
   const [schemaMissing, setSchemaMissing] = useState(false);
+
+  const { getToken: getMeetingToken } = useAuth();
+  const meetingSafety = useLiveContentModeration({
+    text: `${title}\n${notes}`,
+    enabled: open,
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -299,6 +308,16 @@ export function ScheduleMeetingDialog({
     const cleanTitle = title.trim();
     if (cleanTitle.length < 2) {
       setErrorMsg("Please enter a meeting title.");
+      return;
+    }
+
+    const token = await getMeetingToken();
+    const safety = await verifyContentBeforeSend({
+      text: `${cleanTitle}\n${notes.trim()}`,
+      authToken: token,
+    });
+    if (!safety.safe) {
+      setErrorMsg(safety.reason || "Remove unwanted language from the meeting title or agenda.");
       return;
     }
 
@@ -498,7 +517,7 @@ export function ScheduleMeetingDialog({
                   type="url"
                   value={roomUrl}
                   onChange={(e) => setRoomUrl(e.target.value)}
-                  placeholder={`${window.location.origin}/meet/ih-...`}
+                  placeholder={`${getPublicAppOrigin()}/meet/ih-...`}
                   className="flex-1 text-xs"
                   required
                 />
@@ -547,6 +566,13 @@ export function ScheduleMeetingDialog({
               </span>
             </div>
 
+            <SafetyWarningBanner
+              blocked={meetingSafety.blocked}
+              checking={meetingSafety.checking}
+              reason={meetingSafety.reason}
+              compact
+            />
+
             {errorMsg && <p className="text-xs text-destructive">{errorMsg}</p>}
 
             <DialogFooter>
@@ -560,7 +586,14 @@ export function ScheduleMeetingDialog({
               </Button>
               <Button
                 type="submit"
-                disabled={busy || loadingCommunities || noSharedCommunity || isSuspended}
+                disabled={
+                  busy ||
+                  loadingCommunities ||
+                  noSharedCommunity ||
+                  isSuspended ||
+                  meetingSafety.blocked ||
+                  meetingSafety.checking
+                }
                 className="gap-1.5"
               >
                 {busy && <Loader2 className="w-4 h-4 animate-spin" />}

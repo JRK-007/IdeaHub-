@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import { useUser } from "@clerk/react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/components/ui/button";
@@ -154,6 +154,12 @@ export function OnboardingWizard() {
   }, [duplicateNotice, duplicateToastShown]);
 
   if (!isLoaded) return null;
+  if (
+    (profile.data as { onboarding_completed_at?: string | null } | null | undefined)
+      ?.onboarding_completed_at
+  ) {
+    return <Navigate to="/" replace />;
+  }
   if (!emailVerified) return <VerifyEmailGate />;
 
   const goNext = () => {

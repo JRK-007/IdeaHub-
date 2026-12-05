@@ -1,15 +1,103 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useUser } from "@clerk/react";
+import { useAuth, useUser } from "@clerk/react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/components/ui/use-toast";
 import { useClerkTokenReady } from "@/integrations/supabase/clerkToken";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { isMissingRelationError, type SocialMemberProfile } from "@/hooks/useSocialGraph";
+import { verifyContentBeforeSend } from "@/lib/contentSafety";
 
 export type ConversationStatus = "pending" | "accepted" | "declined";
 export type DirectMessageType = "text" | "image" | "voice" | "meeting" | "document";
 export type MeetingRsvpStatus = "accepted" | "declined" | "tentative";
+export type MessageTickState = "sent" | "delivered" | "read";
+
+export interface ConversationFlags {
+  muted: boolean;
+  archived: boolean;
+}
+
+export const CHAT_FLAGS_EVENT = "ideahub:chat-flags-updated";
+
+const PENDING_REQUEST_EXPIRY_MS = 14 * 24 * 60 * 60 * 1000;
+const DECLINED_REQUEST_EXPIRY_MS = 3 * 24 * 60 * 60 * 1000;
+
+export function getChatFlagsStorageKey(userId: string): string {
+  return `ideahub_chat_flags_v1_${userId}`;
+}
+
+export function readChatFlagsMap(userId: string | null | undefined): Record<string, ConversationFlags> {
+  if (!userId) return {};
+  try {
+    const raw = localStorage.getItem(getChatFlagsStorageKey(userId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, Partial<ConversationFlags>>;
+    const result: Record<string, ConversationFlags> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && typeof v === "object") {
+        result[k] = {
+          muted: Boolean(v.muted),
+          archived: Boolean(v.archived),
+        };
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+export function updateChatFlagStorage(
+  userId: string,
+  conversationId: string,
+  patch: Partial<ConversationFlags>,
+): Record<string, ConversationFlags> {
+  const current = readChatFlagsMap(userId);
+  const prev = current[conversationId] ?? { muted: false, archived: false };
+  const nextFlag: ConversationFlags = {
+    muted: patch.muted ?? prev.muted,
+    archived: patch.archived ?? prev.archived,
+  };
+  const next = { ...current };
+  if (!nextFlag.muted && !nextFlag.archived) {
+    delete next[conversationId];
+  } else {
+    next[conversationId] = nextFlag;
+  }
+  try {
+    localStorage.setItem(getChatFlagsStorageKey(userId), JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent(CHAT_FLAGS_EVENT, { detail: { userId } }));
+  } catch {
+    // Ignore storage restriction
+  }
+  return next;
+}
+
+export function computeMessageTickState(params: {
+  senderId: string | null | undefined;
+  currentUserId: string | null | undefined;
+  recipientId: string | null | undefined;
+  readAt: string | null | undefined;
+  onlineUserIds?: Set<string>;
+  lastSeenOnlineAtMs?: number;
+  messageCreatedAt?: string;
+}): MessageTickState | null {
+  if (!params.currentUserId || !params.senderId || params.senderId !== params.currentUserId) {
+    return null;
+  }
+  if (params.readAt) return "read";
+  if (params.recipientId && params.onlineUserIds?.has(params.recipientId)) {
+    return "delivered";
+  }
+  if (params.lastSeenOnlineAtMs && params.messageCreatedAt) {
+    const createdMs = Date.parse(params.messageCreatedAt);
+    if (Number.isFinite(createdMs) && params.lastSeenOnlineAtMs >= createdMs) {
+      return "delivered";
+    }
+  }
+  return "sent";
+}
 
 export interface MeetingInviteData {
   title: string;
@@ -41,6 +129,11 @@ export interface DirectConversationItem extends DirectConversationRow {
   otherUserId: string;
   otherProfile: SocialMemberProfile | null;
   unreadCount: number;
+  isMuted: boolean;
+  isArchived: boolean;
+  lastMessageReadAt: string | null;
+  lastMessageCreatedAt: string | null;
+  lastMessageTick: MessageTickState | null;
 }
 
 export interface SharedQuestionPreview {
@@ -230,6 +323,7 @@ export function useDirectMessages(
   options?: DirectMessagePrivacyOptions,
 ) {
   const { user, isLoaded, isSignedIn } = useUser();
+  const { getToken } = useAuth();
   const viewerIsAdmin = useIsAdmin();
   const tokenReady = useClerkTokenReady();
   const { toast } = useToast();
@@ -240,6 +334,13 @@ export function useDirectMessages(
   const [rawConversations, setRawConversations] = useState<DirectConversationRow[]>([]);
   const [profilesMap, setProfilesMap] = useState<Record<string, SocialMemberProfile>>({});
   const [unreadMap, setUnreadMap] = useState<Record<string, number>>({});
+  const [latestOutgoingByConvo, setLatestOutgoingByConvo] = useState<
+    Record<string, { id: string; read_at: string | null; created_at: string }>
+  >({});
+  const [chatFlagsMap, setChatFlagsMap] = useState<Record<string, ConversationFlags>>(() =>
+    readChatFlagsMap(userId),
+  );
+  const [peerLastSeenAtMap, setPeerLastSeenAtMap] = useState<Record<string, number>>({});
   const [messages, setMessages] = useState<DirectMessageItem[]>([]);
   const [loadingConversations, setLoadingConversations] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -256,6 +357,55 @@ export function useDirectMessages(
   const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(new Set());
   const [typingFromUserIds, setTypingFromUserIds] = useState<Set<string>>(new Set());
   const presenceChannelRef = useRef<RealtimeChannel | null>(null);
+
+  // Sync per-conversation mute/archive flags across tabs & Profile actions
+  useEffect(() => {
+    setChatFlagsMap(readChatFlagsMap(userId));
+    if (!userId) return;
+    const onFlagsUpdated = () => {
+      setChatFlagsMap(readChatFlagsMap(userId));
+    };
+    window.addEventListener(CHAT_FLAGS_EVENT, onFlagsUpdated);
+    window.addEventListener("storage", onFlagsUpdated);
+    return () => {
+      window.removeEventListener(CHAT_FLAGS_EVENT, onFlagsUpdated);
+      window.removeEventListener("storage", onFlagsUpdated);
+    };
+  }, [userId]);
+
+  const toggleMuteConversation = useCallback(
+    (conversationId: string) => {
+      if (!userId || !conversationId) return false;
+      const cur = readChatFlagsMap(userId)[conversationId]?.muted ?? false;
+      const next = updateChatFlagStorage(userId, conversationId, { muted: !cur });
+      setChatFlagsMap(next);
+      toast({
+        title: !cur ? "Notifications muted" : "Notifications unmuted",
+        description: !cur
+          ? "Alerts for this conversation are muted."
+          : "You will receive notifications for this chat again.",
+      });
+      return !cur;
+    },
+    [userId, toast],
+  );
+
+  const toggleArchiveConversation = useCallback(
+    (conversationId: string) => {
+      if (!userId || !conversationId) return false;
+      const cur = readChatFlagsMap(userId)[conversationId]?.archived ?? false;
+      const next = updateChatFlagStorage(userId, conversationId, { archived: !cur });
+      setChatFlagsMap(next);
+      toast({
+        title: !cur ? "Chat archived" : "Chat unarchived",
+        description: !cur
+          ? "Moved to Archived chats. You can restore it anytime."
+          : "Moved back to your main chat list.",
+      });
+      return !cur;
+    },
+    [userId, toast],
+  );
 
   const fetchSharedQuestionsMap = useCallback(async (questionIds: string[]) => {
     const uniqueIds = Array.from(new Set(questionIds.filter(Boolean)));
@@ -285,19 +435,28 @@ export function useDirectMessages(
 
     setError(null);
     try {
-      const [{ data: convos, error: convosErr }, { data: unreadRows, error: unreadErr }] =
-        await Promise.all([
-          supabase
-            .from("direct_conversations")
-            .select(CONVO_SELECT)
-            .or(`participant_a.eq.${userId},participant_b.eq.${userId}`)
-            .order("last_message_at", { ascending: false }),
-          supabase
-            .from("direct_messages")
-            .select("conversation_id, reply_to_message_id")
-            .eq("recipient_id", userId)
-            .is("read_at", null),
-        ]);
+      const [
+        { data: convos, error: convosErr },
+        { data: unreadRows, error: unreadErr },
+        { data: recentSentRows },
+      ] = await Promise.all([
+        supabase
+          .from("direct_conversations")
+          .select(CONVO_SELECT)
+          .or(`participant_a.eq.${userId},participant_b.eq.${userId}`)
+          .order("last_message_at", { ascending: false }),
+        supabase
+          .from("direct_messages")
+          .select("conversation_id, reply_to_message_id")
+          .eq("recipient_id", userId)
+          .is("read_at", null),
+        supabase
+          .from("direct_messages")
+          .select("id, conversation_id, read_at, created_at")
+          .eq("sender_id", userId)
+          .order("created_at", { ascending: false })
+          .limit(200),
+      ]);
 
       if (convosErr || unreadErr) {
         const firstErr = convosErr || unreadErr;
@@ -311,10 +470,54 @@ export function useDirectMessages(
       }
 
       setSchemaMissing(false);
-      const convoList = (convos ?? []).map((c) =>
+      const nowMs = Date.now();
+      const allNormalized = (convos ?? []).map((c) =>
         normalizeConversation(c as unknown as Record<string, unknown>),
       );
+
+      // Automatically clean up long-unaccepted or declined requests
+      const expiredIds: string[] = [];
+      const convoList = allNormalized.filter((c) => {
+        if (c.status === "pending") {
+          const ts = Date.parse(c.last_message_at);
+          if (Number.isFinite(ts) && nowMs - ts > PENDING_REQUEST_EXPIRY_MS) {
+            expiredIds.push(c.id);
+            return false;
+          }
+        } else if (c.status === "declined") {
+          const ts = Date.parse(c.declined_at || c.last_message_at);
+          if (Number.isFinite(ts) && nowMs - ts > DECLINED_REQUEST_EXPIRY_MS) {
+            expiredIds.push(c.id);
+            return false;
+          }
+        }
+        return true;
+      });
+
+      if (expiredIds.length > 0) {
+        for (const expId of expiredIds) {
+          void supabase.rpc("delete_direct_conversation", { p_conversation_id: expId });
+        }
+      }
+
       setRawConversations(convoList);
+
+      const latestSentMap: Record<string, { id: string; read_at: string | null; created_at: string }> = {};
+      for (const row of (recentSentRows ?? []) as Array<{
+        id: string;
+        conversation_id: string;
+        read_at: string | null;
+        created_at: string;
+      }>) {
+        if (!latestSentMap[row.conversation_id]) {
+          latestSentMap[row.conversation_id] = {
+            id: row.id,
+            read_at: row.read_at,
+            created_at: row.created_at,
+          };
+        }
+      }
+      setLatestOutgoingByConvo(latestSentMap);
 
       const counts: Record<string, number> = {};
       for (const row of unreadRows ?? []) {
@@ -395,6 +598,16 @@ export function useDirectMessages(
       }
       setOnlineUserIds(nextOnline);
       setTypingFromUserIds(nextTyping);
+      if (nextOnline.size > 0) {
+        const seenNow = Date.now();
+        setPeerLastSeenAtMap((prev) => {
+          const updated = { ...prev };
+          for (const uid of nextOnline) {
+            updated[uid] = seenNow;
+          }
+          return updated;
+        });
+      }
     };
 
     channel
@@ -567,6 +780,22 @@ export function useDirectMessages(
           if (!raw) return;
           const updated = normalizeMessage(raw);
           if (updated.sender_id !== userId && updated.recipient_id !== userId) return;
+          if (updated.sender_id === userId) {
+            setLatestOutgoingByConvo((prev) => {
+              const cur = prev[updated.conversation_id];
+              if (!cur || cur.id === updated.id) {
+                return {
+                  ...prev,
+                  [updated.conversation_id]: {
+                    id: updated.id,
+                    read_at: updated.read_at,
+                    created_at: updated.created_at,
+                  },
+                };
+              }
+              return prev;
+            });
+          }
           if (updated.conversation_id === activeConversationId) {
             setMessages((prev) =>
               prev.map((m) =>
@@ -662,6 +891,18 @@ export function useDirectMessages(
         }
 
         const noteVal = requestNote?.trim().slice(0, 280) || null;
+        if (noteVal) {
+          const authToken = await getToken();
+          const safety = await verifyContentBeforeSend({ text: noteVal, authToken });
+          if (!safety.safe) {
+            toast({
+              title: "Chat request blocked",
+              description: safety.reason || "Remove unwanted or abusive language before sending.",
+              variant: "destructive",
+            });
+            return null;
+          }
+        }
         // Always pass p_request_note explicitly (even null) to avoid Postgres PGRST203 overload ambiguity
         let { data, error: rpcErr } = await supabase.rpc(
           "get_or_create_direct_conversation",
@@ -776,7 +1017,7 @@ export function useDirectMessages(
               status: accept ? "accepted" : "declined",
               accepted_at: accept ? nowIso : null,
               declined_at: accept ? null : nowIso,
-              last_message_text: accept ? "Chat request accepted" : "Chat request declined",
+              last_message_text: accept ? "Chat request accepted" : "Chat request sent",
               last_message_at: nowIso,
             } as never)
             .eq("id", conversationId)
@@ -792,10 +1033,10 @@ export function useDirectMessages(
         const updated = normalizeConversation(data as unknown as Record<string, unknown>);
         upsertLocalConversation(updated);
         toast({
-          title: accept ? "Chat request accepted" : "Chat request declined",
+          title: accept ? "Chat request accepted" : "Chat request hidden",
           description: accept
             ? "You can now send messages, images, voice notes, and schedule meetings."
-            : "This user cannot send you messages unless you accept later.",
+            : "The sender will not see a decline notice, and unanswered requests auto-delete after inactivity.",
         });
         return updated;
       } catch (err) {
@@ -881,6 +1122,16 @@ export function useDirectMessages(
     }) => {
       const trimmed = body.trim();
       if (!userId || !tokenReady || !conversationId || !recipientId || !trimmed) return false;
+      const authToken = await getToken();
+      const safety = await verifyContentBeforeSend({ text: trimmed, authToken });
+      if (!safety.safe) {
+        toast({
+          title: "Message blocked",
+          description: safety.reason || "Remove unwanted or abusive content before sending.",
+          variant: "destructive",
+        });
+        return false;
+      }
       setSending(true);
       try {
         await insertMessageRow({
@@ -944,6 +1195,21 @@ export function useDirectMessages(
         toast({
           title: "Image too large",
           description: "Images must be under 10 MB.",
+          variant: "destructive",
+        });
+        return false;
+      }
+
+      const authToken = await getToken();
+      const safety = await verifyContentBeforeSend({
+        text: caption?.trim() || "",
+        file,
+        authToken,
+      });
+      if (!safety.safe) {
+        toast({
+          title: "Image blocked",
+          description: safety.reason || "This image or caption violates safety rules.",
           variant: "destructive",
         });
         return false;
@@ -1088,6 +1354,21 @@ export function useDirectMessages(
       }
 
       const safeFileName = sanitizeDocumentName(file.name);
+      const authToken = await getToken();
+      const safety = await verifyContentBeforeSend({
+        text: caption?.trim() || "",
+        file,
+        authToken,
+      });
+      if (!safety.safe) {
+        toast({
+          title: "Document blocked",
+          description: safety.reason || "This document or caption contains unwanted content.",
+          variant: "destructive",
+        });
+        return false;
+      }
+
       setSending(true);
       try {
         const path = `${conversationId}/${userId}/${crypto.randomUUID()}.${safeExt}`;
@@ -1141,6 +1422,19 @@ export function useDirectMessages(
       replyToMessageId?: string | null;
     }) => {
       if (!userId || !tokenReady || !conversationId || !recipientId) return false;
+      const authToken = await getToken();
+      const safety = await verifyContentBeforeSend({
+        text: `${meeting.title}\n${meeting.notes ?? ""}`,
+        authToken,
+      });
+      if (!safety.safe) {
+        toast({
+          title: "Meeting invite blocked",
+          description: safety.reason || "Remove unwanted language from the meeting title or notes.",
+          variant: "destructive",
+        });
+        return false;
+      }
       setSending(true);
       try {
         const meetingData: MeetingInviteData = {
@@ -1398,18 +1692,66 @@ export function useDirectMessages(
     [userId, tokenReady, activeConversationId, rawConversations, toast],
   );
 
+  // Keep sidebar outgoing tick synchronized with active thread messages
+  const activeLastOutgoing = useMemo(() => {
+    if (!userId || !activeConversationId || messages.length === 0) return null;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const m = messages[i];
+      if (m.conversation_id === activeConversationId && m.sender_id === userId) {
+        return { id: m.id, read_at: m.read_at, created_at: m.created_at };
+      }
+    }
+    return null;
+  }, [userId, activeConversationId, messages]);
+
   const conversations: DirectConversationItem[] = useMemo(() => {
     if (!userId) return [];
     return rawConversations.map((c) => {
       const otherUserId = c.participant_a === userId ? c.participant_b : c.participant_a;
+      const flags = chatFlagsMap[c.id] ?? { muted: false, archived: false };
+      const latestOutgoing =
+        c.id === activeConversationId && activeLastOutgoing
+          ? activeLastOutgoing
+          : latestOutgoingByConvo[c.id];
+      const lastReadAt = latestOutgoing?.read_at ?? null;
+      const lastCreatedAt = latestOutgoing?.created_at ?? c.last_message_at;
+      const lastMessageTick =
+        c.last_message_sender_id === userId && c.status === "accepted"
+          ? computeMessageTickState({
+              senderId: userId,
+              currentUserId: userId,
+              recipientId: otherUserId,
+              readAt: lastReadAt,
+              onlineUserIds,
+              lastSeenOnlineAtMs: peerLastSeenAtMap[otherUserId],
+              messageCreatedAt: lastCreatedAt,
+            })
+          : null;
+
       return {
         ...c,
         otherUserId,
         otherProfile: profilesMap[otherUserId] ?? null,
         unreadCount: unreadMap[c.id] ?? 0,
+        isMuted: flags.muted,
+        isArchived: flags.archived,
+        lastMessageReadAt: lastReadAt,
+        lastMessageCreatedAt: lastCreatedAt,
+        lastMessageTick,
       };
     });
-  }, [rawConversations, userId, profilesMap, unreadMap]);
+  }, [
+    rawConversations,
+    userId,
+    profilesMap,
+    unreadMap,
+    chatFlagsMap,
+    activeConversationId,
+    activeLastOutgoing,
+    latestOutgoingByConvo,
+    onlineUserIds,
+    peerLastSeenAtMap,
+  ]);
 
   const pendingIncomingCount = useMemo(() => {
     if (!userId) return 0;
@@ -1418,8 +1760,11 @@ export function useDirectMessages(
 
   const totalUnreadCount = useMemo(
     () =>
-      Object.values(unreadMap).reduce((sum, count) => sum + count, 0) + pendingIncomingCount,
-    [unreadMap, pendingIncomingCount],
+      conversations.reduce(
+        (sum, c) => sum + (c.isMuted || c.isArchived ? 0 : c.unreadCount),
+        0,
+      ) + pendingIncomingCount,
+    [conversations, pendingIncomingCount],
   );
 
   return {
@@ -1436,10 +1781,13 @@ export function useDirectMessages(
     schemaMissing,
     onlineUserIds,
     typingFromUserIds,
+    peerLastSeenAtMap,
     setTypingTo,
     openConversationWith,
     respondToChatRequest,
     deleteConversation,
+    toggleMuteConversation,
+    toggleArchiveConversation,
     sendMessage,
     sendImageMessage,
     sendVoiceMessage,

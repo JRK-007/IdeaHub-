@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useUser } from "@clerk/react";
 import { supabase } from "@/integrations/supabase/client";
+import { buildAppShareUrl } from "@/lib/appUrl";
 import { useToast } from "@/components/ui/use-toast";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -62,8 +63,15 @@ import { formatDistanceToNow } from "date-fns";
 import { isMissingRelationError, type SocialMemberProfile } from "@/hooks/useSocialGraph";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { useClerkTokenReady } from "@/integrations/supabase/clerkToken";
+import { useAuth, useUser } from "@clerk/react";
 import { ReportDialog, type ReportTarget } from "@/components/safety/ReportDialog";
 import { IdeaHubAdminBadge, getEffectiveAvatarUrl } from "@/components/social/IdeaHubAdminBadge";
+import {
+  checkTextSafety,
+  useLiveContentModeration,
+  verifyContentBeforeSend,
+} from "@/lib/contentSafety";
+import { SafetyWarningBanner } from "@/components/safety/SafetyWarningBanner";
 
 const QA_TOPICS = [
   "Tech & Coding",
@@ -155,6 +163,7 @@ export function QuoraQaFeed({
   onSchemaMissingDetected,
 }: QuoraQaFeedProps) {
   const { user, isLoaded, isSignedIn } = useUser();
+  const { getToken } = useAuth();
   const viewerIsAdmin = useIsAdmin();
   const tokenReady = useClerkTokenReady();
   const { toast } = useToast();
@@ -217,6 +226,17 @@ export function QuoraQaFeed({
   const [savingAnswerEdit, setSavingAnswerEdit] = useState(false);
 
   const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
+
+  const questionSafety = useLiveContentModeration({
+    text: `${askTitle}\n${askBody}\n${askTags}`,
+    enabled: composerOpen,
+    toastOnFlag: true,
+  });
+  const editAnswerSafety = useLiveContentModeration({
+    text: `${editAnswerCredential}\n${editAnswerBody}`,
+    enabled: Boolean(editingAnswer),
+    toastOnFlag: true,
+  });
 
   const isSchemaUnavailable = schemaMissing || qaSchemaMissing;
   const myDefaultCredential = userId ? profilesById[userId]?.background || "" : "";
@@ -885,6 +905,21 @@ export function QuoraQaFeed({
       .filter(Boolean)
       .slice(0, 5);
 
+    const token = await getToken().catch(() => null);
+    const safety = await verifyContentBeforeSend({
+      text: `${title}\n${askBody.trim()}\n${tags.join(" ")}`,
+      authToken: token,
+    });
+    if (!safety.safe) {
+      toast({
+        title: "Sending disabled — unwanted content detected",
+        description:
+          safety.reason || "Please revise or remove flagged text before posting.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     setPostingQuestion(true);
     try {
       if (editingQuestionId) {
@@ -956,6 +991,21 @@ export function QuoraQaFeed({
     if (body.length < 2) return;
     const credential = (answerCredentials[questionId] ?? myDefaultCredential).trim().slice(0, 120);
 
+    const token = await getToken().catch(() => null);
+    const safety = await verifyContentBeforeSend({
+      text: `${credential}\n${body}`,
+      authToken: token,
+    });
+    if (!safety.safe) {
+      toast({
+        title: "Sending disabled — unwanted content detected",
+        description:
+          safety.reason || "Please revise or remove flagged text before posting your answer.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     setSubmittingAnswerFor(questionId);
     try {
       const { error } = await supabase.from("qa_answers").insert({
@@ -984,6 +1034,21 @@ export function QuoraQaFeed({
     if (!editingAnswer || !userId) return;
     const body = editAnswerBody.trim();
     if (body.length < 2) return;
+
+    const token = await getToken().catch(() => null);
+    const safety = await verifyContentBeforeSend({
+      text: `${editAnswerCredential.trim()}\n${body}`,
+      authToken: token,
+    });
+    if (!safety.safe) {
+      toast({
+        title: "Saving disabled — unwanted content detected",
+        description:
+          safety.reason || "Please revise or remove flagged text before saving.",
+        variant: "destructive",
+      });
+      return;
+    }
 
     setSavingAnswerEdit(true);
     try {
@@ -1045,6 +1110,21 @@ export function QuoraQaFeed({
     if (!userId) return;
     const body = (commentDrafts[answerId] || "").trim();
     if (!body) return;
+
+    const token = await getToken().catch(() => null);
+    const safety = await verifyContentBeforeSend({
+      text: body,
+      authToken: token,
+    });
+    if (!safety.safe) {
+      toast({
+        title: "Sending disabled — unwanted content detected",
+        description:
+          safety.reason || "Please revise or remove flagged text before replying.",
+        variant: "destructive",
+      });
+      return;
+    }
 
     setSubmittingCommentFor(answerId);
     try {
@@ -1125,7 +1205,7 @@ export function QuoraQaFeed({
 
   const handleCopyQuestionLink = async (questionId: string) => {
     try {
-      const url = `${window.location.origin}/messages?tab=qa&q=${questionId}`;
+      const url = buildAppShareUrl(`/messages?tab=qa&q=${questionId}`);
       await navigator.clipboard.writeText(url);
       toast({ title: "Link copied to clipboard" });
     } catch {
@@ -1216,9 +1296,9 @@ export function QuoraQaFeed({
   }, [memberDirectory, requestSearch, requestModalQuestion]);
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[215px_1fr] xl:grid-cols-[215px_1fr_275px] gap-5 items-start">
+    <div className="grid grid-cols-1 lg:grid-cols-[215px_1fr] xl:grid-cols-[215px_1fr_275px] gap-5 items-start pb-24">
       {/* Left Rail: Quora Feeds & Spaces/Topics */}
-      <aside className="space-y-4 lg:sticky lg:top-20">
+      <aside className="space-y-4 lg:sticky lg:top-20 lg:pb-16">
         <div className="rounded-xl border border-border bg-card p-2 space-y-1">
           {(
             [
@@ -1547,7 +1627,7 @@ export function QuoraQaFeed({
                                 </DropdownMenuItem>
                               </>
                             )}
-                            {!isOwn && (
+                            {!isOwn && viewerIsAdmin && (
                               <DropdownMenuItem
                                 onClick={() =>
                                   setReportTarget({
@@ -1790,24 +1870,41 @@ export function QuoraQaFeed({
                             rows={3}
                             className="text-sm bg-background"
                           />
-                          <div className="flex justify-end">
-                            <Button
-                              type="submit"
-                              size="sm"
-                              className="gap-1.5 h-8"
-                              disabled={
-                                submittingAnswerFor === q.id ||
-                                !(answerDrafts[q.id] || "").trim()
-                              }
-                            >
-                              {submittingAnswerFor === q.id ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <Send className="w-3.5 h-3.5" />
-                              )}
-                              Post {q.post_type === "post" ? "Response" : "Answer"}
-                            </Button>
-                          </div>
+                          {(() => {
+                            const answerSafety = checkTextSafety(
+                              `${answerCredentials[q.id] ?? ""}\n${answerDrafts[q.id] || ""}`,
+                            );
+                            return (
+                              <>
+                                {!answerSafety.safe && (
+                                  <SafetyWarningBanner
+                                    blocked
+                                    reason={answerSafety.reason}
+                                    compact
+                                  />
+                                )}
+                                <div className="flex justify-end">
+                                  <Button
+                                    type="submit"
+                                    size="sm"
+                                    className="gap-1.5 h-8"
+                                    disabled={
+                                      submittingAnswerFor === q.id ||
+                                      !(answerDrafts[q.id] || "").trim() ||
+                                      !answerSafety.safe
+                                    }
+                                  >
+                                    {submittingAnswerFor === q.id ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <Send className="w-3.5 h-3.5" />
+                                    )}
+                                    Post {q.post_type === "post" ? "Response" : "Answer"}
+                                  </Button>
+                                </div>
+                              </>
+                            );
+                          })()}
                         </form>
 
                         {loadingAnswersFor === q.id ? (
@@ -1932,7 +2029,7 @@ export function QuoraQaFeed({
                                           </Button>
                                         </>
                                       )}
-                                      {!isOwnAns && (
+                                      {!isOwnAns && viewerIsAdmin && (
                                         <Button
                                           variant="ghost"
                                           size="icon"
@@ -2083,40 +2180,57 @@ export function QuoraQaFeed({
                                         );
                                       })}
 
-                                      <form
-                                        onSubmit={(e) => {
-                                          e.preventDefault();
-                                          void handleSubmitComment(q.id, ans.id);
-                                        }}
-                                        className="flex items-center gap-2"
-                                      >
-                                        <Input
-                                          value={commentDrafts[ans.id] || ""}
-                                          onChange={(e) =>
-                                            setCommentDrafts((prev) => ({
-                                              ...prev,
-                                              [ans.id]: e.target.value.slice(0, 2000),
-                                            }))
-                                          }
-                                          placeholder="Add a comment…"
-                                          className="h-8 text-xs flex-1"
-                                        />
-                                        <Button
-                                          type="submit"
-                                          size="sm"
-                                          className="h-8 text-xs"
-                                          disabled={
-                                            submittingCommentFor === ans.id ||
-                                            !(commentDrafts[ans.id] || "").trim()
-                                          }
-                                        >
-                                          {submittingCommentFor === ans.id ? (
-                                            <Loader2 className="w-3 h-3 animate-spin" />
-                                          ) : (
-                                            "Reply"
-                                          )}
-                                        </Button>
-                                      </form>
+                                      {(() => {
+                                        const ansCommentDraft = commentDrafts[ans.id] || "";
+                                        const ansCommentSafety = checkTextSafety(ansCommentDraft);
+                                        return (
+                                          <form
+                                            onSubmit={(e) => {
+                                              e.preventDefault();
+                                              if (!ansCommentSafety.safe) return;
+                                              void handleSubmitComment(q.id, ans.id);
+                                            }}
+                                            className="space-y-1.5"
+                                          >
+                                            {!ansCommentSafety.safe && (
+                                              <SafetyWarningBanner
+                                                blocked
+                                                reason={ansCommentSafety.reason}
+                                                compact
+                                              />
+                                            )}
+                                            <div className="flex items-center gap-2">
+                                              <Input
+                                                value={ansCommentDraft}
+                                                onChange={(e) =>
+                                                  setCommentDrafts((prev) => ({
+                                                    ...prev,
+                                                    [ans.id]: e.target.value.slice(0, 2000),
+                                                  }))
+                                                }
+                                                placeholder="Add a comment…"
+                                                className="h-8 text-xs flex-1"
+                                              />
+                                              <Button
+                                                type="submit"
+                                                size="sm"
+                                                className="h-8 text-xs"
+                                                disabled={
+                                                  submittingCommentFor === ans.id ||
+                                                  !ansCommentDraft.trim() ||
+                                                  !ansCommentSafety.safe
+                                                }
+                                              >
+                                                {submittingCommentFor === ans.id ? (
+                                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                                ) : (
+                                                  "Reply"
+                                                )}
+                                              </Button>
+                                            </div>
+                                          </form>
+                                        );
+                                      })()}
                                     </div>
                                   )}
                                 </div>
@@ -2333,6 +2447,13 @@ export function QuoraQaFeed({
               />
             </div>
 
+            <SafetyWarningBanner
+              blocked={questionSafety.blocked}
+              checking={questionSafety.checking}
+              reason={questionSafety.reason}
+              compact
+            />
+
             <DialogFooter>
               <Button
                 type="button"
@@ -2342,7 +2463,10 @@ export function QuoraQaFeed({
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={postingQuestion}>
+              <Button
+                type="submit"
+                disabled={postingQuestion || questionSafety.blocked || questionSafety.checking}
+              >
                 {postingQuestion && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                 {editingQuestionId
                   ? "Save Changes"
@@ -2382,11 +2506,22 @@ export function QuoraQaFeed({
                 required
               />
             </div>
+            <SafetyWarningBanner
+              blocked={editAnswerSafety.blocked}
+              checking={editAnswerSafety.checking}
+              reason={editAnswerSafety.reason}
+              compact
+            />
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setEditingAnswer(null)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={savingAnswerEdit}>
+              <Button
+                type="submit"
+                disabled={
+                  savingAnswerEdit || editAnswerSafety.blocked || editAnswerSafety.checking
+                }
+              >
                 {savingAnswerEdit && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                 Save
               </Button>
@@ -2476,7 +2611,9 @@ export function QuoraQaFeed({
         </DialogContent>
       </Dialog>
 
-      <ReportDialog target={reportTarget} onOpenChange={(o) => !o && setReportTarget(null)} />
+      {viewerIsAdmin && (
+        <ReportDialog target={reportTarget} onOpenChange={(o) => !o && setReportTarget(null)} />
+      )}
     </div>
   );
 }

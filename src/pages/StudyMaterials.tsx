@@ -43,6 +43,11 @@ import { usePolicyAcceptance } from "@/hooks/usePolicyAcceptance";
 import { useUserBlocks } from "@/hooks/useUserBlocks";
 import { PolicyAcceptanceDialog } from "@/components/safety/PolicyAcceptanceDialog";
 import { ReportDialog, type ReportTarget } from "@/components/safety/ReportDialog";
+import { SafetyWarningBanner } from "@/components/safety/SafetyWarningBanner";
+import {
+  useLiveContentModeration,
+  verifyContentBeforeSend,
+} from "@/lib/contentSafety";
 import {
   COLLEGE_YEAR_OPTIONS,
   COMMON_BRANCH_OPTIONS,
@@ -404,6 +409,33 @@ export default function StudyMaterials() {
   const [reqDetails, setReqDetails] = useState("");
   const [submittingRequest, setSubmittingRequest] = useState(false);
 
+  const uploadSafetyText = useMemo(
+    () =>
+      [title, subjectTag, description, boardTag, classLevelTag, branchTag, semesterTag]
+        .filter(Boolean)
+        .join("\n"),
+    [title, subjectTag, description, boardTag, classLevelTag, branchTag, semesterTag],
+  );
+  const uploadSafety = useLiveContentModeration({
+    text: uploadSafetyText,
+    file: submitMode === "pdf" ? selectedFile : null,
+    enabled: uploadOpen,
+    toastOnFlag: true,
+  });
+
+  const requestSafetyText = useMemo(
+    () =>
+      [reqSubject, reqDetails, reqBoard, reqClassLevel, reqBranch, reqSemester]
+        .filter(Boolean)
+        .join("\n"),
+    [reqSubject, reqDetails, reqBoard, reqClassLevel, reqBranch, reqSemester],
+  );
+  const requestSafety = useLiveContentModeration({
+    text: requestSafetyText,
+    enabled: requestOpen,
+    toastOnFlag: true,
+  });
+
   const queryKey = ["study-materials", user?.id ?? "anon"];
   const requestsQueryKey = ["study-material-requests", user?.id ?? "anon"];
 
@@ -756,6 +788,21 @@ export default function StudyMaterials() {
       return;
     }
 
+    const token = await getToken().catch(() => null);
+    const reqSafetyCheck = await verifyContentBeforeSend({
+      text: requestSafetyText,
+      authToken: token,
+    });
+    if (!reqSafetyCheck.safe) {
+      toast({
+        title: "Sending disabled — unwanted content detected",
+        description:
+          reqSafetyCheck.reason || "Please remove flagged language before posting your request.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     setSubmittingRequest(true);
     try {
       const { error } = await supabase.from("study_material_requests").insert({
@@ -874,6 +921,25 @@ export default function StudyMaterials() {
     const trimmedSubject = subjectTag.trim();
     if (trimmedSubject.length < 2 || trimmedSubject.length > 120) {
       setUploadError("Subject is required (2–120 characters).");
+      return;
+    }
+
+    const tokenForSafety = await getToken().catch(() => null);
+    const uploadSafetyCheck = await verifyContentBeforeSend({
+      text: uploadSafetyText,
+      file: submitMode === "pdf" ? selectedFile : null,
+      authToken: tokenForSafety,
+    });
+    if (!uploadSafetyCheck.safe) {
+      const msg =
+        uploadSafetyCheck.reason ||
+        "Unwanted or unsafe content detected. Please edit or replace the text/PDF before submitting.";
+      setUploadError(msg);
+      toast({
+        title: "Upload disabled — unwanted content detected",
+        description: msg,
+        variant: "destructive",
+      });
       return;
     }
 
@@ -1959,7 +2025,7 @@ export default function StudyMaterials() {
                         </Button>
                       )}
 
-                      {!isOwner && (
+                      {isAdmin && !isOwner && (
                         <Button
                           size="sm"
                           variant="outline"
@@ -2461,6 +2527,13 @@ export default function StudyMaterials() {
               />
             </div>
 
+            <SafetyWarningBanner
+              blocked={uploadSafety.blocked}
+              checking={uploadSafety.checking}
+              reason={uploadSafety.reason}
+              compact
+            />
+
             {uploadError && (
               <p className="text-xs text-destructive font-medium">{uploadError}</p>
             )}
@@ -2478,6 +2551,8 @@ export default function StudyMaterials() {
                 type="submit"
                 disabled={
                   uploading ||
+                  uploadSafety.blocked ||
+                  uploadSafety.checking ||
                   !title.trim() ||
                   !subjectTag.trim() ||
                   (submitMode === "pdf"
@@ -2622,6 +2697,13 @@ export default function StudyMaterials() {
               />
             </div>
 
+            <SafetyWarningBanner
+              blocked={requestSafety.blocked}
+              checking={requestSafety.checking}
+              reason={requestSafety.reason}
+              compact
+            />
+
             <DialogFooter className="gap-2 sm:gap-0">
               <Button
                 type="button"
@@ -2631,7 +2713,15 @@ export default function StudyMaterials() {
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={submittingRequest || !reqSubject.trim()}>
+              <Button
+                type="submit"
+                disabled={
+                  submittingRequest ||
+                  !reqSubject.trim() ||
+                  requestSafety.blocked ||
+                  requestSafety.checking
+                }
+              >
                 {submittingRequest && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                 Post Request
               </Button>
@@ -2725,18 +2815,20 @@ export default function StudyMaterials() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Report Study Material Dialog */}
-      <ReportDialog
-        target={reportTarget}
-        onOpenChange={(open) => {
-          if (!open) setReportTarget(null);
-        }}
-        onReported={(_target, alsoBlocked) => {
-          if (alsoBlocked) {
-            void refetch();
-          }
-        }}
-      />
+      {/* Report Study Material Dialog (Admin-only) */}
+      {isAdmin && (
+        <ReportDialog
+          target={reportTarget}
+          onOpenChange={(open) => {
+            if (!open) setReportTarget(null);
+          }}
+          onReported={(_target, alsoBlocked) => {
+            if (alsoBlocked) {
+              void refetch();
+            }
+          }}
+        />
+      )}
 
       {/* Terms & Community Guidelines Gate */}
       <PolicyAcceptanceDialog

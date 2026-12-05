@@ -14,6 +14,7 @@ import CommunitySettingsDialog from '@/components/CommunitySettingsDialog';
 import CreateCommunityDialog from '@/components/CreateCommunityDialog';
 import { ReportDialog, type ReportTarget } from '@/components/safety/ReportDialog';
 import { useUserBlocks } from '@/hooks/useUserBlocks';
+import { useIsAdmin } from '@/hooks/useIsAdmin';
 import type { Json } from '@/integrations/supabase/types';
 import {
   AlertDialog,
@@ -42,6 +43,7 @@ interface Community {
 
 const MyCommunities = () => {
   const { user, isLoaded } = useUser();
+  const viewerIsAdmin = useIsAdmin();
   const { toast } = useToast();
   const { isBlocked } = useUserBlocks();
   const [communities, setCommunities] = useState<Community[]>([]);
@@ -324,7 +326,7 @@ const MyCommunities = () => {
                             <Trash2 className="w-4 h-4" />
                           </Button>
                         </div>
-                      ) : (
+                      ) : viewerIsAdmin ? (
                         <Button
                           size="icon"
                           variant="ghost"
@@ -343,7 +345,7 @@ const MyCommunities = () => {
                         >
                           <Flag className="w-4 h-4" />
                         </Button>
-                      )}
+                      ) : null}
                     </div>
                     
                     <p className="text-sm text-muted-foreground mb-4 line-clamp-2">
@@ -413,12 +415,14 @@ const MyCommunities = () => {
         </AlertDialogContent>
       </AlertDialog>
 
-      <ReportDialog
-        target={reportTarget}
-        onOpenChange={(open) => {
-          if (!open) setReportTarget(null);
-        }}
-      />
+      {viewerIsAdmin && (
+        <ReportDialog
+          target={reportTarget}
+          onOpenChange={(open) => {
+            if (!open) setReportTarget(null);
+          }}
+        />
+      )}
     </div>
   );
 };

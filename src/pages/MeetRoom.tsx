@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { useUser } from "@clerk/react";
+import { useAuth, useUser } from "@clerk/react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
+import { buildAppShareUrl } from "@/lib/appUrl";
 import { useClerkTokenReady } from "@/integrations/supabase/clerkToken";
 import { useToast } from "@/components/ui/use-toast";
+import { SafetyWarningBanner } from "@/components/safety/SafetyWarningBanner";
+import { useLiveContentModeration, verifyContentBeforeSend } from "@/lib/contentSafety";
 import Header from "@/components/Header";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -549,7 +552,7 @@ const MeetRoom = () => {
 
   const shareUrl = useMemo(
     () =>
-      cleanRoomCode ? `${window.location.origin}/meet/${cleanRoomCode}` : buildDefaultMeetingUrl(),
+      cleanRoomCode ? buildAppShareUrl(`/meet/${cleanRoomCode}`) : buildDefaultMeetingUrl(),
     [cleanRoomCode],
   );
 
@@ -1722,10 +1725,26 @@ const MeetRoom = () => {
     }
   };
 
+  const { getToken: getMeetToken } = useAuth();
+  const meetChatSafety = useLiveContentModeration({
+    text: chatDraft,
+    enabled: sideDrawer === "chat",
+  });
+
   const handleSendInCallChat = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = chatDraft.trim();
     if (!text || !channelRef.current || !userId) return;
+    const token = await getMeetToken();
+    const safety = await verifyContentBeforeSend({ text, authToken: token });
+    if (!safety.safe) {
+      toast({
+        title: "Message blocked",
+        description: safety.reason || "Remove unwanted or disrespectful language before sending.",
+        variant: "destructive",
+      });
+      return;
+    }
     const item: MeetChatItem = {
       id: crypto.randomUUID(),
       senderId: userId,
@@ -2765,26 +2784,38 @@ const MeetRoom = () => {
                     </div>
                   )}
                 </ScrollArea>
-                <form
-                  onSubmit={(e) => void handleSendInCallChat(e)}
-                  className="p-2.5 border-t border-white/10 flex items-center gap-2"
-                >
-                  <Input
-                    value={chatDraft}
-                    onChange={(e) => setChatDraft(e.target.value)}
-                    placeholder="Send a message…"
-                    className="h-9 bg-black/25 border-white/15 text-white placeholder:text-white/50 text-xs"
-                  />
-                  <Button
-                    type="submit"
-                    size="icon"
-                    className="h-9 w-9 shrink-0 bg-[#00a884] hover:bg-[#008f6f] text-white"
-                    disabled={!chatDraft.trim()}
-                    aria-label="Send message"
+                <div className="border-t border-white/10">
+                  {(meetChatSafety.blocked || meetChatSafety.checking) && (
+                    <div className="px-2.5 pt-2">
+                      <SafetyWarningBanner
+                        blocked={meetChatSafety.blocked}
+                        checking={meetChatSafety.checking}
+                        reason={meetChatSafety.reason}
+                        compact
+                      />
+                    </div>
+                  )}
+                  <form
+                    onSubmit={(e) => void handleSendInCallChat(e)}
+                    className="p-2.5 flex items-center gap-2"
                   >
-                    <Send className="w-4 h-4" />
-                  </Button>
-                </form>
+                    <Input
+                      value={chatDraft}
+                      onChange={(e) => setChatDraft(e.target.value)}
+                      placeholder="Send a message…"
+                      className="h-9 bg-black/25 border-white/15 text-white placeholder:text-white/50 text-xs"
+                    />
+                    <Button
+                      type="submit"
+                      size="icon"
+                      className="h-9 w-9 shrink-0 bg-[#00a884] hover:bg-[#008f6f] text-white"
+                      disabled={!chatDraft.trim() || meetChatSafety.blocked || meetChatSafety.checking}
+                      aria-label="Send message"
+                    >
+                      <Send className="w-4 h-4" />
+                    </Button>
+                  </form>
+                </div>
               </>
             ) : sideDrawer === "people" ? (
               <ScrollArea className="flex-1 p-3">

@@ -1,20 +1,15 @@
-import { SignIn as ClerkSignIn } from "@clerk/react";
-import { Link, useSearchParams } from "react-router-dom";
-import { ArrowLeft } from "lucide-react";
+import { SignIn as ClerkSignIn, useUser } from "@clerk/react";
+import { Link, Navigate } from "react-router-dom";
+import { ArrowLeft, Loader2 } from "lucide-react";
 import { motion } from "framer-motion";
 import { authAppearance } from "@/lib/authAppearance";
-import { RoleChooser, ROLE_OPTIONS, persistPendingRole } from "@/components/auth/RoleChooser";
-import { useEffect } from "react";
-
 
 const SignIn = () => {
-  const [params] = useSearchParams();
-  const role = params.get("role");
-  const roleMeta = ROLE_OPTIONS.find((r) => r.key === role);
+  const { isLoaded, isSignedIn } = useUser();
 
-  useEffect(() => {
-    if (roleMeta) persistPendingRole(roleMeta.key);
-  }, [roleMeta]);
+  if (isLoaded && isSignedIn) {
+    return <Navigate to="/" replace />;
+  }
 
   return (
     <div className="auth-page flex flex-col">
@@ -26,13 +21,13 @@ const SignIn = () => {
           className="mb-8"
         >
           <Link
-            to={roleMeta ? "/sign-in" : "/"}
+            to="/"
             className="inline-flex items-center gap-2 mb-6 px-3 py-2 rounded-lg text-sm font-semibold hover:bg-white/5 transition-colors"
             style={{ color: "#D1D5DB" }}
-            aria-label={roleMeta ? "Choose different role" : "Back to home"}
+            aria-label="Back to home"
           >
             <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-            {roleMeta ? "Choose different role" : "Back to Home"}
+            Back to Home
           </Link>
 
           <div className="flex items-center justify-center gap-3 mb-6">
@@ -52,11 +47,11 @@ const SignIn = () => {
             </span>
           </div>
 
-          <h1 className="text-4xl font-bold text-center mb-3" style={{ color: "#FFFFFF" }}>
-            {roleMeta ? `Sign in as ${roleMeta.label}` : "Welcome Back"}
+          <h1 className="text-3xl sm:text-4xl font-bold text-center mb-2" style={{ color: "#FFFFFF" }}>
+            Sign in to IdeaHub+
           </h1>
-          <p className="text-center text-base font-medium" style={{ color: "#D1D5DB" }}>
-            {roleMeta ? roleMeta.hint : "Choose how you're joining IdeaHub+"}
+          <p className="text-center text-sm sm:text-base font-medium" style={{ color: "#D1D5DB" }}>
+            Continue straight to your workspace
           </p>
         </motion.div>
 
@@ -66,14 +61,17 @@ const SignIn = () => {
           transition={{ duration: 0.25, ease: "easeOut", delay: 0.05 }}
           className="auth-card p-6 sm:p-8"
         >
-          {roleMeta ? (
+          {!isLoaded ? (
+            <div className="flex items-center justify-center py-12 gap-2 text-sm text-muted-foreground">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              Checking session…
+            </div>
+          ) : (
             <ClerkSignIn
               appearance={authAppearance}
-              fallbackRedirectUrl="/profile"
-              signUpUrl={`/sign-up?role=${roleMeta.key}`}
+              fallbackRedirectUrl="/"
+              signUpUrl="/sign-up"
             />
-          ) : (
-            <RoleChooser mode="sign-in" />
           )}
         </motion.div>
 
@@ -86,4 +84,3 @@ const SignIn = () => {
 };
 
 export default SignIn;
-

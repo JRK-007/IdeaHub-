@@ -62,6 +62,15 @@ export function useNotifications() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["notifications", userId] }),
   });
 
+  const clearAll = useMutation({
+    mutationFn: async () => {
+      if (!userId) return;
+      const { error } = await supabase.from("notifications").delete().eq("user_id", userId);
+      if (error) throw error;
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["notifications", userId] }),
+  });
+
   return {
     notifications,
     unreadCount,
@@ -74,5 +83,6 @@ export function useNotifications() {
     isSignedIn: !!userId,
     markRead,
     remove,
+    clearAll,
   };
 }

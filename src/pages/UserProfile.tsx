@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { useUser } from "@clerk/react";
+import { useAuth, useUser } from "@clerk/react";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import AIchatbot from "@/components/AIchatbot";
@@ -29,6 +29,8 @@ import { useSocialGraph, type SocialMemberProfile } from "@/hooks/useSocialGraph
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { useUserBlocks } from "@/hooks/useUserBlocks";
 import { ReportDialog, type ReportTarget } from "@/components/safety/ReportDialog";
+import { SafetyWarningBanner } from "@/components/safety/SafetyWarningBanner";
+import { useLiveContentModeration, verifyContentBeforeSend } from "@/lib/contentSafety";
 import { IdeaHubAdminBadge, getEffectiveAvatarUrl } from "@/components/social/IdeaHubAdminBadge";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -190,12 +192,31 @@ const UserProfile = () => {
     return fallback;
   };
 
+  const { getToken } = useAuth();
+  const chatRequestSafety = useLiveContentModeration({
+    text: chatRequestNote,
+    enabled: chatRequestOpen,
+  });
+
   const handleSendChatRequest = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!userId || !user?.id) return;
     if (schemaMissing) {
       setChatRequestOpen(false);
       navigate("/messages");
+      return;
+    }
+    const token = await getToken();
+    const safety = await verifyContentBeforeSend({
+      text: chatRequestNote,
+      authToken: token,
+    });
+    if (!safety.safe) {
+      toast({
+        title: "Chat request blocked",
+        description: safety.reason || "Remove unwanted or abusive words before sending.",
+        variant: "destructive",
+      });
       return;
     }
     setChatRequestBusy(true);
@@ -806,6 +827,12 @@ const UserProfile = () => {
                 maxLength={280}
               />
             </div>
+            <SafetyWarningBanner
+              blocked={chatRequestSafety.blocked}
+              checking={chatRequestSafety.checking}
+              reason={chatRequestSafety.reason}
+              compact
+            />
             <div className="flex justify-end gap-2">
               <Button
                 type="button"
@@ -815,7 +842,11 @@ const UserProfile = () => {
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={chatRequestBusy} className="gap-1.5">
+              <Button
+                type="submit"
+                disabled={chatRequestBusy || chatRequestSafety.blocked || chatRequestSafety.checking}
+                className="gap-1.5"
+              >
                 {chatRequestBusy && <Loader2 className="w-4 h-4 animate-spin" />}
                 Send Chat Request
               </Button>

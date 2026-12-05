@@ -1,3 +1,5 @@
+import { buildAppShareUrl } from "@/lib/appUrl";
+
 export interface BadgeDetailContent {
   recognises: string;
   whyItMatters: string;
@@ -167,9 +169,7 @@ export function buildVerificationPath(code: string): string {
 }
 
 export function buildVerificationUrl(code: string): string {
-  const origin =
-    typeof window !== "undefined" && window.location?.origin ? window.location.origin : "";
-  return `${origin}${buildVerificationPath(code)}`;
+  return buildAppShareUrl(buildVerificationPath(code));
 }
 
 export function buildLinkedInAddBadgeUrl(params: {

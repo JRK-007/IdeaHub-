@@ -115,8 +115,7 @@ export default defineConfig(({ mode }) => ({
         ],
       },
       devOptions: {
-        enabled: true,
-        type: "module",
+        enabled: false,
       },
     }),
   ].filter(Boolean),
@@ -125,10 +124,39 @@ export default defineConfig(({ mode }) => ({
       "@": path.resolve(__dirname, "./src"),
     },
   },
+  optimizeDeps: {
+    include: [
+      "react",
+      "react-dom",
+      "react-router-dom",
+      "@clerk/react",
+      "@supabase/supabase-js",
+      "@tanstack/react-query",
+      "framer-motion",
+      "lucide-react",
+      "i18next",
+      "react-i18next",
+    ],
+  },
   build: {
     rollupOptions: {
       output: {
         manualChunks: {
+          "react-vendor": ["react", "react-dom", "react-router-dom"],
+          "clerk-vendor": ["@clerk/react"],
+          "supabase-vendor": ["@supabase/supabase-js"],
+          "query-vendor": ["@tanstack/react-query"],
+          "motion-vendor": ["framer-motion"],
+          "i18n-vendor": ["i18next", "react-i18next"],
+          "radix-vendor": [
+            "@radix-ui/react-dialog",
+            "@radix-ui/react-dropdown-menu",
+            "@radix-ui/react-popover",
+            "@radix-ui/react-select",
+            "@radix-ui/react-tabs",
+            "@radix-ui/react-tooltip",
+            "@radix-ui/react-toast",
+          ],
           "three-vendor": ["three", "@react-three/fiber", "@react-three/drei"],
           "charts-vendor": ["recharts"],
           "pptx-vendor": ["pptxgenjs"],

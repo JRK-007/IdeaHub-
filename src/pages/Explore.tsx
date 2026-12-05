@@ -76,7 +76,7 @@ const Explore = () => {
   });
 
   const reportFor = (c: ListedCommunity) =>
-    user && c.admin_user_id !== user.id
+    isAdmin && user && c.admin_user_id !== user.id
       ? () =>
           setReportTarget({
             targetType: "community",
@@ -334,12 +334,14 @@ const Explore = () => {
       </main>
       <Footer />
       <AIchatbot />
-      <ReportDialog
-        target={reportTarget}
-        onOpenChange={(open) => {
-          if (!open) setReportTarget(null);
-        }}
-      />
+      {isAdmin && (
+        <ReportDialog
+          target={reportTarget}
+          onOpenChange={(open) => {
+            if (!open) setReportTarget(null);
+          }}
+        />
+      )}
     </div>
   );
 };

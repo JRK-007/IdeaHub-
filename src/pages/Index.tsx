@@ -1,17 +1,23 @@
+import { lazy, Suspense, useEffect, useState } from "react";
 import Hero from "@/components/Hero";
 import Header from "@/components/Header";
-import InterestCategories from "@/components/InterestCategories";
-import StudyGroups from "@/components/StudyGroups";
-import Features from "@/components/Features";
-import CallToAction from "@/components/CallToAction";
-import Footer from "@/components/Footer";
-import AIchatbot from "@/components/AIchatbot";
-import DailyReward from "@/components/DailyReward";
 import Background3D from "@/components/Background3D";
-import HomeFeed from "@/components/feed/HomeFeed";
 import { useUser } from "@clerk/react";
 import { useScrollAnimation } from "@/hooks/useScrollAnimation";
 import { useReducedMotion } from "framer-motion";
+
+const HomeFeed = lazy(() => import("@/components/feed/HomeFeed"));
+const InterestCategories = lazy(() => import("@/components/InterestCategories"));
+const StudyGroups = lazy(() => import("@/components/StudyGroups"));
+const Features = lazy(() => import("@/components/Features"));
+const CallToAction = lazy(() => import("@/components/CallToAction"));
+const Footer = lazy(() => import("@/components/Footer"));
+const AIchatbot = lazy(() => import("@/components/AIchatbot"));
+const DailyReward = lazy(() => import("@/components/DailyReward"));
+
+function SectionPlaceholder() {
+  return <div className="container mx-auto px-4 py-12 max-w-6xl min-h-[160px]" aria-hidden="true" />;
+}
 
 const Index = () => {
   const { isSignedIn } = useUser();
@@ -20,6 +26,27 @@ const Index = () => {
   const groupsRef = useScrollAnimation();
   const featuresRef = useScrollAnimation();
   const ctaRef = useScrollAnimation();
+  const [deferredReady, setDeferredReady] = useState(false);
+
+  // Mount floating assistant and below-the-fold widgets right after first paint
+  useEffect(() => {
+    let cancelled = false;
+    const activate = () => {
+      if (!cancelled) setDeferredReady(true);
+    };
+    if ("requestIdleCallback" in window) {
+      const id = window.requestIdleCallback(activate, { timeout: 600 });
+      return () => {
+        cancelled = true;
+        window.cancelIdleCallback(id);
+      };
+    }
+    const timer = window.setTimeout(activate, 50);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   const sectionMotionClass = (isVisible: boolean) => {
     if (shouldReduceMotion) {
@@ -34,29 +61,41 @@ const Index = () => {
     <div className="min-h-screen relative">
       <Background3D />
       <Header />
-      {isSignedIn && (
+      {deferredReady && isSignedIn && (
         <div className="fixed top-20 right-4 z-40">
-          <DailyReward />
+          <Suspense fallback={null}>
+            <DailyReward />
+          </Suspense>
         </div>
       )}
       <main>
         <Hero />
-        <HomeFeed />
-        <div ref={categoriesRef.ref} className={sectionMotionClass(categoriesRef.isVisible)}>
-          <InterestCategories />
-        </div>
-        <div ref={groupsRef.ref} className={sectionMotionClass(groupsRef.isVisible)}>
-          <StudyGroups />
-        </div>
-        <div ref={featuresRef.ref} className={sectionMotionClass(featuresRef.isVisible)}>
-          <Features />
-        </div>
-        <div ref={ctaRef.ref} className={sectionMotionClass(ctaRef.isVisible)}>
-          <CallToAction />
-        </div>
+        <Suspense fallback={<SectionPlaceholder />}>
+          <HomeFeed />
+        </Suspense>
+        <Suspense fallback={<SectionPlaceholder />}>
+          <div ref={categoriesRef.ref} className={sectionMotionClass(categoriesRef.isVisible)}>
+            <InterestCategories />
+          </div>
+          <div ref={groupsRef.ref} className={sectionMotionClass(groupsRef.isVisible)}>
+            <StudyGroups />
+          </div>
+          <div ref={featuresRef.ref} className={sectionMotionClass(featuresRef.isVisible)}>
+            <Features />
+          </div>
+          <div ref={ctaRef.ref} className={sectionMotionClass(ctaRef.isVisible)}>
+            <CallToAction />
+          </div>
+        </Suspense>
       </main>
-      <Footer />
-      <AIchatbot />
+      <Suspense fallback={null}>
+        <Footer />
+      </Suspense>
+      {deferredReady && (
+        <Suspense fallback={null}>
+          <AIchatbot />
+        </Suspense>
+      )}
     </div>
   );
 };

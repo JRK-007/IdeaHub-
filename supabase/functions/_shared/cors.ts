@@ -1,6 +1,10 @@
 // Strict CORS helper allowing only this application's origins (never wildcard `*`).
 
 const BASE_ALLOWED_ORIGINS = [
+  'https://ideahubplus.app',
+  'https://www.ideahubplus.app',
+  'https://ideahubplus.com',
+  'https://www.ideahubplus.com',
   'https://ais-dev-nmopz5cjw6buiefjtjbyr3-700336795967.asia-east1.run.app',
   'https://ais-pre-nmopz5cjw6buiefjtjbyr3-700336795967.asia-east1.run.app',
   'https://oujhkwyquwbuwwextzhx.lovableproject.com',

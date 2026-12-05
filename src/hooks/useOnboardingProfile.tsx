@@ -1,9 +1,10 @@
 import { useState, useCallback, useEffect } from "react";
-import { useUser } from "@clerk/react";
+import { useAuth, useUser } from "@clerk/react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 import { useClerkSupabase } from "@/hooks/useClerkSupabase";
+import { canonicalEmailKey } from "@/lib/emailValidation";
 
 export type UserType =
   | "school_student"
@@ -56,6 +57,7 @@ function purgeLocalStorageForDuplicateIds(dupIds: string[]) {
 
 export function useOnboardingProfile() {
   const { user } = useUser();
+  const { getToken } = useAuth();
   const qc = useQueryClient();
   const { invokeFunction } = useClerkSupabase();
   const [duplicateNotice, setDuplicateNotice] = useState<DuplicateEmailNotice | null>(null);
@@ -68,13 +70,23 @@ export function useOnboardingProfile() {
     if (!user?.id || !clerkEmail) return null;
     setCleaningDuplicates(true);
     try {
-      const { data: beforeRows } = await supabase
-        .from("profiles")
-        .select("user_id, display_name, email, user_type, updated_at")
-        .ilike("email", clerkEmail)
-        .neq("user_id", user.id);
+      const canonical = canonicalEmailKey(clerkEmail);
+      const emailDomain = canonical.split("@")[1] ?? "";
+      const { data: beforeRows } = emailDomain
+        ? await supabase
+            .from("profiles")
+            .select("user_id, display_name, email, user_type, updated_at")
+            .ilike("email", `%@${emailDomain}`)
+            .neq("user_id", user.id)
+        : await supabase
+            .from("profiles")
+            .select("user_id, display_name, email, user_type, updated_at")
+            .ilike("email", clerkEmail)
+            .neq("user_id", user.id);
 
-      const foundProfiles = (beforeRows ?? []) as DuplicateProfileRecord[];
+      const foundProfiles = ((beforeRows ?? []) as DuplicateProfileRecord[]).filter(
+        (r) => r.email && canonicalEmailKey(r.email) === canonical,
+      );
       let deletedCount = 0;
 
       if (foundProfiles.length > 0) {
@@ -87,6 +99,24 @@ export function useOnboardingProfile() {
           }>("sync-verification");
           if (typeof synced?.duplicate_profiles_deleted === "number") {
             deletedCount = Math.max(deletedCount, synced.duplicate_profiles_deleted);
+          }
+
+          const token = await getToken().catch(() => null);
+          if (token) {
+            const serverResp = await fetch("/api/auth/deduplicate", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ email: clerkEmail }),
+            }).catch(() => null);
+            const serverData = serverResp?.ok
+              ? ((await serverResp.json().catch(() => null)) as { deletedCount?: number } | null)
+              : null;
+            if (typeof serverData?.deletedCount === "number") {
+              deletedCount = Math.max(deletedCount, serverData.deletedCount);
+            }
           }
         }
 
@@ -104,13 +134,21 @@ export function useOnboardingProfile() {
         await supabase.from("profiles").delete().in("user_id", dupIds);
 
         // Re-check remaining duplicates after cleanup attempts
-        const { data: afterRows } = await supabase
-          .from("profiles")
-          .select("user_id, display_name, email, user_type, updated_at")
-          .ilike("email", clerkEmail)
-          .neq("user_id", user.id);
+        const { data: afterRows } = emailDomain
+          ? await supabase
+              .from("profiles")
+              .select("user_id, display_name, email, user_type, updated_at")
+              .ilike("email", `%@${emailDomain}`)
+              .neq("user_id", user.id)
+          : await supabase
+              .from("profiles")
+              .select("user_id, display_name, email, user_type, updated_at")
+              .ilike("email", clerkEmail)
+              .neq("user_id", user.id);
 
-        const remainingProfiles = (afterRows ?? []) as DuplicateProfileRecord[];
+        const remainingProfiles = ((afterRows ?? []) as DuplicateProfileRecord[]).filter(
+          (r) => r.email && canonicalEmailKey(r.email) === canonical,
+        );
         const actualDeleted = Math.max(
           deletedCount,
           foundProfiles.length - remainingProfiles.length,
@@ -133,7 +171,7 @@ export function useOnboardingProfile() {
     } finally {
       setCleaningDuplicates(false);
     }
-  }, [user?.id, clerkEmail, clerkEmailVerified, invokeFunction]);
+  }, [user?.id, clerkEmail, clerkEmailVerified, invokeFunction, getToken]);
 
   const profile = useQuery({
     queryKey: ["onboarding-profile", user?.id],

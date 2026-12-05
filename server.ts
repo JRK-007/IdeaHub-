@@ -1,11 +1,18 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import zlib from "node:zlib";
 import express from "express";
-import type { Request, Response } from "express";
+import type { NextFunction, Request, Response } from "express";
 import JSZip from "jszip";
 import { extractText, getDocumentProxy } from "unpdf";
 import { GoogleGenAI, Type } from "@google/genai";
+import { checkTextSafety } from "./src/lib/contentSafetyCore.ts";
+import {
+  canonicalEmailKey,
+  normalizeEmailAddress,
+  validateSignupEmail,
+} from "./src/lib/emailValidation.ts";
 
 function loadLocalEnv(): void {
   try {
@@ -249,6 +256,67 @@ async function generateWithFallback(
 
 const app = express();
 app.use(express.json({ limit: "32mb" }));
+
+// Lightweight gzip compression for JSON, HTML, JS, CSS, and SVG payloads
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const acceptEncoding = String(req.headers["accept-encoding"] ?? "");
+  if (!acceptEncoding.includes("gzip") || req.method === "HEAD") {
+    next();
+    return;
+  }
+
+  const origWrite = res.write.bind(res);
+  const origEnd = res.end.bind(res);
+  const chunks: Buffer[] = [];
+  let bypassed = false;
+
+  const isCompressible = () => {
+    if (res.getHeader("Content-Encoding")) return false;
+    const ct = String(res.getHeader("Content-Type") ?? "").toLowerCase();
+    return (
+      ct.startsWith("text/") ||
+      ct.includes("application/json") ||
+      ct.includes("application/javascript") ||
+      ct.includes("image/svg+xml") ||
+      ct.includes("application/manifest+json")
+    );
+  };
+
+  res.write = ((chunk: unknown, encoding?: BufferEncoding, cb?: (err?: Error | null) => void) => {
+    if (bypassed) {
+      return origWrite(chunk as string, encoding as BufferEncoding, cb);
+    }
+    if (!res.headersSent && !isCompressible()) {
+      bypassed = true;
+      return origWrite(chunk as string, encoding as BufferEncoding, cb);
+    }
+    if (chunk !== undefined && chunk !== null) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), encoding));
+    }
+    if (typeof cb === "function") cb();
+    return true;
+  }) as Response["write"];
+
+  res.end = ((chunk?: unknown, encoding?: BufferEncoding, cb?: () => void) => {
+    if (bypassed) {
+      return origEnd(chunk as string, encoding as BufferEncoding, cb);
+    }
+    if (chunk !== undefined && chunk !== null && typeof chunk !== "function") {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), encoding));
+    }
+    const raw = Buffer.concat(chunks);
+    if (!isCompressible() || raw.length < 1024 || res.headersSent) {
+      return origEnd(raw, cb);
+    }
+    res.setHeader("Content-Encoding", "gzip");
+    res.removeHeader("Content-Length");
+    const vary = res.getHeader("Vary");
+    res.setHeader("Vary", vary ? `${vary}, Accept-Encoding` : "Accept-Encoding");
+    return origEnd(zlib.gzipSync(raw, { level: 6 }), cb);
+  }) as Response["end"];
+
+  next();
+});
 
 app.get("/api/health", (_req: Request, res: Response) => {
   res.json({ ok: true, aiConfigured: Boolean(getGeminiKey()) });
@@ -551,7 +619,8 @@ app.post("/api/ai/chat", async (req: Request, res: Response) => {
 });
 
 app.post("/api/documents/extract-pdf", async (req: Request, res: Response) => {
-  if (!requireBearerJwt(req, res)) return;
+  const userId = await requireUser(req, res);
+  if (!userId) return;
   try {
     const fileBase64 = typeof req.body?.fileBase64 === "string" ? req.body.fileBase64.trim() : "";
     if (!fileBase64) {
@@ -564,6 +633,159 @@ app.post("/api/documents/extract-pdf", async (req: Request, res: Response) => {
     res.status(422).json({
       success: false,
       error: err instanceof Error ? err.message : "Could not extract PDF text.",
+    });
+  }
+});
+
+app.post("/api/safety/moderate", async (req: Request, res: Response) => {
+  const userId = await requireUser(req, res);
+  if (!userId) return;
+
+  try {
+    const text = typeof req.body?.text === "string" ? req.body.text.trim().slice(0, 8000) : "";
+    const filename = typeof req.body?.filename === "string" ? req.body.filename.trim().slice(0, 200) : "";
+    let documentText =
+      typeof req.body?.documentText === "string" ? req.body.documentText.trim().slice(0, 35000) : "";
+    const documentBase64 =
+      typeof req.body?.documentBase64 === "string" ? req.body.documentBase64.trim() : "";
+    const documentMimeType =
+      typeof req.body?.documentMimeType === "string" ? req.body.documentMimeType.toLowerCase() : "";
+    const imageBase64 =
+      typeof req.body?.imageBase64 === "string" ? req.body.imageBase64.trim() : "";
+    const rawImageMime =
+      typeof req.body?.imageMimeType === "string" ? req.body.imageMimeType.toLowerCase() : "image/jpeg";
+    const imageMimeType = ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(rawImageMime)
+      ? rawImageMime
+      : "image/jpeg";
+
+    // Extract text from PDF or DOCX if documentText wasn't already supplied
+    if (!documentText && documentBase64) {
+      if (documentMimeType === "application/pdf" || filename.toLowerCase().endsWith(".pdf")) {
+        documentText = (await extractPdfTextServer(documentBase64)).slice(0, 35000);
+      } else if (
+        documentMimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+        filename.toLowerCase().endsWith(".docx")
+      ) {
+        documentText = (await extractDocxTextServer(documentBase64)).slice(0, 35000);
+      }
+    }
+
+    // 1. Deterministic multilingual + obfuscation rule check across text, filename, and document text
+    for (const [label, sample] of [
+      ["message", text],
+      ["filename", filename],
+      ["document", documentText],
+    ] as const) {
+      if (!sample) continue;
+      const ruleHit = checkTextSafety(sample);
+      if (!ruleHit.safe) {
+        res.json({
+          success: true,
+          allowed: false,
+          source: "rules",
+          categories: ruleHit.categories,
+          reason:
+            label === "filename"
+              ? `Attachment filename "${filename}" contains unwanted language (${ruleHit.categories.join(", ")}).`
+              : label === "document"
+                ? `Attached document contains unwanted or abusive language (${ruleHit.categories.join(", ")}).`
+                : ruleHit.reason,
+        });
+        return;
+      }
+    }
+
+    // 2. Multimodal AI moderation for arbitrary languages, nuanced abuse, images, and PDFs
+    const ai = getGenAiClient();
+    if (!ai) {
+      res.json({
+        success: true,
+        allowed: true,
+        source: "rules",
+        categories: [],
+        reason: null,
+      });
+      return;
+    }
+
+    const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+    if (imageBase64 && imageBase64.length <= 4_500_000) {
+      parts.push({ inlineData: { mimeType: imageMimeType, data: imageBase64 } });
+    }
+    if (
+      documentBase64 &&
+      documentBase64.length <= 4_500_000 &&
+      (documentMimeType === "application/pdf" || filename.toLowerCase().endsWith(".pdf"))
+    ) {
+      parts.push({ inlineData: { mimeType: "application/pdf", data: documentBase64 } });
+    }
+
+    const textSections = [
+      text ? `User text:\n${text}` : "",
+      filename ? `Attachment name: ${filename}` : "",
+      documentText ? `Document excerpt:\n${documentText.slice(0, 12000)}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    if (parts.length === 0 && !textSections) {
+      res.json({ success: true, allowed: true, source: "rules", categories: [], reason: null });
+      return;
+    }
+
+    parts.push({
+      text: [
+        "Evaluate the provided user submission (which may be in any world language, transliteration, slang, censored/masked words like fu** off, image, or document).",
+        "Flag allowed=false ONLY if it contains unwanted/harmful content: profanity, swear words, personal insults, harassment, bullying, threats, hate speech, slurs, explicit/sexual/NSFW imagery or text, graphic violence, or phishing/scams.",
+        "Normal friendly greetings, study discussions, technical questions, and safe documents/images must return allowed=true.",
+        textSections || "Analyze the attached media.",
+      ].join("\n\n"),
+    });
+
+    const response = await generateWithFallback(ai, (model) => ({
+      model,
+      contents: [{ role: "user", parts }],
+      config: {
+        systemInstruction:
+          "You are a strict multilingual & multimodal community safety moderator. Detect abusive, profane, harassing, hateful, threatening, NSFW, or scam content in any language, masked spelling, image, or document.",
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            allowed: { type: Type.BOOLEAN },
+            categories: { type: Type.ARRAY, items: { type: Type.STRING } },
+            reason: { type: Type.STRING },
+          },
+          required: ["allowed", "categories", "reason"],
+        },
+      },
+    }));
+
+    const parsed = JSON.parse(response.text || "{}") as {
+      allowed?: boolean;
+      categories?: string[];
+      reason?: string;
+    };
+
+    const allowed = parsed.allowed !== false;
+    res.json({
+      success: true,
+      allowed,
+      source: "ai",
+      categories: Array.isArray(parsed.categories) ? parsed.categories : [],
+      reason: allowed
+        ? null
+        : parsed.reason ||
+          "Unwanted, abusive, or unsafe content detected. Please edit or remove it before sending.",
+    });
+  } catch (err) {
+    console.warn("[/api/safety/moderate] non-blocking error:", err);
+    res.json({
+      success: true,
+      allowed: true,
+      source: "rules",
+      categories: [],
+      reason: null,
     });
   }
 });
@@ -1143,9 +1365,8 @@ function summarizeLocalQuiz(quiz: LocalAiQuizRecord, attempts: LocalQuizAttemptR
 }
 
 app.post("/api/ai/generate-quiz", async (req: Request, res: Response) => {
-  const token = requireBearerJwt(req, res);
-  if (!token) return;
-  const userId = decodeJwtSub(token);
+  const userId = await requireUser(req, res);
+  if (!userId) return;
 
   const ai = getGenAiClient();
   if (!ai) {
@@ -1389,10 +1610,9 @@ app.post("/api/ai/generate-quiz", async (req: Request, res: Response) => {
   }
 });
 
-app.get("/api/quizzes/local", (req: Request, res: Response) => {
-  const token = requireBearerJwt(req, res);
-  if (!token) return;
-  const userId = decodeJwtSub(token);
+app.get("/api/quizzes/local", async (req: Request, res: Response) => {
+  const userId = await requireUser(req, res);
+  if (!userId) return;
   const store = loadQuizStore();
   const userQuizzes = store.quizzes
     .filter((q) => q.userId === userId)
@@ -1413,10 +1633,9 @@ app.get("/api/quizzes/local", (req: Request, res: Response) => {
   });
 });
 
-app.get("/api/quizzes/local/:quizId/questions", (req: Request, res: Response) => {
-  const token = requireBearerJwt(req, res);
-  if (!token) return;
-  const userId = decodeJwtSub(token);
+app.get("/api/quizzes/local/:quizId/questions", async (req: Request, res: Response) => {
+  const userId = await requireUser(req, res);
+  if (!userId) return;
   const quizId = String(req.params.quizId ?? "");
   const store = loadQuizStore();
   const quiz = store.quizzes.find((q) => q.id === quizId && q.userId === userId);
@@ -1435,10 +1654,9 @@ app.get("/api/quizzes/local/:quizId/questions", (req: Request, res: Response) =>
   });
 });
 
-app.delete("/api/quizzes/local/:quizId", (req: Request, res: Response) => {
-  const token = requireBearerJwt(req, res);
-  if (!token) return;
-  const userId = decodeJwtSub(token);
+app.delete("/api/quizzes/local/:quizId", async (req: Request, res: Response) => {
+  const userId = await requireUser(req, res);
+  if (!userId) return;
   const quizId = String(req.params.quizId ?? "");
   const store = loadQuizStore();
   const before = store.quizzes.length;
@@ -1453,10 +1671,9 @@ app.delete("/api/quizzes/local/:quizId", (req: Request, res: Response) => {
   res.json({ success: true });
 });
 
-app.post("/api/quizzes/local/session", (req: Request, res: Response) => {
-  const token = requireBearerJwt(req, res);
-  if (!token) return;
-  const userId = decodeJwtSub(token);
+app.post("/api/quizzes/local/session", async (req: Request, res: Response) => {
+  const userId = await requireUser(req, res);
+  if (!userId) return;
   const action = String(req.body?.action ?? "");
   const quizId = String(req.body?.quizId ?? "");
   const store = loadQuizStore();
@@ -1647,6 +1864,266 @@ app.post("/api/quizzes/local/session", (req: Request, res: Response) => {
   res.status(400).json({ success: false, error: "Unsupported session action." });
 });
 
+const authEmailCheckWindow = new Map<string, number[]>();
+
+function checkIpEmailRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const recent = (authEmailCheckWindow.get(ip) ?? []).filter((t) => now - t < 60_000);
+  if (recent.length >= 30) return false;
+  recent.push(now);
+  authEmailCheckWindow.set(ip, recent);
+  if (authEmailCheckWindow.size > 5000) authEmailCheckWindow.clear();
+  return true;
+}
+
+async function fetchClerkUsersByEmail(
+  email: string,
+  clerkSecretKey: string,
+): Promise<Array<{ id: string; emails: string[]; createdAt: number }>> {
+  const queries = Array.from(new Set([email, canonicalEmailKey(email)])).filter(Boolean);
+  const found = new Map<string, { id: string; emails: string[]; createdAt: number }>();
+
+  for (const q of queries) {
+    try {
+      const url = `https://api.clerk.com/v1/users?email_address=${encodeURIComponent(q)}&limit=25`;
+      const resp = await fetch(url, {
+        headers: {
+          Authorization: `Bearer ${clerkSecretKey}`,
+          "Content-Type": "application/json",
+        },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!resp.ok) continue;
+      const list = (await resp.json().catch(() => [])) as Array<{
+        id?: string;
+        created_at?: number;
+        email_addresses?: Array<{ email_address?: string }>;
+      }>;
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        if (!item?.id) continue;
+        const emails = (item.email_addresses ?? [])
+          .map((e) => normalizeEmailAddress(e.email_address ?? ""))
+          .filter(Boolean);
+        found.set(item.id, {
+          id: item.id,
+          emails,
+          createdAt: typeof item.created_at === "number" ? item.created_at : 0,
+        });
+      }
+    } catch {
+      // Ignore Clerk network timeout and continue best-effort checks
+    }
+  }
+
+  return Array.from(found.values());
+}
+
+async function findSupabaseProfilesByCanonicalEmail(
+  canonicalEmail: string,
+  serviceRoleKey: string,
+): Promise<Array<{ user_id: string; email: string | null }>> {
+  const domain = canonicalEmail.split("@")[1] ?? "";
+  if (!domain) return [];
+  try {
+    const resp = await fetch(
+      `${SUPABASE_URL}/rest/v1/profiles?select=user_id,email&email=ilike.*@${encodeURIComponent(domain)}&limit=500`,
+      {
+        headers: {
+          apikey: serviceRoleKey,
+          Authorization: `Bearer ${serviceRoleKey}`,
+          "Content-Type": "application/json",
+        },
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    if (!resp.ok) return [];
+    const rows = (await resp.json().catch(() => [])) as Array<{
+      user_id?: string;
+      email?: string | null;
+    }>;
+    if (!Array.isArray(rows)) return [];
+    return rows.filter(
+      (r): r is { user_id: string; email: string | null } =>
+        typeof r.user_id === "string" &&
+        typeof r.email === "string" &&
+        canonicalEmailKey(r.email) === canonicalEmail,
+    );
+  } catch {
+    return [];
+  }
+}
+
+app.post("/api/auth/check-signup-email", async (req: Request, res: Response) => {
+  const clientIp = req.ip || req.socket.remoteAddress || "unknown";
+  if (!checkIpEmailRateLimit(clientIp)) {
+    res.status(429).json({
+      ok: false,
+      valid: false,
+      disposable: false,
+      exists: false,
+      message: "Too many checks. Please wait a moment and try again.",
+    });
+    return;
+  }
+
+  const rawEmail = String(req.body?.email ?? "");
+  const validation = validateSignupEmail(rawEmail);
+  if (!validation.valid) {
+    res.json({
+      ok: false,
+      valid: false,
+      disposable: validation.disposable,
+      exists: false,
+      message: validation.message,
+    });
+    return;
+  }
+
+  let exists = false;
+  const clerkSecret = process.env.CLERK_SECRET_KEY?.trim();
+  const serviceRole = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+
+  if (clerkSecret) {
+    const clerkUsers = await fetchClerkUsersByEmail(validation.normalized, clerkSecret);
+    if (
+      clerkUsers.some((u) =>
+        u.emails.some((em) => canonicalEmailKey(em) === validation.canonicalKey),
+      )
+    ) {
+      exists = true;
+    }
+  }
+
+  if (!exists && serviceRole) {
+    const matches = await findSupabaseProfilesByCanonicalEmail(
+      validation.canonicalKey,
+      serviceRole,
+    );
+    if (matches.length > 0) {
+      exists = true;
+    }
+  }
+
+  if (exists) {
+    res.json({
+      ok: false,
+      valid: true,
+      disposable: false,
+      exists: true,
+      message:
+        "An account already exists with this email ID. Please sign in instead of creating another account.",
+    });
+    return;
+  }
+
+  res.json({
+    ok: true,
+    valid: true,
+    disposable: false,
+    exists: false,
+  });
+});
+
+app.post("/api/auth/deduplicate", async (req: Request, res: Response) => {
+  const userId = await requireUser(req, res);
+  if (!userId) return;
+
+  const rawEmail = String(req.body?.email ?? "").trim();
+  const clerkSecret = process.env.CLERK_SECRET_KEY?.trim();
+  const serviceRole = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+
+  let targetEmail = rawEmail ? normalizeEmailAddress(rawEmail) : "";
+  if (!targetEmail && clerkSecret) {
+    try {
+      const resp = await fetch(`https://api.clerk.com/v1/users/${encodeURIComponent(userId)}`, {
+        headers: {
+          Authorization: `Bearer ${clerkSecret}`,
+          "Content-Type": "application/json",
+        },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (resp.ok) {
+        const u = (await resp.json().catch(() => null)) as {
+          primary_email_address_id?: string;
+          email_addresses?: Array<{ id?: string; email_address?: string; verification?: { status?: string } }>;
+        } | null;
+        const primary = u?.email_addresses?.find((e) => e.id === u.primary_email_address_id);
+        if (primary?.verification?.status === "verified" && primary.email_address) {
+          targetEmail = normalizeEmailAddress(primary.email_address);
+        }
+      }
+    } catch {
+      // Ignore network lookup failure
+    }
+  }
+
+  if (!targetEmail) {
+    res.json({ ok: true, deletedCount: 0, fallbackToRpc: true });
+    return;
+  }
+
+  const canonical = canonicalEmailKey(targetEmail);
+  let deletedCount = 0;
+
+  if (serviceRole) {
+    const dupProfiles = await findSupabaseProfilesByCanonicalEmail(canonical, serviceRole);
+    const idsToDelete = dupProfiles.map((p) => p.user_id).filter((id) => id !== userId);
+    for (const dupId of idsToDelete) {
+      try {
+        const delResp = await fetch(
+          `${SUPABASE_URL}/rest/v1/profiles?user_id=eq.${encodeURIComponent(dupId)}`,
+          {
+            method: "DELETE",
+            headers: {
+              apikey: serviceRole,
+              Authorization: `Bearer ${serviceRole}`,
+              "Content-Type": "application/json",
+            },
+            signal: AbortSignal.timeout(5000),
+          },
+        );
+        if (delResp.ok) deletedCount += 1;
+      } catch {
+        // Ignore single delete failure
+      }
+    }
+  }
+
+  if (clerkSecret) {
+    const clerkUsers = await fetchClerkUsersByEmail(targetEmail, clerkSecret);
+    const duplicateClerkUsers = clerkUsers.filter(
+      (u) =>
+        u.id !== userId &&
+        u.emails.some((em) => canonicalEmailKey(em) === canonical),
+    );
+    for (const dupUser of duplicateClerkUsers) {
+      try {
+        const delClerk = await fetch(
+          `https://api.clerk.com/v1/users/${encodeURIComponent(dupUser.id)}`,
+          {
+            method: "DELETE",
+            headers: {
+              Authorization: `Bearer ${clerkSecret}`,
+              "Content-Type": "application/json",
+            },
+            signal: AbortSignal.timeout(5000),
+          },
+        );
+        if (delClerk.ok) deletedCount += 1;
+      } catch {
+        // Ignore single delete failure
+      }
+    }
+  }
+
+  res.json({
+    ok: true,
+    deletedCount,
+    fallbackToRpc: !serviceRole,
+  });
+});
+
 async function startServer() {
   const isProd = process.env.NODE_ENV === "production";
 
@@ -1659,13 +2136,52 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), "dist");
-    app.use(express.static(distDir));
+    const indexHtmlPath = path.join(distDir, "index.html");
+    const cachedIndexHtml = fs.existsSync(indexHtmlPath)
+      ? fs.readFileSync(indexHtmlPath, "utf8")
+      : null;
+
+    app.use(
+      "/assets",
+      express.static(path.join(distDir, "assets"), {
+        maxAge: "1y",
+        immutable: true,
+      }),
+    );
+    app.use(
+      express.static(distDir, {
+        index: false,
+        maxAge: "1d",
+      }),
+    );
+
     app.get("*all", (req: Request, res: Response) => {
       if (req.path.startsWith("/api/")) {
         res.status(404).json({ success: false, error: "API route not found." });
         return;
       }
-      res.sendFile(path.join(distDir, "index.html"));
+      res.setHeader("Cache-Control", "no-cache");
+      if (!cachedIndexHtml) {
+        res.sendFile(indexHtmlPath);
+        return;
+      }
+      const reqHost = req.get("host") || "";
+      const reqProto = req.get("x-forwarded-proto") || req.protocol || "https";
+      const baseOrigin = reqHost ? `${reqProto}://${reqHost}` : "";
+      const pageUrl = baseOrigin
+        ? `${baseOrigin}${req.originalUrl === "/" ? "" : req.originalUrl}`
+        : req.originalUrl;
+      const ogImageUrl = baseOrigin ? `${baseOrigin}/pwa-512x512.png` : "/pwa-512x512.png";
+
+      const htmlWithMeta = cachedIndexHtml
+        .replace(
+          "</head>",
+          `    <link rel="canonical" href="${pageUrl}" />\n    <meta property="og:url" content="${pageUrl}" />\n  </head>`,
+        )
+        .replace('content="/pwa-512x512.png"', `content="${ogImageUrl}"`)
+        .replace('content="/pwa-512x512.png"', `content="${ogImageUrl}"`);
+
+      res.type("html").send(htmlWithMeta);
     });
   }
 

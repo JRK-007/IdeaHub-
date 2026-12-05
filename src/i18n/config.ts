@@ -1,38 +1,49 @@
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import en from './locales/en.json';
-import hi from './locales/hi.json';
-import ta from './locales/ta.json';
 
 const savedLanguage = localStorage.getItem('preferredLanguage') || 'en';
 
-// Language resources - other languages fallback to English
+const dynamicLoaders: Record<string, () => Promise<{ default: Record<string, unknown> }>> = {
+  hi: () => import('./locales/hi.json'),
+  ta: () => import('./locales/ta.json'),
+};
+
+// Bundle English synchronously for fast startup; other languages load on demand or fallback to English.
 const resources = {
   en: { translation: en },
-  hi: { translation: hi },
-  ta: { translation: ta },
-  // All other Indian languages will fallback to English
-  bn: { translation: en }, // Bengali
-  te: { translation: en }, // Telugu
-  mr: { translation: en }, // Marathi
-  gu: { translation: en }, // Gujarati
-  kn: { translation: en }, // Kannada
-  ml: { translation: en }, // Malayalam
-  pa: { translation: en }, // Punjabi
-  or: { translation: en }, // Odia
-  as: { translation: en }, // Assamese
-  ur: { translation: en }, // Urdu
-  sa: { translation: en }, // Sanskrit
-  ks: { translation: en }, // Kashmiri
-  ne: { translation: en }, // Nepali
-  kok: { translation: en }, // Konkani
-  sd: { translation: en }, // Sindhi
-  doi: { translation: en }, // Dogri
-  mni: { translation: en }, // Manipuri
-  mai: { translation: en }, // Maithili
-  sat: { translation: en }, // Santali
-  brx: { translation: en }, // Bodo
+  bn: { translation: en },
+  te: { translation: en },
+  mr: { translation: en },
+  gu: { translation: en },
+  kn: { translation: en },
+  ml: { translation: en },
+  pa: { translation: en },
+  or: { translation: en },
+  as: { translation: en },
+  ur: { translation: en },
+  sa: { translation: en },
+  ks: { translation: en },
+  ne: { translation: en },
+  kok: { translation: en },
+  sd: { translation: en },
+  doi: { translation: en },
+  mni: { translation: en },
+  mai: { translation: en },
+  sat: { translation: en },
+  brx: { translation: en },
 };
+
+async function ensureLanguageLoaded(lng: string) {
+  const loader = dynamicLoaders[lng];
+  if (!loader || i18n.hasResourceBundle(lng, 'translation')) return;
+  try {
+    const mod = await loader();
+    i18n.addResourceBundle(lng, 'translation', mod.default, true, true);
+  } catch {
+    // Keep English fallback on error
+  }
+}
 
 i18n
   .use(initReactI18next)
@@ -43,9 +54,16 @@ i18n
     interpolation: {
       escapeValue: false,
     },
-    // Enable fallback to English for missing keys
     returnEmptyString: false,
     returnNull: false,
   });
+
+if (savedLanguage in dynamicLoaders) {
+  void ensureLanguageLoaded(savedLanguage);
+}
+
+i18n.on('languageChanged', (lng) => {
+  void ensureLanguageLoaded(lng);
+});
 
 export default i18n;
